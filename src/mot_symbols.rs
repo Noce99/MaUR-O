@@ -601,7 +601,8 @@ impl SymbolTable {
                     }
                 },
             };
-            self.chosen.retain(|k| !(k.code == symbol.code() && k.name == symbol.name()));
+            self.chosen
+                .retain(|k| !(k.code == symbol.code() && k.name == symbol.name()));
             self.chosen.push(Chosen {
                 code: symbol.code().to_string(),
                 name: symbol.name().to_string(),
@@ -849,7 +850,10 @@ impl SymbolTable {
 
         // Chosen for the map: that or nothing.
         if let Some(c) = self.chosen_for(symbol) {
-            return c.target.filter(|&id| fits(id)).map(|id| (id, Match::Chosen));
+            return c
+                .target
+                .filter(|&id| fits(id))
+                .map(|id| (id, Match::Chosen));
         }
         if let Some(rule) = self.crossref_for(symbol, map) {
             if rule.targets.is_empty() {
@@ -1372,16 +1376,25 @@ mod tests {
         assert!(not_taken[1].contains("1234"), "{not_taken:?}");
         let s = &map.symbols;
         // Before the symbol map (501.2 is 512.3 there; 602 left out).
-        assert_eq!(code_of(&table, &s[0], &map), Some(("101".into(), Match::Chosen)));
+        assert_eq!(
+            code_of(&table, &s[0], &map),
+            Some(("101".into(), Match::Chosen))
+        );
         assert_eq!(table.crossref_line(&s[0], &map), None);
         assert!(table.closest(&s[1], &map).is_none());
         assert!(table.left_out(&s[1], &map));
-        assert_eq!(code_of(&table, &s[2], &map), Some(("109".into(), Match::Chosen)));
+        assert_eq!(
+            code_of(&table, &s[2], &map),
+            Some(("109".into(), Match::Chosen))
+        );
         assert!(!table.left_out(&s[2], &map));
         // A point chosen to be an area is the area.
         assert!(table.closest(&s[3], &map).is_none());
         let (id, how) = table.area_for_point(&s[3], &map).unwrap();
-        assert_eq!((table.get(id).unwrap().code.as_str(), how), ("113", Match::Chosen));
+        assert_eq!(
+            (table.get(id).unwrap().code.as_str(), how),
+            ("113", Match::Chosen)
+        );
         // Not chosen: as before.
         assert!(!table.is_chosen(&s[4]));
         // A symbol of the same code and another name is not.

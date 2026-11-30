@@ -198,10 +198,14 @@ fn parse_choices(text: &str) -> Result<BTreeMap<String, Vec<Choice>>, String> {
             map = Some(path.to_string());
             continue;
         }
-        let map = map.as_ref().ok_or_else(|| err("a choice before any [map] section"))?;
+        let map = map
+            .as_ref()
+            .ok_or_else(|| err("a choice before any [map] section"))?;
         let mut parts = line.splitn(3, char::is_whitespace);
         let (Some(index), Some(to), Some(code)) = (parts.next(), parts.next(), parts.next()) else {
-            return Err(err("a choice is a symbol's index, what it becomes (or -), and its code"));
+            return Err(err(
+                "a choice is a symbol's index, what it becomes (or -), and its code",
+            ));
         };
         let index = index
             .parse()
@@ -547,12 +551,22 @@ mod tests {
         assert_eq!(
             c["maps/Corno del Bosco.omap"],
             vec![
-                Choice { index: 41, code: "106.0".into(), to: Some("104".into()) },
-                Choice { index: 57, code: "602 x".into(), to: None },
+                Choice {
+                    index: 41,
+                    code: "106.0".into(),
+                    to: Some("104".into())
+                },
+                Choice {
+                    index: 57,
+                    code: "602 x".into(),
+                    to: None
+                },
             ]
         );
         assert!(c["b.omap"].is_empty());
-        assert!(parse_choices("41 104 106.0").unwrap_err().contains("before any"));
+        assert!(parse_choices("41 104 106.0")
+            .unwrap_err()
+            .contains("before any"));
         assert!(parse_choices("[a]\n41 104").unwrap_err().contains("line 2"));
         assert!(parse_choices("[a]\nx 104 106").is_err());
     }
