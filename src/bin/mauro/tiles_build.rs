@@ -51,7 +51,8 @@
 //! the standard has a point's symbol (a single dot of stony ground) as an area
 //! only, and
 //! filled under where the map's symbol paints a middle the standard's leaves
-//! empty. Each is a warning.
+//! empty. Each is a warning, one per symbol: a symbol stored as another and
+//! filled under is one warning saying both.
 //!
 //! `--report FILE` writes the warnings about symbols as JSON too, for a page to
 //! show them: for each map (`path` as given, `standard`), its `notes`, each with

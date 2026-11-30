@@ -74,6 +74,38 @@ pub struct Adapted {
     /// The same lines, each with the symbol it is about and what its objects
     /// became.
     pub notes: Vec<SymbolNote>,
+    /// The map's symbols whose lines were filled under, by index in
+    /// [`Map::symbols`]. They are not among the warnings: the conversion says
+    /// it in the symbol's one warning, with what the symbol was stored as
+    /// ([`Filled::text`]).
+    pub filled: BTreeMap<usize, Filled>,
+}
+
+/// The lines of one of the map's symbols filled under: an area put under each,
+/// as the standard's symbol they are stored as leaves empty the middle the
+/// map's symbol paints.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Filled {
+    /// The standard's symbol the lines are stored as, an id of the table.
+    pub line: u16,
+    /// The standard's plain area put under them, an id of the table.
+    pub area: u16,
+    /// How many lines got one.
+    pub objects: usize,
+}
+
+impl Filled {
+    /// What was done, as a warning says it: "filled under with … : … leaves
+    /// the middle the map's symbol paints empty".
+    pub fn text(&self, table: &SymbolTable) -> String {
+        let line = table.get(self.line).expect("an id of the table");
+        let area = table.get(self.area).expect("an id of the table");
+        format!(
+            "filled under with {} \"{}\": {} \"{}\" leaves the middle the map's symbol \
+             paints empty",
+            area.code, area.name, line.code, line.name,
+        )
+    }
 }
 
 /// Says, as a warning and as a note, that the objects of the map's symbol `s`
@@ -98,6 +130,7 @@ pub fn adapt(map: &Map, table: &SymbolTable) -> Adapted {
         extras: Vec::new(),
         warnings: cuts.warnings,
         notes: Vec::new(),
+        filled: BTreeMap::new(),
     };
     turn_round(map, table, &mut adapted);
     make_areas(map, table, &mut adapted);
@@ -316,23 +349,16 @@ fn fill_under(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
         let Some((area, _, _)) = fills[s].filter(|_| n > 0) else {
             continue;
         };
-        let symbol = &map.symbols[s];
-        let target = line_target(symbol, map, table)
-            .and_then(|id| table.get(id))
-            .expect("a symbol filled under has a target");
-        let area = table.get(area).expect("an id of the table");
-        let text = format!(
-            "lines of symbol {} \"{}\" filled under with {} \"{}\": {} \"{}\" leaves the middle \
-             the map's symbol paints empty: {n} objects",
-            symbol.code(),
-            symbol.name(),
-            area.code,
-            area.name,
-            target.code,
-            target.name,
+        let line =
+            line_target(&map.symbols[s], map, table).expect("a symbol filled under has a target");
+        adapted.filled.insert(
+            s,
+            Filled {
+                line,
+                area,
+                objects: n,
+            },
         );
-        let became = [line_target(symbol, map, table), fills[s].map(|(a, _, _)| a)];
-        note(adapted, text, s, became.into_iter().flatten().collect(), n);
     }
 }
 
@@ -935,6 +961,85 @@ mod tests {
         let m = map(&[&road("501.6", 0, -1)], &[(0, &[(0.0, 0.0), (10.0, 0.0)])]);
         let adapted = adapt(&m, &SymbolTable::issprom());
         assert!(adapted.coords.is_empty() && adapted.extras.is_empty());
+    }
+
+    /// A symbol stored as another and filled under is one warning, which says
+    /// both; one stored as itself and filled under has a warning of its own.
+    #[test]
+    fn a_stairway_filled_under_is_one_warning_with_what_it_is_stored_as() {
+        use crate::map::Georeferencing;
+        use crate::mot_convert::{convert, Options};
+        use crate::mot_symbols::Match;
+        use crate::orthophoto::GeographicAnchor;
+        let line: &[(f64, f64)] = &[(0.0, 0.0), (10.0, 0.0)];
+        let mut m = map(
+            &[&stairway("532.6.7", 1), &stairway("532.6", 1)],
+            &[(0, line), (0, line), (1, line)],
+        );
+        let anchor = GeographicAnchor {
+            lat: 44.4938,
+            lon: 11.343,
+            declination: 0.0,
+        };
+        let (ref_point_x, ref_point_y) = crate::osm_convert::utm(32, (anchor.lon, anchor.lat));
+        m.georeferencing = Some(Georeferencing {
+            scale: 4000,
+            epsg: 32632,
+            ref_point_x,
+            ref_point_y,
+            ..Default::default()
+        });
+        let table = SymbolTable::issprom();
+        let converted = convert(&m, &anchor, &table, 0, &Options::default()).unwrap();
+        let about = |s: usize| -> Vec<&SymbolNote> {
+            converted.notes.iter().filter(|n| n.symbol == s).collect()
+        };
+        let (stairway, paved) = (
+            table.id_of("532.6").unwrap(),
+            table
+                .get(converted.notes[0].became.last().copied().unwrap())
+                .unwrap(),
+        );
+        assert!(paved.code.starts_with("501"), "{}", paved.code);
+
+        let variant = about(0);
+        assert_eq!(variant.len(), 1, "{:?}", converted.notes);
+        let variant = variant[0];
+        assert_eq!(
+            variant.became,
+            vec![stairway, table.id_of(&paved.code).unwrap()]
+        );
+        assert_eq!((variant.how, variant.objects), (Some(Match::Parent), 2));
+        assert!(
+            variant
+                .text
+                .starts_with("symbol 532.6.7 \"s0\" stored as 532.6 ")
+                && variant.text.contains(", its lines filled under with 501")
+                && variant.text.ends_with(": 2 objects"),
+            "{}",
+            variant.text
+        );
+
+        let same = about(1);
+        assert_eq!(same.len(), 1, "{:?}", converted.notes);
+        assert_eq!((same[0].how, same[0].objects), (None, 1));
+        assert!(
+            same[0]
+                .text
+                .starts_with("lines of symbol 532.6 \"s1\" filled under with 501"),
+            "{}",
+            same[0].text
+        );
+        // One warning each, as the notes have them.
+        let texts: Vec<&String> = converted.notes.iter().map(|n| &n.text).collect();
+        assert_eq!(
+            converted
+                .warnings
+                .iter()
+                .filter(|w| w.contains("532.6"))
+                .collect::<Vec<_>>(),
+            texts
+        );
     }
 
     #[test]

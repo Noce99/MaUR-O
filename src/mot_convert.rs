@@ -120,7 +120,8 @@ pub struct SymbolNote {
     /// The map's symbol, an index into [`Map::symbols`].
     pub symbol: usize,
     /// What its objects became: ids of the table, the symbol they are stored as
-    /// first (and an area made for them after it); none where they were left out.
+    /// first (and an area made for them after it, such as the one a line is
+    /// filled under with); none where they were left out.
     pub became: Vec<u16>,
     /// How the map's symbol was matched to the first of them, where it was
     /// stored as another symbol of the table; `None` for objects adapted
@@ -832,22 +833,51 @@ fn convert_cut(
         ));
     }
     // `notes`, `matched` and `remapped_symbols` have one entry per symbol of the map.
+    // One warning per symbol: a symbol stored as another whose lines were also
+    // filled under says both in one.
     for (index, (note, &n)) in notes.into_iter().zip(&remapped_symbols).enumerate() {
-        let (Some(note), Some((id, how))) = (note.filter(|_| n > 0), matched[index]) else {
-            continue;
+        let filled = adapted.filled.get(&index);
+        let note = match (note.filter(|_| n > 0), matched[index], filled) {
+            (Some(note), Some((id, how)), _) => {
+                let text = match filled {
+                    Some(f) if f.objects < n => {
+                        format!(
+                            "{note}, {} of its lines {}: {n} objects",
+                            f.objects,
+                            f.text(table)
+                        )
+                    }
+                    Some(f) => format!("{note}, its lines {}: {n} objects", f.text(table)),
+                    None => format!("{note}: {n} objects"),
+                };
+                SymbolNote {
+                    text,
+                    symbol: index,
+                    became: std::iter::once(id).chain(filled.map(|f| f.area)).collect(),
+                    how: Some(how),
+                    line: (how == Match::Table)
+                        .then(|| table.crossref_line(&map.symbols[index], map))
+                        .flatten(),
+                    objects: n,
+                }
+            }
+            (_, _, Some(f)) => SymbolNote {
+                text: format!(
+                    "lines of symbol {} {}: {} objects",
+                    describe(&map.symbols[index]),
+                    f.text(table),
+                    f.objects
+                ),
+                symbol: index,
+                became: vec![f.line, f.area],
+                how: None,
+                line: None,
+                objects: f.objects,
+            },
+            _ => continue,
         };
-        let text = format!("{note}: {n} objects");
-        converted.warnings.push(text.clone());
-        converted.notes.push(SymbolNote {
-            text,
-            symbol: index,
-            became: vec![id],
-            how: Some(how),
-            line: (how == Match::Table)
-                .then(|| table.crossref_line(&map.symbols[index], map))
-                .flatten(),
-            objects: n,
-        });
+        converted.warnings.push(note.text.clone());
+        converted.notes.push(note);
     }
     for (index, &n) in dropped_symbols.iter().enumerate() {
         if n == 0 {

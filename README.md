@@ -772,7 +772,8 @@ ISSprOM has the areas only, of three dots at least), as the smallest square of
 that area showing them, squares which overlap as one area; and filled under, for a
 line whose symbol paints its middle in a colour (a stairway in a paved brown)
 where the standard's leaves it empty, with the standard's plain area of the
-closest colour. All of it is worked out from the symbols themselves. A
+closest colour (one warning with the symbol it is stored as, where that is
+another). All of it is worked out from the symbols themselves. A
 projected reference point far outside its UTM zone is warned about too: the
 map is placed where its geographic reference point says, which is then
 probably not where it is. The nodes are stored on a grid of `--grid-cm`
