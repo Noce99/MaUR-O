@@ -199,7 +199,8 @@ pub struct SymbolEntry {
     pub paint: Option<i32>,
     /// For a line, which side of it the symbol draws on, in mm: positive to the
     /// right of the line's direction, 0 for both alike
-    /// ([`crate::mot_adapt::line_side`]).
+    /// ([`crate::mot_adapt::line_side`]). For a point, which side of where it
+    /// stands, along its own `y` ([`crate::mot_adapt::point_side`]).
     pub side: f64,
     /// For a line, whether it paints its middle in a colour (a road's infill),
     /// not only borders or symbols along it (a stairway's outline and steps).
@@ -515,10 +516,10 @@ impl SymbolTable {
                 fill: crate::mot_cut::fill_priority(symbol, &map),
                 top: crate::mot_cut::top_priority(symbol, &map),
                 paint: crate::mot_cut::paint_priority(symbol, &map),
-                side: if kind == SymbolKind::Line {
-                    crate::mot_adapt::line_side(symbol, &map)
-                } else {
-                    0.0
+                side: match kind {
+                    SymbolKind::Line => crate::mot_adapt::line_side(symbol, &map),
+                    SymbolKind::Point => crate::mot_adapt::point_side(symbol),
+                    _ => 0.0,
                 },
                 body: crate::mot_adapt::body(symbol, &map).is_some(),
                 body_rgb: crate::mot_adapt::body(symbol, &map)

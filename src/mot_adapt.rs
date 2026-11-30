@@ -14,6 +14,13 @@
 //!   line is reversed: the standard then draws it on the side the map did.
 //!   Which side a symbol draws on is worked out from the symbol itself
 //!   ([`line_side`]), so no table has to say it.
+//! - **Turned half round**: a point symbol which turns with its object and draws
+//!   on one side of where it stands (the ticks of a cliff of minimum size) is
+//!   drawn on the side of its own `y` its symbol has it on. Where the map's symbol
+//!   has it at positive `y` and the standard's at negative, or the other way (the
+//!   club's ticks hang down from the top line, ISSprOM's stand up from it), the
+//!   point is turned 180°: the standard then draws it on the side the map did
+//!   ([`point_side`]).
 //! - **Moved aside**: a line which draws nothing along its middle, only symbols
 //!   beside it (a tunnel entrance's triangles), where the standard's symbols
 //!   stand further from the line or nearer to it than the map's (the club's
@@ -66,6 +73,9 @@ pub struct Adapted {
     /// The new coordinates of the objects cut or turned round, by index in
     /// [`Map::objects`]: empty for one taken away whole.
     pub coords: BTreeMap<usize, CoordList>,
+    /// The new rotations, in radians, of the points turned half round, by index
+    /// in [`Map::objects`].
+    pub rotations: BTreeMap<usize, f64>,
     /// Objects stored as well as the map's: each with the id of its symbol in
     /// the table. Its `symbol_index` is the map's symbol it was made for.
     pub extras: Vec<(Object, u16)>,
@@ -127,12 +137,14 @@ pub fn adapt(map: &Map, table: &SymbolTable) -> Adapted {
     let cuts = cut_hidden(map, table);
     let mut adapted = Adapted {
         coords: cuts.coords,
+        rotations: BTreeMap::new(),
         extras: Vec::new(),
         warnings: cuts.warnings,
         notes: Vec::new(),
         filled: BTreeMap::new(),
     };
     turn_round(map, table, &mut adapted);
+    turn_points(map, table, &mut adapted);
     make_areas(map, table, &mut adapted);
     points_to_areas(map, table, &mut adapted);
     fill_under(map, table, &mut adapted);
@@ -242,6 +254,84 @@ fn turn_round(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
             line_target(symbol, map, table).into_iter().collect(),
             n,
         );
+    }
+}
+
+/// Whether symbols drawing on the sides `a` and `b` ([`line_side`],
+/// [`point_side`]) draw on opposite ones: each on one side, not the same.
+fn opposite(a: f64, b: f64) -> bool {
+    a.abs() >= SIDED && b.abs() >= SIDED && a * b < 0.0
+}
+
+/// Whether the objects of `own`, one of `map`'s symbols, are turned round when
+/// stored as `standard`, one of `reference`'s: a line reversed, where both are
+/// lines drawn on opposite sides of it; a point turned 180°, where both are
+/// points which turn with their objects and draw on opposite sides of where
+/// they stand. So that a picture of `standard` turned round shows what the
+/// standard draws of `own`'s objects.
+pub fn turned_round(own: &Symbol, map: &Map, standard: &Symbol, reference: &Map) -> bool {
+    match (own, standard) {
+        (Symbol::Point(a), Symbol::Point(b)) => {
+            a.is_rotatable && b.is_rotatable && opposite(point_side(own), point_side(standard))
+        }
+        _ => {
+            SymbolKind::of(own, map) == SymbolKind::Line
+                && SymbolKind::of(standard, reference) == SymbolKind::Line
+                && opposite(line_side(own, map), line_side(standard, reference))
+        }
+    }
+}
+
+/// Turns 180° the points whose symbol draws on the other side of where they
+/// stand from the standard's.
+fn turn_points(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
+    // For each symbol, the standard's it is turned to match.
+    let targets: Vec<Option<u16>> = map
+        .symbols
+        .iter()
+        .map(|symbol| {
+            let Symbol::Point(own) = symbol else {
+                return None;
+            };
+            if !symbol.is_visible() || !own.is_rotatable {
+                return None;
+            }
+            let (id, _) = table.closest(symbol, map)?;
+            let entry = table.get(id)?;
+            (entry.kind == SymbolKind::Point
+                && entry.rotatable
+                && opposite(point_side(symbol), entry.side))
+            .then_some(id)
+        })
+        .collect();
+    let mut turned = vec![0usize; map.symbols.len()];
+    for (index, object) in map.objects.iter().enumerate() {
+        let (Some(s), ObjectKind::Point) = (object.symbol_index, &object.kind) else {
+            continue;
+        };
+        if targets[s].is_none() || adapted.coords.contains_key(&index) {
+            continue;
+        }
+        adapted
+            .rotations
+            .insert(index, object.rotation + std::f64::consts::PI);
+        turned[s] += 1;
+    }
+    for (s, n) in turned.into_iter().enumerate() {
+        let Some(id) = targets[s].filter(|_| n > 0) else {
+            continue;
+        };
+        let symbol = &map.symbols[s];
+        let target = table.get(id).expect("an id of the table");
+        let text = format!(
+            "points of symbol {} \"{}\" turned 180°: {} \"{}\" draws on the other side of \
+             where it stands",
+            symbol.code(),
+            symbol.name(),
+            target.code,
+            target.name,
+        );
+        note(adapted, format!("{text}: {n} objects"), s, vec![id], n);
     }
 }
 
@@ -666,6 +756,18 @@ pub fn line_side(symbol: &Symbol, map: &Map) -> f64 {
     reach.map_or(0.0, |(lo, hi)| (lo + hi) / 2.0)
 }
 
+/// Which side of where it stands `symbol` draws on, for a point symbol: in mm,
+/// the middle of how far it reaches either way along its own `y` (down the
+/// paper, unturned), 0 for one drawn alike on both sides or for any other
+/// symbol. A cliff of minimum size, its ticks hanging from its top line, draws
+/// at positive `y`.
+pub fn point_side(symbol: &Symbol) -> f64 {
+    match symbol {
+        Symbol::Point(p) => point_reach(p).map_or(0.0, |(lo, hi)| (lo + hi) / 2.0),
+        _ => 0.0,
+    }
+}
+
 /// How far a point symbol reaches across `y`, in its own frame: `(lowest,
 /// highest)`, `None` where it draws nothing.
 fn point_reach(point: &PointSymbol) -> Option<(f64, f64)> {
@@ -789,6 +891,58 @@ mod tests {
         // Steps across a stairway reach as far on both sides.
         let stairs = map(&[&stairway("532.6", 1)], &[]);
         assert!(line_side(&stairs.symbols[0], &stairs).abs() < 1e-9);
+    }
+
+    /// A cliff of minimum size: a top line 0.9 mm long with two ticks from it,
+    /// towards `y` (in 1/1000 mm, as a file has them).
+    fn small_cliff(code: &str, y: i32) -> String {
+        let line = |coords: &str, width: i32| {
+            format!(
+                r#"<element><symbol type="2" code=""><line_symbol color="0" line_width="{width}" minimum_length="0" join_style="1" cap_style="0" start_offset="0" end_offset="0" segment_length="4000" end_length="0" dash_length="4000" break_length="1000" dashes_in_group="1" in_group_break_length="500" mid_symbols_per_spot="1" mid_symbol_distance="0"/></symbol><object type="1"><coords count="2">{coords}</coords></object></element>"#
+            )
+        };
+        format!(
+            r#"<symbol type="1" id="{{id}}" code="{code}" name="s{{id}}"><point_symbol rotatable="true" inner_radius="1000" inner_color="-1" outer_width="0" outer_color="-1" elements="3">{}{}{}</point_symbol></symbol>"#,
+            line("-450 0;450 0;", 300),
+            line(&format!("270 0;270 {y};"), 180),
+            line(&format!("-270 0;-270 {y};"), 180),
+        )
+    }
+
+    #[test]
+    fn a_point_drawn_on_the_other_side_from_the_standard_is_turned_half_round() {
+        // The club's ticks hang down (positive y), ISSprOM's 202.2 stand up.
+        let xml = format!(
+            r#"<map><colors count="1"><color priority="0" name="black" c="0" m="0" y="0" k="1" opacity="1"/></colors><symbols count="2">{}{}</symbols><parts count="1" current="0"><part name="default"><objects count="3"><object type="0" symbol="0" rotation="0.5"><coords count="1">0 0;</coords></object><object type="0" symbol="0" rotation="-1"><coords count="1">5000 0;</coords></object><object type="0" symbol="1" rotation="0.5"><coords count="1">9000 0;</coords></object></objects></part></parts></map>"#,
+            small_cliff("202.2", 750).replace("{id}", "0"),
+            small_cliff("202.2.1", -750).replace("{id}", "1"),
+        );
+        let m = read_xml_map_str(&xml).unwrap().0;
+        assert!(point_side(&m.symbols[0]) > SIDED);
+        assert!(point_side(&m.symbols[1]) < -SIDED);
+        let table = SymbolTable::issprom();
+        let entry = table.get(table.id_of("202.2").unwrap()).unwrap();
+        assert!(entry.side < -SIDED, "{}", entry.side);
+
+        let adapted = adapt(&m, &table);
+        let pi = std::f64::consts::PI;
+        assert!((adapted.rotations[&0] - (0.5 + pi)).abs() < 1e-9);
+        assert!((adapted.rotations[&1] - (-1.0 + pi)).abs() < 1e-9);
+        // Its ticks already stand up as the standard's do: left as it is.
+        assert!(!adapted.rotations.contains_key(&2));
+        assert_eq!(adapted.notes.len(), 1, "{:?}", adapted.warnings);
+        let note = &adapted.notes[0];
+        assert_eq!((note.symbol, note.objects), (0, 2));
+        assert_eq!(note.became, vec![table.id_of("202.2").unwrap()]);
+        assert!(
+            note.text
+                .starts_with("points of symbol 202.2 \"s0\" turned 180°: 202.2 ")
+                && note.text.ends_with(": 2 objects"),
+            "{}",
+            note.text
+        );
+        assert!(turned_round(&m.symbols[0], &m, &m.symbols[1], &m));
+        assert!(!turned_round(&m.symbols[0], &m, &m.symbols[0], &m));
     }
 
     #[test]

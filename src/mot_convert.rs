@@ -694,7 +694,13 @@ fn convert_cut(
                 ObjectKind::Point => table.get(id_in_table).is_some_and(|e| e.rotatable),
                 _ => true,
             };
-        let rotation = if turns { object.rotation } else { 0.0 } + frame;
+        // Its own, or the one it was turned to ([`Adapted::rotations`]).
+        let own_rotation = match made {
+            None => adapted.rotations.get(&position).copied(),
+            Some(_) => None,
+        }
+        .unwrap_or(object.rotation);
+        let rotation = if turns { own_rotation } else { 0.0 } + frame;
 
         for tile_id in TileId::covering(options.zoom, grown) {
             let (west, top) = tile_id.origin();
@@ -2108,6 +2114,51 @@ mod tests {
             (turned - std::f64::consts::FRAC_PI_2).abs() < 1e-3,
             "{turned}"
         );
+    }
+
+    /// A point whose symbol draws on the other side of where it stands from the
+    /// standard's (a cliff of minimum size with its ticks hanging down, the
+    /// standard's standing up) is stored turned half round
+    /// ([`crate::mot_adapt`]), so that the standard draws it as the map did.
+    #[test]
+    fn a_point_drawn_on_the_other_side_from_the_standard_is_stored_turned_half_round() {
+        let rotation_of = |mirrored: bool| {
+            let mut map = empty_map();
+            let index = map
+                .symbols
+                .iter()
+                .position(|s| match s {
+                    Symbol::Point(p) => {
+                        p.is_rotatable
+                            && s.is_visible()
+                            && !s.code().is_empty()
+                            && crate::mot_adapt::point_side(s).abs() > 0.1
+                    }
+                    _ => false,
+                })
+                .expect("ISOM has a point drawn on one side");
+            if mirrored {
+                let Symbol::Point(p) = &mut map.symbols[index] else {
+                    unreachable!()
+                };
+                for element in &mut p.elements {
+                    for c in &mut element.object.coords {
+                        c.y = -c.y;
+                    }
+                }
+            }
+            let mut o = Object::new(ObjectKind::Point);
+            o.symbol_id = map.symbol_ids[index];
+            o.symbol_index = Some(index);
+            o.coords = vec![Coord::new(0.0, 0.0, 0)];
+            o.rotation = 0.3;
+            map.objects.push(o);
+            let converted = convert_map(&map);
+            assert_eq!(converted.notes.len(), usize::from(mirrored));
+            converted.tiles.values().next().unwrap().objects[0].rotation
+        };
+        let turned = (rotation_of(true) - rotation_of(false)).rem_euclid(std::f64::consts::TAU);
+        assert!((turned - std::f64::consts::PI).abs() < 1e-3, "{turned}");
     }
 
     /// A symbol which does not turn (a prominent landform feature) is drawn up
