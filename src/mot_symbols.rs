@@ -620,10 +620,17 @@ impl SymbolTable {
     }
 
     /// Which standard a map is drawn to. What the map says it is, where it says;
-    /// otherwise the table whose symbols its objects use: a symbol with the code
-    /// of a table's counts for it, and again if the name is the same too, by the
-    /// number of objects it has. Failing that, by scale: 1:6000 or larger is
-    /// sprint.
+    /// otherwise its scale, where only one standard has it: 1:7500 or smaller is
+    /// ISOM, 1:5000 or larger ISSprOM. Between, or with no scale, the table whose
+    /// symbols its objects use: a symbol with the code of a table's counts for it
+    /// (`101.0`, as OCAD numbers the symbol a set has as `101`, as `101`), and
+    /// again if the name is the same too, by the number of objects it has; a tie,
+    /// 1:6000 or larger is sprint.
+    ///
+    /// The scale before the symbols: a forest map in a set of OCAD's has codes of
+    /// either standard (a Swedish 1:15000's 11572 cliffs without tags, `202.1`, a
+    /// line as ISSprOM's 202.1 is and ISOM's is not, made it a sprint map, drawn
+    /// with ISSprOM's 1:4000 symbols: a quarter of their size on the ground).
     pub fn detect(map: &Map) -> Standard {
         if let Some(set) = &map.symbol_set {
             let set = set.to_ascii_lowercase();
@@ -633,6 +640,11 @@ impl SymbolTable {
             if set.contains("isom") {
                 return Standard::Isom;
             }
+        }
+        match map.scale_denominator {
+            s if s >= 7500 => return Standard::Isom,
+            s if s > 0 && s <= 5000 => return Standard::Issprom,
+            _ => {}
         }
         let mut objects = vec![0usize; map.symbols.len()];
         for o in &map.objects {
@@ -647,7 +659,11 @@ impl SymbolTable {
                     continue;
                 }
                 let kind = SymbolKind::of(symbol, map);
-                let Some(entry) = table.id_of(symbol.code()).and_then(|id| table.get(id)) else {
+                let code = symbol.code();
+                let id = table
+                    .id_of(code)
+                    .or_else(|| table.id_of(code.strip_suffix(".0")?));
+                let Some(entry) = id.and_then(|id| table.get(id)) else {
                     continue;
                 };
                 if entry.kind != kind {
@@ -833,18 +849,54 @@ mod tests {
         assert_eq!(SymbolTable::detect(&map), Standard::Issprom);
         map.symbol_set = Some("ISOM 2017-2".into());
         assert_eq!(SymbolTable::detect(&map), Standard::Isom);
-        // Saying nothing, it is the symbols the objects use which decide, and not
-        // the scale.
+        // Saying nothing, a scale only one standard has decides, whatever its
+        // symbols: ISSprOM's at 1:15000 are a forest map's, ISOM's at 1:4000 a
+        // sprint map's.
         map.symbol_set = None;
+        assert!(!map.objects.is_empty());
         map.scale_denominator = 15000;
-        if !map.objects.is_empty() {
-            assert_eq!(SymbolTable::detect(&map), Standard::Issprom);
-        }
+        assert_eq!(SymbolTable::detect(&map), Standard::Isom);
+        map.scale_denominator = 7500;
+        assert_eq!(SymbolTable::detect(&map), Standard::Isom);
+        let (mut isom, _) = read_xml_map_str(SymbolTable::isom().reference()).unwrap();
+        isom.symbol_set = None;
+        assert!(!isom.objects.is_empty());
+        isom.scale_denominator = 4000;
+        assert_eq!(SymbolTable::detect(&isom), Standard::Issprom);
+        // Between, it is the symbols the objects use.
+        map.scale_denominator = 6000;
+        assert_eq!(SymbolTable::detect(&map), Standard::Issprom);
+        isom.scale_denominator = 6000;
+        assert_eq!(SymbolTable::detect(&isom), Standard::Isom);
         // With no objects either, it is the scale.
         map.objects.clear();
-        map.scale_denominator = 4000;
+        map.scale_denominator = 6000;
         assert_eq!(SymbolTable::detect(&map), Standard::Issprom);
-        map.scale_denominator = 15000;
+        map.scale_denominator = 0;
+        assert_eq!(SymbolTable::detect(&map), Standard::Isom);
+    }
+
+    #[test]
+    fn a_code_as_ocad_numbers_it_counts_for_the_symbol_it_is() {
+        // ISOM's own symbols, numbered as OCAD's sets do (`101.0` for `101`), with
+        // no scale to go by: they are ISOM's still.
+        let text = SymbolTable::isom().reference();
+        let mut ocad = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find(" code=\"") {
+            let start = at + " code=\"".len();
+            let end = start + rest[start..].find('"').unwrap();
+            ocad.push_str(&rest[..end]);
+            if !rest[start..end].contains('.') {
+                ocad.push_str(".0");
+            }
+            rest = &rest[end..];
+        }
+        ocad.push_str(rest);
+        let (mut map, _) = read_xml_map_str(&ocad).unwrap();
+        assert!(map.symbols.iter().any(|s| s.code() == "101.0"));
+        map.symbol_set = None;
+        map.scale_denominator = 0;
         assert_eq!(SymbolTable::detect(&map), Standard::Isom);
     }
 
