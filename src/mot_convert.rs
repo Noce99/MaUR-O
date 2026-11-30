@@ -605,7 +605,21 @@ fn convert_cut(
             bounds[2] + margin_m,
             bounds[3] + margin_m,
         ];
-        let rotation = object.rotation + frame;
+        // A point is turned with its paper, as Mapper draws it, and by its own
+        // rotation only where that turns it both in the map (Mapper ignores the
+        // rotation an object keeps of a symbol which does not turn) and in the
+        // table: a knoll or a landform feature stays up the paper, a few degrees
+        // off north on the earth, as on the map.
+        let own_turn = match (&object.kind, symbol) {
+            (ObjectKind::Point, Symbol::Point(p)) if made.is_none() => p.is_rotatable,
+            _ => true,
+        };
+        let turns = own_turn
+            && match object.kind {
+                ObjectKind::Point => table.get(id_in_table).is_some_and(|e| e.rotatable),
+                _ => true,
+            };
+        let rotation = if turns { object.rotation } else { 0.0 } + frame;
 
         for tile_id in TileId::covering(options.zoom, grown) {
             let (west, top) = tile_id.origin();
@@ -1950,7 +1964,7 @@ mod tests {
         for rotation in [0.0, std::f64::consts::FRAC_PI_2] {
             let mut o = object_of(
                 &map,
-                |s| matches!(s, Symbol::Point(_)),
+                |s| s.code() == "101.1",
                 ObjectKind::Point,
                 vec![Coord::new(0.0, 0.0, 0)],
             );
@@ -1964,6 +1978,40 @@ mod tests {
             (turned - std::f64::consts::FRAC_PI_2).abs() < 1e-3,
             "{turned}"
         );
+    }
+
+    /// A symbol which does not turn (a prominent landform feature) is drawn up
+    /// its paper, whatever rotation its object keeps: it is stored turned as
+    /// the map is, and by nothing else.
+    #[test]
+    fn a_point_which_does_not_turn_is_turned_only_as_its_paper_is() {
+        let mut map = empty_map();
+        map.georeferencing.as_mut().unwrap().epsg = 0;
+        let declination = 5.0;
+        let anchor = GeographicAnchor {
+            declination,
+            ..anchor()
+        };
+        for (code, rotation) in [("115", 1.0), ("101.1", 1.0)] {
+            let mut o = object_of(
+                &map,
+                |s| s.code() == code,
+                ObjectKind::Point,
+                vec![Coord::new(0.0, 0.0, 0)],
+            );
+            o.rotation = rotation;
+            map.objects.push(o);
+        }
+        let table = SymbolTable::isom();
+        let converted = convert(&map, &anchor, &table, 0, &Options::default()).unwrap();
+        let tile = converted.tiles.values().next().unwrap();
+        let rotation = |code: &str| {
+            let id = table.id_of(code).unwrap();
+            tile.objects.iter().find(|o| o.symbol == id).unwrap().rotation
+        };
+        let paper = -declination.to_radians();
+        assert!((rotation("115") - paper).abs() < 1e-3, "{}", rotation("115"));
+        assert!((rotation("101.1") - (paper + 1.0)).abs() < 1e-3, "{}", rotation("101.1"));
     }
 
     /// A map whose north is east of true north (declination east) is turned

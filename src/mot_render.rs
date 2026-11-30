@@ -124,6 +124,14 @@ impl TileRenderer {
             }
         }
         turn_with_the_map(&mut template.symbols);
+        // And every point: a tile stores a point's rotation with its paper's
+        // turn in it, and only that for a symbol which does not turn
+        // (`mot_convert`), so drawn as stored it is up its paper, as on the map.
+        for symbol in &mut template.symbols {
+            if let Symbol::Point(p) = symbol {
+                p.is_rotatable = true;
+            }
+        }
         let symbol_scale = f64::from(template.scale_denominator);
         let symbol_index = (0..table.len() as u16)
             .map(|id| {

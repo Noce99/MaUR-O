@@ -166,6 +166,10 @@ pub struct SymbolEntry {
     pub kind: SymbolKind,
     /// How it is generalised for the coarser zoom levels.
     pub rule: ZoomRule,
+    /// For a point, whether an object's own rotation turns it (a cliff's tag,
+    /// a boulder field's triangle); false for one always drawn up the paper
+    /// (a knoll, a prominent landform feature) and for anything else.
+    pub rotatable: bool,
     /// Whether an object of it is kept whole in a tile instead of cut: its
     /// symbol lays dashes or symbols out along the *whole* line, and how Mapper
     /// spaces them depends on that length, so a piece of the line would not
@@ -479,6 +483,7 @@ impl SymbolTable {
                 name: symbol.name().to_string(),
                 kind,
                 rule: zoom_rule(code, kind),
+                rotatable: matches!(symbol, Symbol::Point(p) if p.is_rotatable),
                 whole: lays_out_along(symbol, &map),
                 spaced: spaces_out(symbol, &map, false),
                 width: widest_line(symbol, &map),
@@ -545,10 +550,13 @@ impl SymbolTable {
 
     /// The line of the [`SymbolMap`] for `symbol`, one of `map`'s.
     fn crossref_for(&self, symbol: &Symbol, map: &Map) -> Option<&CrossRule> {
-        if self.own_set(map) {
+        let code = symbol.code();
+        // A map drawn in the table's own set means by a code the set has what
+        // the set does; one the set has not is a symbol its mappers added (a
+        // club's rock pillar as an area), which the symbol map is for.
+        if self.own_set(map) && self.id_of(code).is_some() {
             return None;
         }
-        let code = symbol.code();
         let name = symbol.name().trim().to_lowercase();
         let of_code = || self.crossref.iter().filter(move |r| r.code == code);
         of_code()
@@ -556,8 +564,8 @@ impl SymbolTable {
             .or_else(|| of_code().find(|r| r.name.is_none()))
     }
 
-    /// Whether `map` is drawn in the table's own symbol set, which the
-    /// [`SymbolMap`] is not for.
+    /// Whether `map` is drawn in the table's own symbol set, whose codes the
+    /// [`SymbolMap`] is not for: only those the set has not.
     fn own_set(&self, map: &Map) -> bool {
         map.symbol_set
             .as_deref()
@@ -931,6 +939,32 @@ mod tests {
         for code in ["105", "513", "411", "502.1", "520.2", "520.3", "104.9", "203.9"] {
             assert!(table.id_of(code).is_none(), "{code}");
         }
+    }
+
+    /// A map in the table's own set, Mapper's ISOM 2017-2, with a symbol of its
+    /// mappers' (a rock pillar drawn as an area, 202.4): the symbol map says
+    /// what it is. For a code the set has, the set says.
+    #[test]
+    fn a_map_of_the_tables_own_set_has_its_own_symbols_from_the_symbol_map() {
+        let table = SymbolTable::isom()
+            .with_symbol_map(
+                &SymbolMap::parse("[ISOM 2017-2]\n202.4 206\n212.1 \"Roccia\" 214\n202 -\n")
+                    .unwrap(),
+            )
+            .unwrap();
+        let own = Map {
+            symbol_set: Some("ISOM 2017-2".into()),
+            ..Map::default()
+        };
+        let pillar = area("202.4", "Pilastro di roccia o parete");
+        assert_eq!(code_of(&table, &pillar, &own), Some(("206".into(), Match::Table)));
+        let rock = area("212.1", "Roccia affiorante");
+        assert_eq!(code_of(&table, &rock, &own), Some(("214".into(), Match::Table)));
+        // Not named as the line says: the symbol it is a variant of.
+        let stony = area("212.1", "Stony ground, fight, part");
+        assert_eq!(code_of(&table, &stony, &own), Some(("212".into(), Match::Parent)));
+        let cliff = line("202", "Cliff", 0.25);
+        assert_eq!(code_of(&table, &cliff, &own), Some(("202".into(), Match::Code)));
     }
 
     #[test]
