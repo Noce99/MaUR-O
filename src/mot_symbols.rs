@@ -916,6 +916,24 @@ mod tests {
     }
 
     #[test]
+    fn the_isom_table_is_revision_6_of_2024() {
+        let table = SymbolTable::isom();
+        let name = |code: &str| table.get(table.id_of(code).unwrap()).unwrap().name.clone();
+        assert_eq!(name("105.1"), "Earth wall");
+        assert_eq!(name("105.2"), "Retaining earth wall");
+        assert_eq!(name("203.1"), "Rocky pit or cave");
+        assert_eq!(name("203.2"), "Dangerous pit");
+        assert_eq!(name("513.1"), "Wall");
+        assert_eq!(name("513.2"), "Retaining wall");
+        assert_eq!(name("715"), "Continuing point after map exchange");
+        // Renumbered, or of earlier editions (ISOM 2000, the first of 2017, the
+        // striped 520): not in it.
+        for code in ["105", "513", "411", "502.1", "520.2", "520.3", "104.9", "203.9"] {
+            assert!(table.id_of(code).is_none(), "{code}");
+        }
+    }
+
+    #[test]
     fn something_unlike_everything_is_dropped() {
         let table = SymbolTable::isom();
         let symbol = Symbol::Point(PointSymbol {

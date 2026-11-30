@@ -351,9 +351,9 @@ impl OrienteeringStyle {
         } else if let Some(barrier) = tags.get("barrier") {
             let low = height(tags).is_some_and(|h| h < 1.5);
             match barrier {
-                "wall" | "city_wall" if low => Some(self.pick("513.1", "513")),
+                "wall" | "city_wall" if low => Some("513.1"),
                 "wall" | "city_wall" => Some("515"),
-                "retaining_wall" => Some(self.pick("513.2", "513")),
+                "retaining_wall" => Some("513.2"),
                 "fence" | "wire_fence" | "railing" if low => Some("516"),
                 "fence" | "wire_fence" => Some("518"),
                 "railing" | "guard_rail" => Some("516"),
@@ -490,7 +490,8 @@ impl OrienteeringStyle {
                 _ => None,
             },
             ("stone", _, _) => Some("204"),
-            ("cave_entrance", _, _) => Some(self.pick("203.1", "203.2")),
+            // Both standards draw a cave as 203.1, turned to point into it.
+            ("cave_entrance", _, _) => Some("203.1"),
             ("knoll", _, _) => Some("109"),
             ("hollow" | "depression", _, _) => Some("111"),
             (_, "water_well", _) | (_, _, "fountain" | "drinking_water") => Some("311"),
