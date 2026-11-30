@@ -240,7 +240,7 @@ The dots may be white (scattered trees) or green (scattered bushes / thickets). 
 Minimum width: 2.2 mm
 Minimum area: 6.25 mm² (footprint 100 m²)
 Smaller areas must be left out, exaggerated or shown using the symbol Open land (401).</description><area_symbol inner_color="31" min_area="6300" patterns="1"><pattern type="2" angle="0.785398" line_spacing="750" line_offset="0" offset_along_line="0" point_distance="750"><symbol type="1" code="" name="Fill pattern 1"><point_symbol rotatable="true" inner_radius="300" inner_color="29" outer_width="0" outer_color="-1" elements="0"/></symbol></pattern></area_symbol></symbol>
-<symbol type="4" id="66" code="402.1" name="Open land with scattered trees"><description>An area of meadows with scattered trees or bushes, with grass or similar ground cover offering very good runnability.
+<symbol type="4" id="66" code="402.1" name="Open land with scattered bushes"><description>An area of meadows with scattered trees or bushes, with grass or similar ground cover offering very good runnability.
 The dots may be white (scattered trees) or green (scattered bushes / thickets). Symbols Prominent large tree (417) and Prominent bush or small tree (418) may be added.
 Minimum width: 2.2 mm
 Minimum area: 6.25 mm² (footprint 100 m²)
@@ -253,7 +253,7 @@ Symbols Prominent large tree (417) and Prominent bush or small tree (418) may be
 Minimum width: 2.5 mm.
 Minimum area: 6.25 mm² (footprint 100 m²)
 Smaller areas must be left out, exaggerated or shown using either the symbol Rough open land (403) or Forest (405).</description><area_symbol inner_color="32" min_area="6300" patterns="1"><pattern type="2" angle="0.785398" line_spacing="1000" line_offset="0" offset_along_line="0" point_distance="1000"><symbol type="1" code="" name="Fill pattern 1"><point_symbol rotatable="true" inner_radius="350" inner_color="29" outer_width="0" outer_color="-1" elements="0"/></symbol></pattern></area_symbol></symbol>
-<symbol type="4" id="69" code="404.1" name="Rough open land with scattered trees"><description>An area of rough open land with scattered trees or bushes. The dots may be white (scattered trees) or green (scattered bushes / thickets).
+<symbol type="4" id="69" code="404.1" name="Rough open land with scattered bushes"><description>An area of rough open land with scattered trees or bushes. The dots may be white (scattered trees) or green (scattered bushes / thickets).
 Symbols Prominent large tree (417) and Prominent bush or small tree (418) may be added. Only the white dot variant can be combined with symbol Vegetation: slow running, good visibility (407) or Vegetation: walk, good visibility (409) to show reduced runnability.
 Minimum width: 2.5 mm.
 Minimum area: 6.25 mm² (footprint 100 m²)
