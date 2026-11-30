@@ -224,6 +224,42 @@ fn a_symbol_map_comes_before_the_codes() {
 }
 
 #[test]
+fn a_report_says_what_each_symbol_warned_about_became_and_where() {
+    let dir = tempfile::tempdir().unwrap();
+    let map = make_map_in(dir.path(), "isom");
+    let table = dir.path().join("club.txt");
+    std::fs::write(&table, "[ISSprOM 2019-2]\n521  -   # no buildings\n").unwrap();
+    let report = dir.path().join("report.json");
+    Command::cargo_bin("mauro")
+        .unwrap()
+        .args(["tiles", "build"])
+        .args(["--standard", "issprom", "--output"])
+        .arg(dir.path().join("sprint.pmtiles"))
+        .arg("--symbol-map")
+        .arg(&table)
+        .arg("--report")
+        .arg(&report)
+        .arg(&map)
+        .assert()
+        .success();
+    let text = std::fs::read_to_string(&report).unwrap();
+    assert!(text.starts_with("{\"maps\":[{\"path\":"), "{text}");
+    assert!(text.contains("\"standard\":\"ISSprOM 2019-2\""), "{text}");
+    // The buildings, left out by the table's line 2: nothing they became, and
+    // where some of them are.
+    let note = text
+        .split("{\"text\":")
+        .find(|n| n.contains("is left out by line 2 of the symbol map"))
+        .unwrap_or_else(|| panic!("no note of the buildings in {text}"));
+    assert!(note.contains("\"code\":\"521\""), "{note}");
+    assert!(
+        note.contains("\"became\":[],\"how\":null,\"line\":2,"),
+        "{note}"
+    );
+    assert!(note.contains("\"samples\":[{\"at\":[11."), "{note}");
+}
+
+#[test]
 fn a_symbol_map_naming_a_symbol_the_standard_lacks_is_exit_1() {
     let dir = tempfile::tempdir().unwrap();
     let map = make_map_in(dir.path(), "issprom");

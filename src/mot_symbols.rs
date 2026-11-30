@@ -936,7 +936,9 @@ mod tests {
         assert_eq!(name("715"), "Continuing point after map exchange");
         // Renumbered, or of earlier editions (ISOM 2000, the first of 2017, the
         // striped 520): not in it.
-        for code in ["105", "513", "411", "502.1", "520.2", "520.3", "104.9", "203.9"] {
+        for code in [
+            "105", "513", "411", "502.1", "520.2", "520.3", "104.9", "203.9",
+        ] {
             assert!(table.id_of(code).is_none(), "{code}");
         }
     }
@@ -957,14 +959,26 @@ mod tests {
             ..Map::default()
         };
         let pillar = area("202.4", "Pilastro di roccia o parete");
-        assert_eq!(code_of(&table, &pillar, &own), Some(("206".into(), Match::Table)));
+        assert_eq!(
+            code_of(&table, &pillar, &own),
+            Some(("206".into(), Match::Table))
+        );
         let rock = area("212.1", "Roccia affiorante");
-        assert_eq!(code_of(&table, &rock, &own), Some(("214".into(), Match::Table)));
+        assert_eq!(
+            code_of(&table, &rock, &own),
+            Some(("214".into(), Match::Table))
+        );
         // Not named as the line says: the symbol it is a variant of.
         let stony = area("212.1", "Stony ground, fight, part");
-        assert_eq!(code_of(&table, &stony, &own), Some(("212".into(), Match::Parent)));
+        assert_eq!(
+            code_of(&table, &stony, &own),
+            Some(("212".into(), Match::Parent))
+        );
         let cliff = line("202", "Cliff", 0.25);
-        assert_eq!(code_of(&table, &cliff, &own), Some(("202".into(), Match::Code)));
+        assert_eq!(
+            code_of(&table, &cliff, &own),
+            Some(("202".into(), Match::Code))
+        );
     }
 
     #[test]

@@ -32,6 +32,7 @@
 //! | `--grid-cm` | 5 | resolution of the nodes, in centimetres of Mercator |
 //! | `--buffer` | 0.03125 | how far past its edge a tile keeps what it holds, as a fraction of its side |
 //! | `--symbol-map` | none | a cross-reference table from the maps' own codes to the standard's |
+//! | `--report` | none | a JSON file saying, for each warning about a symbol, what its objects became and where some of them are |
 //!
 //! The levels from `--zoom` up to `--min-zoom` are all written. The finest has
 //! every object as drawn. A coarser level has only what the rules of each symbol
@@ -51,6 +52,17 @@
 //! filled under where the map's symbol paints a middle the standard's leaves
 //! empty. Each is a warning.
 //!
+//! `--report FILE` writes the warnings about symbols as JSON too, for a page to
+//! show them: for each map (`path` as given, `standard`), its `notes`, each with
+//! the warning's `text`, the map's `symbol` (its index among the map's symbols,
+//! its `code` and `name`), what its objects `became` (the table's `id`, `code`
+//! and `name` of each; none where they were left out), `how` the symbol was
+//! matched (`parent`, `name`, `table`, or null for objects adapted or left out),
+//! the symbol map's `line`, how many `objects`, and up to 200 `samples` of where
+//! they are (`at`, `[longitude, latitude]`, and `bounds`, `[west, south, east,
+//! north]`, in degrees), spread over the map in an order along which one is
+//! usually close to the next.
+//!
 //! Every level also has the area each map covers (a rectangle in the map's own
 //! frame round the objects it draws), as an area of its own in the tiles, so the
 //! levels too coarse for any symbol (below zoom 11 for ISOM) still say where
@@ -64,7 +76,7 @@
 //! every tile it crosses, as Mapper's spacing depends on that length.
 //!
 //! Exit codes: 0 success, 1 bad usage, 2 a map cannot be read or none can be
-//! converted, 4 the archive cannot be written.
+//! converted, 4 the archive (or the report) cannot be written.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -73,8 +85,10 @@ use std::process::ExitCode;
 use clap::{Parser, ValueEnum};
 use maur_o::mot::{Tile, TileId};
 use maur_o::mot_archive::{write, ArchiveInfo};
-use maur_o::mot_convert::{convert_levels, merge_tiles, read_placed_map, Options};
-use maur_o::mot_symbols::{SymbolMap, SymbolTable};
+use maur_o::mot_convert::{
+    convert_levels, merge_tiles, read_placed_map, symbol_samples, Options, SymbolNote,
+};
+use maur_o::mot_symbols::{Match, SymbolMap, SymbolTable};
 use maur_o::osm_orienteering::Standard;
 
 /// Which symbol set the maps are stored in.
@@ -133,6 +147,102 @@ pub struct Args {
     /// before matching by code, for every map not drawn to the standard itself.
     #[arg(long, value_name = "FILE")]
     symbol_map: Option<PathBuf>,
+
+    /// A JSON file to write the warnings about symbols to: for each, what the
+    /// symbol's objects became, how it was matched, and where up to 200 of
+    /// them are.
+    #[arg(long, value_name = "FILE")]
+    report: Option<PathBuf>,
+}
+
+/// How many objects of a symbol `--report` says where they are.
+const REPORT_SAMPLES: usize = 200;
+
+/// `text` as a JSON string, with its quotes.
+fn json_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c if (c as u32) < 0x20 => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A number of degrees in JSON: to a centimetre or so, and never NaN.
+fn json_degrees(v: f64) -> String {
+    if v.is_finite() {
+        format!("{v:.7}")
+    } else {
+        "0".into()
+    }
+}
+
+/// One map's notes as `--report` writes them.
+fn report_map(
+    path: &Path,
+    table: &SymbolTable,
+    map: &maur_o::map::Map,
+    anchor: &maur_o::orthophoto::GeographicAnchor,
+    notes: &[SymbolNote],
+) -> String {
+    let entry = |id: &u16| {
+        table.get(*id).map_or_else(String::new, |e| {
+            format!(
+                "{{\"id\":{id},\"code\":{},\"name\":{}}}",
+                json_string(&e.code),
+                json_string(&e.name)
+            )
+        })
+    };
+    let notes: Vec<String> = notes
+        .iter()
+        .map(|n| {
+            let symbol = &map.symbols[n.symbol];
+            let became: Vec<String> = n.became.iter().map(entry).filter(|e| !e.is_empty()).collect();
+            let how = match n.how {
+                Some(Match::Code) => "\"code\"",
+                Some(Match::Parent) => "\"parent\"",
+                Some(Match::Name) => "\"name\"",
+                Some(Match::Table) => "\"table\"",
+                None => "null",
+            };
+            let samples: Vec<String> = symbol_samples(map, anchor, n.symbol, REPORT_SAMPLES)
+                .unwrap_or_default()
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{{\"at\":[{},{}],\"bounds\":[{}]}}",
+                        json_degrees(s.at.0),
+                        json_degrees(s.at.1),
+                        s.bounds.map(json_degrees).join(",")
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"text\":{},\"symbol\":{{\"index\":{},\"code\":{},\"name\":{}}},\"became\":[{}],\"how\":{how},\"line\":{},\"objects\":{},\"samples\":[{}]}}",
+                json_string(&n.text),
+                n.symbol,
+                json_string(symbol.code()),
+                json_string(symbol.name()),
+                became.join(","),
+                n.line.map_or("null".into(), |l| l.to_string()),
+                n.objects,
+                samples.join(",")
+            )
+        })
+        .collect();
+    format!(
+        "{{\"path\":{},\"standard\":{},\"notes\":[{}]}}",
+        json_string(&path.display().to_string()),
+        json_string(table.standard),
+        notes.join(",")
+    )
 }
 
 fn parse_buffer(text: &str) -> Result<f64, String> {
@@ -184,6 +294,7 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
     }
     let mut groups: Vec<Group> = Vec::new();
     let mut converted_maps = 0usize;
+    let mut reported: Vec<String> = Vec::new();
     for path in &args.maps {
         let bytes = std::fs::read(path).map_err(|e| {
             (
@@ -237,6 +348,9 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
         for warning in &converted.warnings {
             eprintln!("Warning: {}: {warning}", path.display());
         }
+        if args.report.is_some() {
+            reported.push(report_map(path, &table, &map, &anchor, &converted.notes));
+        }
         eprintln!(
             "{} ({}): {} objects stored ({} dropped, {} under another symbol, {} hidden or helper left out)",
             path.display(),
@@ -262,6 +376,16 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
         }
         merge_tiles(&mut groups[index].tiles, converted.tiles);
         converted_maps += 1;
+    }
+    if let Some(report) = &args.report {
+        std::fs::write(report, format!("{{\"maps\":[{}]}}\n", reported.join(","))).map_err(
+            |e| {
+                (
+                    ExitCode::from(4),
+                    format!("Error: cannot write {}: {e}", report.display()),
+                )
+            },
+        )?;
     }
     if converted_maps == 0 {
         return Err((
@@ -311,7 +435,7 @@ pub fn exit_meaning(code: i32) -> Option<&'static str> {
         0 => "success",
         1 => "usage error",
         2 => "a map could not be read, or none could be converted",
-        4 => "the archive could not be written",
+        4 => "the archive (or the report) could not be written",
         _ => return None,
     })
 }

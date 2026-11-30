@@ -719,7 +719,7 @@ Converts maps into a MOT archive, the tiled world-map format of
 stored by id in a table (ISOM 2017-2 or ISSprOM 2019-2) instead of as definitions.
 
 ```
-mauro tiles build [--standard auto|isom|issprom] [--zoom 14] [--min-zoom 0] [--grid-cm 5] [--buffer 0.03125] [--symbol-map FILE] --output world.pmtiles <map-file>...
+mauro tiles build [--standard auto|isom|issprom] [--zoom 14] [--min-zoom 0] [--grid-cm 5] [--buffer 0.03125] [--symbol-map FILE] [--report FILE] --output world.pmtiles <map-file>...
 ```
 
 The maps are Mapper files (`.omap`, `.xmap`) or OCAD files (`.ocd`, converted
@@ -777,6 +777,22 @@ projected reference point far outside its UTM zone is warned about too: the
 map is placed where its geographic reference point says, which is then
 probably not where it is. The nodes are stored on a grid of `--grid-cm`
 centimetres, in tiles of zoom `--zoom` (14 is about 2 km wide).
+
+`--report FILE` writes the warnings about symbols as JSON too, for a page to show
+them: for each map, every symbol stored as another, left out or adapted, with
+what its objects became (the table's id, code and name), how it was matched (the
+symbol it is a variant of, the same name, or a line of the symbol map, which is
+given), how many objects, and where up to 200 of them are (the middle and the box
+of each, in degrees), spread over the map in an order along which one is usually
+close to the next:
+
+```json
+{"maps":[{"path":"club.omap","standard":"ISSprOM 2019-2","notes":[
+  {"text":"symbol 106.0 \"Earth bank\" stored as 104 \"Earth bank\" (line 28 of the symbol map): 37 objects",
+   "symbol":{"index":12,"code":"106.0","name":"Earth bank"},
+   "became":[{"id":3,"code":"104","name":"Earth bank"}],"how":"table","line":28,"objects":37,
+   "samples":[{"at":[11.3431,44.4936],"bounds":[11.3430,44.4935,11.3432,44.4937]}]}]}]}
+```
 
 The levels from `--zoom` (the finest, where every object is kept as drawn)
 up to `--min-zoom` (0 by default) are all written. A coarser level has only what the rules of

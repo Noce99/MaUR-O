@@ -100,12 +100,80 @@ pub struct Converted {
     /// One line for every symbol that was remapped or dropped, and for
     /// anything else worth knowing.
     pub warnings: Vec<String>,
+    /// The warnings about one of the map's symbols, each with what its objects
+    /// became: for a page to show the two symbols, and where those objects are.
+    pub notes: Vec<SymbolNote>,
     /// For a pyramid ([`convert_levels`]), what each level came to, finest
     /// first; empty for a single level.
     pub levels: Vec<LevelSummary>,
     /// The id of the area that says what the map covers, where it has one: the
     /// object of the [`COVERAGE_SYMBOL`] in the tiles.
     pub coverage_id: Option<u64>,
+}
+
+/// A warning about one of the map's symbols ([`Converted::warnings`] has its
+/// text too): what its objects were stored as, or that they were left out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SymbolNote {
+    /// The warning, as [`Converted::warnings`] has it.
+    pub text: String,
+    /// The map's symbol, an index into [`Map::symbols`].
+    pub symbol: usize,
+    /// What its objects became: ids of the table, the symbol they are stored as
+    /// first (and an area made for them after it); none where they were left out.
+    pub became: Vec<u16>,
+    /// How the map's symbol was matched to the first of them, where it was
+    /// stored as another symbol of the table; `None` for objects adapted
+    /// ([`crate::mot_adapt`]) or left out.
+    pub how: Option<Match>,
+    /// The line of the table's symbol map that matched it, or left it out.
+    pub line: Option<usize>,
+    /// How many objects.
+    pub objects: usize,
+}
+
+/// Where some of a map's objects are, for a page to go to them one after the
+/// other ([`symbol_samples`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample {
+    /// The middle of its box, `(longitude, latitude)` in degrees.
+    pub at: (f64, f64),
+    /// Its box on the earth, `[west, south, east, north]` in degrees.
+    pub bounds: [f64; 4],
+}
+
+/// Up to `max` of the objects of `map`'s symbol `symbol` (an index into
+/// [`Map::symbols`]), placed as [`convert`] places them: spread over the map, in
+/// an order along which one is usually close to the next (a Z-order curve
+/// through their middles). Objects with no nodes are not among them.
+pub fn symbol_samples(
+    map: &Map,
+    anchor: &GeographicAnchor,
+    symbol: usize,
+    max: usize,
+) -> Result<Vec<Sample>, String> {
+    let placement = Placement::new(map, anchor)?;
+    let mut all: Vec<(u64, Sample)> = map
+        .objects
+        .iter()
+        .filter(|o| o.symbol_index == Some(symbol) && !o.coords.is_empty())
+        .map(|o| {
+            let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+            for c in &o.coords {
+                let (lat, lon) = placement.geographic(c.x, c.y);
+                b = [b[0].min(lon), b[1].min(lat), b[2].max(lon), b[3].max(lat)];
+            }
+            let at = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+            let (x, y) = web_mercator(at.1, at.0);
+            (morton(x, y), Sample { at, bounds: b })
+        })
+        .collect();
+    all.sort_by_key(|(key, _)| *key);
+    if all.len() <= max {
+        return Ok(all.into_iter().map(|(_, s)| s).collect());
+    }
+    // Evenly along the curve: as spread over the map as the objects are.
+    Ok((0..max).map(|i| all[i * all.len() / max].1).collect())
 }
 
 /// What one level of a pyramid came to.
@@ -318,6 +386,7 @@ pub fn convert(
         &adapted,
     )?;
     result.warnings.extend(adapted.warnings);
+    result.notes.extend(adapted.notes);
     Ok(result)
 }
 
@@ -390,10 +459,12 @@ fn convert_cut(
     // What each symbol of the map becomes, worked out once, and for one stored
     // as another symbol, the note saying so (with its count, once known).
     let mut mapped: Vec<Option<u16>> = Vec::with_capacity(map.symbols.len());
+    let mut matched: Vec<Option<(u16, Match)>> = Vec::with_capacity(map.symbols.len());
     let mut notes: Vec<Option<String>> = Vec::with_capacity(map.symbols.len());
     for symbol in &map.symbols {
         let found = table.closest(symbol, map);
         mapped.push(found.map(|(id, _)| id));
+        matched.push(found);
         notes.push(match found {
             Some((id, how)) if how != Match::Code => {
                 let target = table.get(id).expect("an id of the table");
@@ -425,6 +496,7 @@ fn convert_cut(
         generalized: 0,
         remapped: 0,
         warnings: Vec::new(),
+        notes: Vec::new(),
         levels: Vec::new(),
         coverage_id: None,
     };
@@ -757,33 +829,53 @@ fn convert_cut(
             "texts are left out, the tiles keep none: {texts} objects"
         ));
     }
-    // `notes` and `remapped_symbols` both have one entry per symbol of the map.
-    converted.warnings.extend(
-        notes
-            .into_iter()
-            .zip(&remapped_symbols)
-            .filter(|(_, &n)| n > 0)
-            .filter_map(|(note, n)| note.map(|note| format!("{note}: {n} objects"))),
-    );
+    // `notes`, `matched` and `remapped_symbols` have one entry per symbol of the map.
+    for (index, (note, &n)) in notes.into_iter().zip(&remapped_symbols).enumerate() {
+        let (Some(note), Some((id, how))) = (note.filter(|_| n > 0), matched[index]) else {
+            continue;
+        };
+        let text = format!("{note}: {n} objects");
+        converted.warnings.push(text.clone());
+        converted.notes.push(SymbolNote {
+            text,
+            symbol: index,
+            became: vec![id],
+            how: Some(how),
+            line: (how == Match::Table)
+                .then(|| table.crossref_line(&map.symbols[index], map))
+                .flatten(),
+            objects: n,
+        });
+    }
     for (index, &n) in dropped_symbols.iter().enumerate() {
         if n == 0 {
             continue;
         }
         let symbol = &map.symbols[index];
-        converted
-            .warnings
-            .push(match table.crossref_line(symbol, map) {
-                Some(line) if table.left_out(symbol, map) => format!(
-                    "symbol {} is left out by line {line} of the symbol map: {n} objects",
-                    describe(symbol)
-                ),
-                _ => format!(
-                    "symbol {} has no close symbol in {}, so its {} objects were dropped",
-                    describe(symbol),
-                    table.standard,
-                    n
-                ),
-            });
+        let line = table
+            .crossref_line(symbol, map)
+            .filter(|_| table.left_out(symbol, map));
+        let text = match line {
+            Some(line) => format!(
+                "symbol {} is left out by line {line} of the symbol map: {n} objects",
+                describe(symbol)
+            ),
+            None => format!(
+                "symbol {} has no close symbol in {}, so its {} objects were dropped",
+                describe(symbol),
+                table.standard,
+                n
+            ),
+        };
+        converted.warnings.push(text.clone());
+        converted.notes.push(SymbolNote {
+            text,
+            symbol: index,
+            became: Vec::new(),
+            how: None,
+            line,
+            objects: n,
+        });
     }
     Ok(converted)
 }
@@ -1156,6 +1248,7 @@ pub fn convert_levels(
         &adapted,
     )?;
     result.warnings.extend(adapted.warnings.iter().cloned());
+    result.notes.extend(adapted.notes.iter().cloned());
     result.levels.push(LevelSummary {
         zoom: detail,
         objects: result.objects,
@@ -2007,11 +2100,23 @@ mod tests {
         let tile = converted.tiles.values().next().unwrap();
         let rotation = |code: &str| {
             let id = table.id_of(code).unwrap();
-            tile.objects.iter().find(|o| o.symbol == id).unwrap().rotation
+            tile.objects
+                .iter()
+                .find(|o| o.symbol == id)
+                .unwrap()
+                .rotation
         };
         let paper = -declination.to_radians();
-        assert!((rotation("115") - paper).abs() < 1e-3, "{}", rotation("115"));
-        assert!((rotation("101.1") - (paper + 1.0)).abs() < 1e-3, "{}", rotation("101.1"));
+        assert!(
+            (rotation("115") - paper).abs() < 1e-3,
+            "{}",
+            rotation("115")
+        );
+        assert!(
+            (rotation("101.1") - (paper + 1.0)).abs() < 1e-3,
+            "{}",
+            rotation("101.1")
+        );
     }
 
     /// A map whose north is east of true north (declination east) is turned
@@ -2217,6 +2322,89 @@ mod tests {
                 warning.ends_with(&format!(": {count} objects")),
                 "{warning}"
             );
+        }
+    }
+
+    /// Each warning about a symbol has a note: the symbol, what its objects
+    /// became and how, as many objects as the warning says, and the text itself.
+    #[test]
+    fn a_warning_about_a_symbol_has_a_note_of_what_it_became() {
+        let mut map = empty_map();
+        for (code, objects) in [("417.77", 3), ("9999", 2)] {
+            map.symbols.push(Symbol::Point(crate::map::PointSymbol {
+                code: code.into(),
+                name: "no such name".into(),
+                ..Default::default()
+            }));
+            let id = 90000 + map.symbols.len() as i32;
+            map.symbol_ids.push(id);
+            for i in 0..objects {
+                let mut o = Object::new(ObjectKind::Point);
+                o.symbol_id = id;
+                o.symbol_index = Some(map.symbols.len() - 1);
+                o.coords = vec![Coord::new(10.0 * f64::from(i), 0.0, 0)];
+                map.objects.push(o);
+            }
+        }
+        let converted = convert_map(&map);
+        let table = SymbolTable::isom();
+        let of = |code: &str| {
+            converted
+                .notes
+                .iter()
+                .find(|n| map.symbols[n.symbol].code() == code)
+                .unwrap_or_else(|| panic!("{code} in {:?}", converted.notes))
+        };
+        let remapped = of("417.77");
+        assert_eq!(remapped.became, vec![table.id_of("417").unwrap()]);
+        assert_eq!(remapped.how, Some(Match::Parent));
+        assert_eq!((remapped.objects, remapped.line), (3, None));
+        let dropped = of("9999");
+        assert!(dropped.became.is_empty());
+        assert_eq!((dropped.how, dropped.objects), (None, 2));
+        for note in &converted.notes {
+            assert!(converted.warnings.contains(&note.text), "{}", note.text);
+        }
+    }
+
+    /// The samples of a symbol's objects are where the objects are, no more
+    /// than asked for, and spread over all of them.
+    #[test]
+    fn a_symbols_samples_are_where_its_objects_are() {
+        let mut map = empty_map();
+        let index = map
+            .symbols
+            .iter()
+            .position(|s| matches!(s, Symbol::Point(_)))
+            .unwrap();
+        let id = map.symbol_ids[index];
+        for i in 0..50 {
+            let mut o = Object::new(ObjectKind::Point);
+            o.symbol_id = id;
+            o.symbol_index = Some(index);
+            o.coords = vec![Coord::new(f64::from(i) * 20.0, 0.0, 0)];
+            map.objects.push(o);
+        }
+        let all = symbol_samples(&map, &anchor(), index, 100).unwrap();
+        assert_eq!(all.len(), 50);
+        let few = symbol_samples(&map, &anchor(), index, 10).unwrap();
+        assert_eq!(few.len(), 10);
+        // At 1:10000 the objects are 200 m apart, along a kilometre east and
+        // more: the ten span most of it.
+        let (west, east) = few.iter().fold((f64::MAX, f64::MIN), |(w, e), s| {
+            (w.min(s.at.0), e.max(s.at.0))
+        });
+        let (all_west, all_east) = all.iter().fold((f64::MAX, f64::MIN), |(w, e), s| {
+            (w.min(s.at.0), e.max(s.at.0))
+        });
+        assert!(east - west > 0.7 * (all_east - all_west));
+        // The first object is at the anchor.
+        assert!(all
+            .iter()
+            .any(|s| (s.at.0 - anchor().lon).abs() < 1e-6 && (s.at.1 - anchor().lat).abs() < 1e-6));
+        for s in &all {
+            assert!(s.bounds[0] <= s.at.0 && s.at.0 <= s.bounds[2]);
+            assert!(s.bounds[1] <= s.at.1 && s.at.1 <= s.bounds[3]);
         }
     }
 

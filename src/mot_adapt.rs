@@ -52,6 +52,7 @@ use crate::map::{
     cap_style, coord_flag, symbol_leaves, Coord, CoordList, Map, Object, ObjectKind, PathObject,
     PointSymbol, Symbol,
 };
+use crate::mot_convert::SymbolNote;
 use crate::mot_cut::{area_coords, cut_hidden};
 use crate::mot_symbols::{SymbolKind, SymbolTable};
 
@@ -70,6 +71,23 @@ pub struct Adapted {
     pub extras: Vec<(Object, u16)>,
     /// One line per symbol whose objects were adapted.
     pub warnings: Vec<String>,
+    /// The same lines, each with the symbol it is about and what its objects
+    /// became.
+    pub notes: Vec<SymbolNote>,
+}
+
+/// Says, as a warning and as a note, that the objects of the map's symbol `s`
+/// (`n` of them) became `became`.
+fn note(adapted: &mut Adapted, text: String, s: usize, became: Vec<u16>, n: usize) {
+    adapted.warnings.push(text.clone());
+    adapted.notes.push(SymbolNote {
+        text,
+        symbol: s,
+        became,
+        how: None,
+        line: None,
+        objects: n,
+    });
 }
 
 /// Adapts `map`'s objects to `table`'s symbols. See the module's documentation.
@@ -79,6 +97,7 @@ pub fn adapt(map: &Map, table: &SymbolTable) -> Adapted {
         coords: cuts.coords,
         extras: Vec::new(),
         warnings: cuts.warnings,
+        notes: Vec::new(),
     };
     turn_round(map, table, &mut adapted);
     make_areas(map, table, &mut adapted);
@@ -178,11 +197,18 @@ fn turn_round(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
                 aside.abs()
             ),
         };
-        adapted.warnings.push(format!(
+        let text = format!(
             "lines of symbol {} \"{}\" {what}: {n} objects",
             symbol.code(),
             symbol.name(),
-        ));
+        );
+        note(
+            adapted,
+            text,
+            s,
+            line_target(symbol, map, table).into_iter().collect(),
+            n,
+        );
     }
 }
 
@@ -295,7 +321,7 @@ fn fill_under(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
             .and_then(|id| table.get(id))
             .expect("a symbol filled under has a target");
         let area = table.get(area).expect("an id of the table");
-        adapted.warnings.push(format!(
+        let text = format!(
             "lines of symbol {} \"{}\" filled under with {} \"{}\": {} \"{}\" leaves the middle \
              the map's symbol paints empty: {n} objects",
             symbol.code(),
@@ -304,7 +330,9 @@ fn fill_under(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
             area.name,
             target.code,
             target.name,
-        ));
+        );
+        let became = [line_target(symbol, map, table), fills[s].map(|(a, _, _)| a)];
+        note(adapted, text, s, became.into_iter().flatten().collect(), n);
     }
 }
 
@@ -361,7 +389,7 @@ fn make_areas(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
             .and_then(|id| table.get(id))
             .expect("a symbol made an area has a target");
         let area = table.get(area).expect("an id of the table");
-        adapted.warnings.push(format!(
+        let text = format!(
             "lines of symbol {} \"{}\" stored as areas of {} \"{}\": {} \"{}\" outlines the \
              line, which the map's symbol does not: {n} objects",
             symbol.code(),
@@ -370,7 +398,9 @@ fn make_areas(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
             area.name,
             target.code,
             target.name,
-        ));
+        );
+        let became = areas[s].map(|(a, _, _)| a);
+        note(adapted, text, s, became.into_iter().collect(), n);
     }
 }
 
@@ -469,7 +499,7 @@ fn points_to_areas(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
         };
         let symbol = &map.symbols[s];
         let area = table.get(area).expect("an id of the table");
-        adapted.warnings.push(format!(
+        let text = format!(
             "points of symbol {} \"{}\" stored as areas of {} \"{}\", {side:.2} mm squares, \
              those which overlap as one: {} has no point symbol for them, only the area: {n} \
              objects",
@@ -478,7 +508,9 @@ fn points_to_areas(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
             area.code,
             area.name,
             table.standard,
-        ));
+        );
+        let became = areas[s].map(|(a, _)| a);
+        note(adapted, text, s, became.into_iter().collect(), n);
     }
 }
 
