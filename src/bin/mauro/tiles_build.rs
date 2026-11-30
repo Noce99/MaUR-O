@@ -33,6 +33,7 @@
 //! | `--buffer` | 0.03125 | how far past its edge a tile keeps what it holds, as a fraction of its side |
 //! | `--symbol-map` | none | a cross-reference table from the maps' own codes to the standard's |
 //! | `--report` | none | a JSON file saying, for each warning about a symbol, what its objects became and where some of them are |
+//! | `--choices` | none | for some of the maps, which symbol of the standard some of their symbols are drawn as |
 //!
 //! The levels from `--zoom` up to `--min-zoom` are all written. The finest has
 //! every object as drawn. A coarser level has only what the rules of each symbol
@@ -57,11 +58,27 @@
 //! the warning's `text`, the map's `symbol` (its index among the map's symbols,
 //! its `code` and `name`), what its objects `became` (the table's `id`, `code`
 //! and `name` of each; none where they were left out), `how` the symbol was
-//! matched (`parent`, `name`, `table`, or null for objects adapted or left out),
+//! matched (`parent`, `name`, `table`, `chosen`, or null for objects adapted or
+//! left out),
 //! the symbol map's `line`, how many `objects`, and up to 200 `samples` of where
 //! they are (`at`, `[longitude, latitude]`, and `bounds`, `[west, south, east,
 //! north]`, in degrees), spread over the map in an order along which one is
 //! usually close to the next.
+//!
+//! `--choices FILE` says, map by map, what some of their symbols are drawn as,
+//! before the symbol map or their codes: a section, the path of a map in
+//! brackets as given on the command line, then a line per symbol, its index
+//! among the map's symbols, the standard's code it is drawn as (`-` to leave it
+//! out), and its own code, which must be the symbol's at that index:
+//!
+//! ```text
+//! [maps/Corno.omap]
+//! 41 104 106.0
+//! 57 - 602
+//! ```
+//!
+//! A choice not taken (no such symbol, a code the standard has not) is a
+//! warning. Its objects are reported as matched `chosen`.
 //!
 //! Every level also has the area each map covers (a rectangle in the map's own
 //! frame round the objects it draws), as an area of its own in the tiles, so the
@@ -88,7 +105,7 @@ use maur_o::mot_archive::{write, ArchiveInfo};
 use maur_o::mot_convert::{
     convert_levels, merge_tiles, read_placed_map, symbol_samples, Options, SymbolNote,
 };
-use maur_o::mot_symbols::{Match, SymbolMap, SymbolTable};
+use maur_o::mot_symbols::{Choice, Match, SymbolMap, SymbolTable};
 use maur_o::osm_orienteering::Standard;
 
 /// Which symbol set the maps are stored in.
@@ -153,6 +170,48 @@ pub struct Args {
     /// them are.
     #[arg(long, value_name = "FILE")]
     report: Option<PathBuf>,
+
+    /// What some symbols of some of the maps are drawn as, chosen for each map:
+    /// a `[path]` section per map, as given here, then lines of a symbol's
+    /// index, the standard's code it is drawn as (or `-` to leave it out), and
+    /// its own code.
+    #[arg(long, value_name = "FILE")]
+    choices: Option<PathBuf>,
+}
+
+/// The text of a `--choices` file: the choices of each map, by its path as given.
+fn parse_choices(text: &str) -> Result<BTreeMap<String, Vec<Choice>>, String> {
+    let mut out: BTreeMap<String, Vec<Choice>> = BTreeMap::new();
+    let mut map: Option<String> = None;
+    for (i, raw) in text.lines().enumerate() {
+        let err = |what: &str| format!("line {}: {what}", i + 1);
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(path) = line.strip_prefix('[') {
+            let path = path
+                .strip_suffix(']')
+                .ok_or_else(|| err("a section is a map's path in brackets"))?;
+            out.entry(path.to_string()).or_default();
+            map = Some(path.to_string());
+            continue;
+        }
+        let map = map.as_ref().ok_or_else(|| err("a choice before any [map] section"))?;
+        let mut parts = line.splitn(3, char::is_whitespace);
+        let (Some(index), Some(to), Some(code)) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(err("a choice is a symbol's index, what it becomes (or -), and its code"));
+        };
+        let index = index
+            .parse()
+            .map_err(|_| err(&format!("{index:?} is not a symbol's index")))?;
+        out.get_mut(map).expect("its section").push(Choice {
+            index,
+            code: code.trim().to_string(),
+            to: (to != "-").then(|| to.to_string()),
+        });
+    }
+    Ok(out)
 }
 
 /// How many objects of a symbol `--report` says where they are.
@@ -210,6 +269,7 @@ fn report_map(
                 Some(Match::Parent) => "\"parent\"",
                 Some(Match::Name) => "\"name\"",
                 Some(Match::Table) => "\"table\"",
+                Some(Match::Chosen) => "\"chosen\"",
                 None => "null",
             };
             let samples: Vec<String> = symbol_samples(map, anchor, n.symbol, REPORT_SAMPLES)
@@ -272,6 +332,19 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
                 .map_err(|e| (ExitCode::from(1), format!("Error: {}: {e}", path.display())))?
         }
     };
+    let choices = match &args.choices {
+        None => BTreeMap::new(),
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| {
+                (
+                    ExitCode::from(1),
+                    format!("Error: cannot read {}: {e}", path.display()),
+                )
+            })?;
+            parse_choices(&text)
+                .map_err(|e| (ExitCode::from(1), format!("Error: {}: {e}", path.display())))?
+        }
+    };
     // Every line of the table must name symbols its standard has, whether or
     // not a map is stored in it.
     for standard in [Standard::Isom, Standard::Issprom] {
@@ -316,9 +389,18 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
             StandardArg::Issprom => Standard::Issprom,
             StandardArg::Auto => SymbolTable::detect(&map),
         };
-        let table = SymbolTable::new(standard)
+        let (table, not_taken) = SymbolTable::new(standard)
             .with_symbol_map(&symbol_map)
-            .expect("checked above");
+            .expect("checked above")
+            .with_choices(
+                &map,
+                choices
+                    .get(&path.display().to_string())
+                    .map_or(&[][..], Vec::as_slice),
+            );
+        for warning in &not_taken {
+            eprintln!("Warning: {}: {warning}", path.display());
+        }
         let index = match groups.iter().position(|g| g.standard == standard) {
             Some(i) => i,
             None => {
@@ -450,5 +532,27 @@ pub fn main(args: Args) -> ExitCode {
             }
             code
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choices_are_read_map_by_map() {
+        let text = "# chosen\n[maps/Corno del Bosco.omap]\n41 104 106.0\n57 - 602 x\n\n[b.omap]\n";
+        let c = parse_choices(text).unwrap();
+        assert_eq!(
+            c["maps/Corno del Bosco.omap"],
+            vec![
+                Choice { index: 41, code: "106.0".into(), to: Some("104".into()) },
+                Choice { index: 57, code: "602 x".into(), to: None },
+            ]
+        );
+        assert!(c["b.omap"].is_empty());
+        assert!(parse_choices("41 104 106.0").unwrap_err().contains("before any"));
+        assert!(parse_choices("[a]\n41 104").unwrap_err().contains("line 2"));
+        assert!(parse_choices("[a]\nx 104 106").is_err());
     }
 }

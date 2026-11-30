@@ -124,7 +124,8 @@ pub struct SymbolNote {
     pub became: Vec<u16>,
     /// How the map's symbol was matched to the first of them, where it was
     /// stored as another symbol of the table; `None` for objects adapted
-    /// ([`crate::mot_adapt`]) or left out.
+    /// ([`crate::mot_adapt`]) or left out, [`Match::Chosen`] for those left out
+    /// as chosen for the map.
     pub how: Option<Match>,
     /// The line of the table's symbol map that matched it, or left it out.
     pub line: Option<usize>,
@@ -479,6 +480,7 @@ fn convert_cut(
                             "line {} of the symbol map",
                             table.crossref_line(symbol, map).unwrap_or(0)
                         ),
+                        Match::Chosen => "chosen for this map".to_string(),
                         _ => "the same name".to_string(),
                     }
                 ))
@@ -855,7 +857,12 @@ fn convert_cut(
         let line = table
             .crossref_line(symbol, map)
             .filter(|_| table.left_out(symbol, map));
+        let chosen = table.is_chosen(symbol);
         let text = match line {
+            _ if chosen => format!(
+                "symbol {} is left out, as chosen for this map: {n} objects",
+                describe(symbol)
+            ),
             Some(line) => format!(
                 "symbol {} is left out by line {line} of the symbol map: {n} objects",
                 describe(symbol)
@@ -872,7 +879,7 @@ fn convert_cut(
             text,
             symbol: index,
             became: Vec::new(),
-            how: None,
+            how: chosen.then_some(Match::Chosen),
             line,
             objects: n,
         });

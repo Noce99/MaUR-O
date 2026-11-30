@@ -311,6 +311,29 @@ pub enum Match {
     Name,
     /// A line of the table's [`SymbolMap`].
     Table,
+    /// Chosen for the map ([`SymbolTable::with_choices`]).
+    Chosen,
+}
+
+/// The symbol of the table one of a map's symbols is to be drawn as, chosen for
+/// that map (by whoever sent it): before anything else, the symbol map too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    /// The map's symbol, an index into [`Map::symbols`].
+    pub index: usize,
+    /// Its code, as the map has it: a choice for another symbol than the one
+    /// at `index` is not taken.
+    pub code: String,
+    /// The table's code it is drawn as; `None` to leave it out.
+    pub to: Option<String>,
+}
+
+/// A [`Choice`] as a table keeps it: for the symbols of that code and name.
+struct Chosen {
+    code: String,
+    name: String,
+    /// `None` for a symbol left out.
+    target: Option<u16>,
 }
 
 /// A cross-reference table: which symbol of a standard each symbol of a
@@ -441,6 +464,7 @@ pub struct SymbolTable {
     entries: Vec<SymbolEntry>,
     by_code: HashMap<String, u16>,
     crossref: Vec<CrossRule>,
+    chosen: Vec<Chosen>,
 }
 
 /// A line of a [`SymbolMap`], for one table.
@@ -518,6 +542,7 @@ impl SymbolTable {
             entries,
             by_code,
             crossref: Vec::new(),
+            chosen: Vec::new(),
         }
     }
 
@@ -548,6 +573,56 @@ impl SymbolTable {
         Ok(self)
     }
 
+    /// The table for one map, `map`, its symbols drawn as `choices` say before
+    /// anything else (the symbol map too): a symbol chosen to be one of another
+    /// kind is not drawn, except a point as an area. A choice that is not taken
+    /// (no such symbol in the map, or not of that code; a code the table has
+    /// not) is said, one message each.
+    pub fn with_choices(mut self, map: &Map, choices: &[Choice]) -> (SymbolTable, Vec<String>) {
+        let mut not_taken = Vec::new();
+        for c in choices {
+            let Some(symbol) = map.symbols.get(c.index).filter(|s| s.code() == c.code) else {
+                not_taken.push(format!(
+                    "the symbol chosen for {} (#{}) is not taken: the map has no such symbol",
+                    c.code, c.index
+                ));
+                continue;
+            };
+            let target = match &c.to {
+                None => None,
+                Some(code) => match self.id_of(code) {
+                    Some(id) => Some(id),
+                    None => {
+                        not_taken.push(format!(
+                            "the symbol chosen for {}, {code}, is not taken: it is not a symbol of {}",
+                            c.code, self.standard
+                        ));
+                        continue;
+                    }
+                },
+            };
+            self.chosen.retain(|k| !(k.code == symbol.code() && k.name == symbol.name()));
+            self.chosen.push(Chosen {
+                code: symbol.code().to_string(),
+                name: symbol.name().to_string(),
+                target,
+            });
+        }
+        (self, not_taken)
+    }
+
+    /// The choice for `symbol` ([`with_choices`](Self::with_choices)), if any.
+    fn chosen_for(&self, symbol: &Symbol) -> Option<&Chosen> {
+        self.chosen
+            .iter()
+            .find(|c| c.code == symbol.code() && c.name == symbol.name())
+    }
+
+    /// Whether what `symbol` is drawn as was chosen for its map.
+    pub fn is_chosen(&self, symbol: &Symbol) -> bool {
+        self.chosen_for(symbol).is_some()
+    }
+
     /// The line of the [`SymbolMap`] for `symbol`, one of `map`'s.
     fn crossref_for(&self, symbol: &Symbol, map: &Map) -> Option<&CrossRule> {
         let code = symbol.code();
@@ -575,12 +650,18 @@ impl SymbolTable {
     /// Whether the table's [`SymbolMap`] says to leave `symbol`, one of `map`'s,
     /// out.
     pub fn left_out(&self, symbol: &Symbol, map: &Map) -> bool {
+        if let Some(c) = self.chosen_for(symbol) {
+            return c.target.is_none();
+        }
         self.crossref_for(symbol, map)
             .is_some_and(|r| r.targets.is_empty())
     }
 
     /// The line of the [`SymbolMap`] that matched `symbol`, for messages.
     pub fn crossref_line(&self, symbol: &Symbol, map: &Map) -> Option<usize> {
+        if self.is_chosen(symbol) {
+            return None;
+        }
         self.crossref_for(symbol, map).map(|r| r.line)
     }
 
@@ -766,6 +847,10 @@ impl SymbolTable {
         // A symbol the standard only accepts, by a symbol map's line alone.
         let standard = |id: u16| self.get(id).is_some_and(|e| !e.accepted);
 
+        // Chosen for the map: that or nothing.
+        if let Some(c) = self.chosen_for(symbol) {
+            return c.target.filter(|&id| fits(id)).map(|id| (id, Match::Chosen));
+        }
         if let Some(rule) = self.crossref_for(symbol, map) {
             if rule.targets.is_empty() {
                 return None;
@@ -1245,6 +1330,65 @@ mod tests {
         assert!(table.closest(&mark, &Map::default()).is_none());
         assert!(table.left_out(&mark, &Map::default()));
         assert!(!table.left_out(&area("501.2", "Multilevel"), &Map::default()));
+    }
+
+    #[test]
+    fn a_symbol_chosen_for_a_map_is_drawn_as_chosen_before_the_symbol_map() {
+        let point = |code: &str, name: &str| {
+            Symbol::Point(PointSymbol {
+                code: code.into(),
+                name: name.into(),
+                ..Default::default()
+            })
+        };
+        let map = Map {
+            symbols: vec![
+                line("106.0", "Earth bank", 0.25),
+                area("501.2", "Multilevel"),
+                point("602", "Registration mark"),
+                point("999", "Something of ours"),
+                point("998", "A spot"),
+            ],
+            ..Default::default()
+        };
+        let choice = |index: usize, code: &str, to: Option<&str>| Choice {
+            index,
+            code: code.into(),
+            to: to.map(str::to_string),
+        };
+        let (table, not_taken) = club_table().with_choices(
+            &map,
+            &[
+                choice(0, "106.0", Some("101")),
+                choice(1, "501.2", None),
+                choice(2, "602", Some("109")),
+                choice(3, "999", Some("113")),
+                choice(4, "997", Some("109")),
+                choice(4, "998", Some("1234")),
+            ],
+        );
+        assert_eq!(not_taken.len(), 2, "{not_taken:?}");
+        assert!(not_taken[0].contains("no such symbol"), "{not_taken:?}");
+        assert!(not_taken[1].contains("1234"), "{not_taken:?}");
+        let s = &map.symbols;
+        // Before the symbol map (501.2 is 512.3 there; 602 left out).
+        assert_eq!(code_of(&table, &s[0], &map), Some(("101".into(), Match::Chosen)));
+        assert_eq!(table.crossref_line(&s[0], &map), None);
+        assert!(table.closest(&s[1], &map).is_none());
+        assert!(table.left_out(&s[1], &map));
+        assert_eq!(code_of(&table, &s[2], &map), Some(("109".into(), Match::Chosen)));
+        assert!(!table.left_out(&s[2], &map));
+        // A point chosen to be an area is the area.
+        assert!(table.closest(&s[3], &map).is_none());
+        let (id, how) = table.area_for_point(&s[3], &map).unwrap();
+        assert_eq!((table.get(id).unwrap().code.as_str(), how), ("113", Match::Chosen));
+        // Not chosen: as before.
+        assert!(!table.is_chosen(&s[4]));
+        // A symbol of the same code and another name is not.
+        assert_eq!(
+            code_of(&table, &area("501.2", "Multilevel, ours"), &map),
+            Some(("512.3".into(), Match::Table))
+        );
     }
 
     #[test]
