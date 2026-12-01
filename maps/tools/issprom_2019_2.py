@@ -276,6 +276,12 @@ rename('302.6', 'Shallow body of water, border line')
 
 # ---------------------------------------------------------------- vegetation ---
 
+# 402.1 and 404.1 are the green dots, scattered bushes, not the scattered trees of
+# 402 and 404 (the white dots): named so, as ISOM's are, so a map's symbol of that
+# name finds them.
+rename('402.1', 'Open land with scattered bushes')
+rename('404.1', 'Rough open land with scattered bushes')
+
 # 404: dots 0.8 -> 0.7 (errata 01.02.2024).
 for code in ['404', '404.1']:
     o.sub(code, r'inner_radius="400"', 'inner_radius="350"')
@@ -594,6 +600,16 @@ accepted.append(symbol(2, '532.6.90',
     ACCEPTED_DESC + 'Symbol 532 leaves how a stairway is drawn in a generalized manner to '
     'the mapper; this is a narrow one (532.6\'s footprint) closed at its start, with '
     'borders 0.2 mm wide, as the club\'s maps draw it.'))
+
+# 513.1.90: a passable wall without its dots. 513.1: "It should be dotted if
+# possible", so a wall may be drawn without them: the same line, 0.21 mm wide,
+# as the club's maps draw it ("Linea di recinto, no tratteggi").
+accepted.append(symbol(2, '513.1.90',
+    'Passable wall, without dots' + ACCEPTED_NAME,
+    line_symbol(BLACK, 210, minimum_length=1400),
+    ACCEPTED_DESC + 'Symbol 513.1 says a passable wall should be dotted if possible; this '
+    'one is drawn without the dots, 0.21 mm wide as 513.1\'s line, as the club\'s maps '
+    'draw it.'))
 
 last = o._top_symbols()[-1][2]
 for s in accepted:
