@@ -1,16 +1,18 @@
 //! A slope map of a terrain model: a grey picture of how steep the ground is,
-//! white where it is flat, black where it is [`BLACK_AT_DEGREES`] or steeper,
+//! white where it is flat, black where it is [`BLACK_AT_PERCENT`] or steeper,
 //! to go with the contour lines [`crate::contour_lines`] draws from the same
 //! model, as a template behind the map (a PNG and its world file, which
 //! Mapper reads beside it: [`crate::image_template`]).
 //!
 //! The steps, in the order [`slope_map`] takes them:
 //!
-//! - the model blurred as the contour lines blur it
-//!   ([`crate::contour_lines::smooth`], [`SMOOTH_M`]), so a LiDAR model's
-//!   every stone does not show as a speck, and the grey and the lines agree;
+//! - the model blurred ([`crate::contour_lines::smooth`], [`SMOOTH_M`]),
+//!   so a LiDAR model's every stone does not show as a speck: less than the
+//!   contour lines blur it (2 m), so the grey keeps shapes of a few meters
+//!   the lines leave out;
 //! - the slope of each pixel by Horn's method (the 3 × 3 weighted
-//!   differences GDAL's `gdaldem slope` takes), in degrees. A neighbour
+//!   differences GDAL's `gdaldem slope` takes), in percent (100 % is 45°).
+//!   A neighbour
 //!   without an elevation, or past the raster's edge, counts as the pixel
 //!   itself; a pixel without one has no slope;
 //! - the slopes of each block of pixels about [`PIXEL_M`] wide averaged into
@@ -25,11 +27,12 @@
 use crate::contour_lines::smooth;
 use crate::dem_geo_tiff_evaluator::GeoRaster;
 
-/// The slope drawn black, in degrees: anything steeper is black too.
-pub const BLACK_AT_DEGREES: f64 = 45.0;
+/// The slope drawn black, in percent (about 56°): anything steeper is black
+/// too.
+pub const BLACK_AT_PERCENT: f64 = 150.0;
 /// How much the model is blurred first: a Gaussian's standard deviation, in
-/// meters on the ground, the contour lines' own.
-pub const SMOOTH_M: f64 = 2.0;
+/// meters on the ground.
+pub const SMOOTH_M: f64 = 0.75;
 /// About how wide a pixel of the picture is, in meters on the ground.
 pub const PIXEL_M: f64 = 1.0;
 
@@ -50,10 +53,10 @@ pub struct SlopeMap {
     pub height: u32,
 }
 
-/// The grey of a slope of `degrees`: 255 (white) flat, 0 (black) at
-/// [`BLACK_AT_DEGREES`] and steeper, linearly between.
-pub fn grey(degrees: f64) -> u8 {
-    (255.0 * (1.0 - (degrees / BLACK_AT_DEGREES).clamp(0.0, 1.0))).round() as u8
+/// The grey of a slope of `percent`: 255 (white) flat, 0 (black) at
+/// [`BLACK_AT_PERCENT`] and steeper, linearly between.
+pub fn grey(percent: f64) -> u8 {
+    (255.0 * (1.0 - (percent / BLACK_AT_PERCENT).clamp(0.0, 1.0))).round() as u8
 }
 
 /// The slope map of `raster` (a terrain model in a projected CRS, in
@@ -119,7 +122,7 @@ pub fn slope_map(raster: &GeoRaster) -> Result<SlopeMap, String> {
 }
 
 /// The slope at pixel `(c, r)` of `z` (`w` × `h`, pixels `dx` × `dy` meters),
-/// in degrees, by Horn's method; `None` where it has no elevation.
+/// in percent, by Horn's method; `None` where it has no elevation.
 fn slope_at(z: &[f64], w: usize, h: usize, c: usize, r: usize, dx: f64, dy: f64) -> Option<f64> {
     let centre = z[r * w + c];
     if centre.is_nan() {
@@ -142,7 +145,7 @@ fn slope_at(z: &[f64], w: usize, h: usize, c: usize, r: usize, dx: f64, dy: f64)
     let (g, hh, i) = (at(-1, 1), at(0, 1), at(1, 1));
     let east = ((cn + 2.0 * f + i) - (a + 2.0 * d + g)) / (8.0 * dx);
     let south = ((g + 2.0 * hh + i) - (a + 2.0 * b + cn)) / (8.0 * dy);
-    Some(east.hypot(south).atan().to_degrees())
+    Some(100.0 * east.hypot(south))
 }
 
 /// `pixels` (grey and alpha, row by row) as a PNG.
@@ -192,15 +195,15 @@ mod tests {
     }
 
     #[test]
-    fn greys_run_from_white_flat_to_black_at_45_degrees() {
+    fn greys_run_from_white_flat_to_black_at_150_percent() {
         assert_eq!(grey(0.0), 255);
-        assert_eq!(grey(22.5), 128);
-        assert_eq!(grey(45.0), 0);
-        assert_eq!(grey(70.0), 0);
+        assert_eq!(grey(75.0), 128);
+        assert_eq!(grey(150.0), 0);
+        assert_eq!(grey(275.0), 0);
     }
 
     /// Whether every pixel at least 7 from the picture's edges and from
-    /// columns `gap` has the grey and alpha `want`: the blur (3 sigmas, 6
+    /// columns `gap` has the grey and alpha `want`: the blur (3 sigmas, 3
     /// pixels) reaches no further, so the plane is still a plane there.
     fn inside_is(img: &image::GrayAlphaImage, gap: u32, want: [u8; 2]) -> bool {
         img.enumerate_pixels()
@@ -212,12 +215,12 @@ mod tests {
 
     #[test]
     fn a_plane_has_its_own_slope() {
-        // 30° up to the east: 85, a third of the way to black from white.
+        // 30° up to the east, 57.7 %: 157.
         let rise = 30f64.to_radians().tan();
         let map = slope_map(&raster(30, 24, 1.0, |x, _| x * rise)).unwrap();
         let img = decoded(&map);
         assert_eq!((img.width(), img.height()), (30, 24));
-        assert!(inside_is(&img, 0, [85, 255]));
+        assert!(inside_is(&img, 0, [157, 255]));
         // At the edges the blur leans inward, but the plane still slopes.
         assert!(img.pixels().all(|p| p.0[0] < 255 && p.0[1] == 255));
         // Flat: white, everywhere.
@@ -229,7 +232,7 @@ mod tests {
     fn a_slope_down_to_the_south_is_as_steep() {
         let rise = 30f64.to_radians().tan();
         let img = decoded(&slope_map(&raster(20, 20, 1.0, |_, y| -y * rise)).unwrap());
-        assert!(inside_is(&img, 0, [85, 255]));
+        assert!(inside_is(&img, 0, [157, 255]));
     }
 
     #[test]
@@ -263,7 +266,7 @@ mod tests {
             .enumerate_pixels()
             .filter(|(c, _, _)| *c >= 3)
             .all(|(_, _, p)| p.0[1] == 255));
-        assert!(inside_is(&img, 3, [85, 255]));
+        assert!(inside_is(&img, 3, [157, 255]));
     }
 
     #[test]
