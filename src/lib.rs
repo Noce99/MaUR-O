@@ -54,7 +54,8 @@
 //! [`terrain`] says which elevation model of its ground to ask which server
 //! for ([`terrain_services`] lists them: LiDAR surveys, a national DTM), and
 //! writes the downloaded tiles out as one elevation GeoTIFF, whose contour
-//! lines [`contour_lines`] draws into the map.
+//! lines [`contour_lines`] draws into the map, and whose slope [`slope_map`]
+//! draws as a grey picture to put under it.
 //!
 //! # A map of the world
 //!
@@ -176,6 +177,7 @@ pub mod renderer;
 pub mod report;
 pub mod route;
 pub mod runnability;
+pub mod slope_map;
 pub mod snap;
 pub mod stats;
 pub mod step1_extract;
