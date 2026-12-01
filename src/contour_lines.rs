@@ -615,9 +615,10 @@ fn colors_of(text: &str) -> Vec<i32> {
     colors
 }
 
-/// `xml` with a colour named [`GENERATED`] at priority `at`: every colour
-/// from `at` on moves one down, and every reference to it with it.
-fn insert_color(xml: &str, at: i32) -> Result<String, String> {
+/// `xml` (a whole map file) with `color` added at priority `at`: every
+/// colour from `at` on moves one down, and every reference to it with it.
+/// The new colour is drawn just above the one that was at `at`.
+pub fn insert_color(xml: &str, at: i32, color: &Color) -> Result<String, String> {
     let colors = find_element(xml, "colors", 0).ok_or("the file has no colours")?;
     let symbols = find_element(xml, "symbols", colors.open_end).ok_or("the file has no symbols")?;
     let region_end = symbols.end.unwrap_or(symbols.open_end);
@@ -650,14 +651,7 @@ fn insert_color(xml: &str, at: i32) -> Result<String, String> {
         }
         from = color.end.map_or(color.open_end, |e| e + "</color>".len());
     }
-    let element = color_element(
-        at as usize,
-        &Color {
-            name: GENERATED.to_string(),
-            rgb: GENERATED_RGB,
-            ..Color::default()
-        },
-    );
+    let element = color_element(at as usize, color);
     let open_tag = &xml[colors.start..colors.open_end];
     let count = attr(open_tag, "count")
         .and_then(|c| c.parse::<u32>().ok())
@@ -733,7 +727,12 @@ pub fn add_generated_symbols(
                 .filter(|&c| c >= 0)
                 .min()
                 .unwrap_or(fragments.colors.len() as i32);
-            xml = insert_color(&xml, topmost)?;
+            let blue = Color {
+                name: GENERATED.to_string(),
+                rgb: GENERATED_RGB,
+                ..Color::default()
+            };
+            xml = insert_color(&xml, topmost, &blue)?;
             topmost
         }
     };
@@ -1019,6 +1018,25 @@ mod tests {
     fn with_generated(xml: &str, options: &Options) -> (String, ContourSymbols) {
         let (map, _) = crate::xml_reader::read_xml_map_str(xml).unwrap();
         add_generated_symbols(xml, &map, options).unwrap()
+    }
+
+    #[test]
+    fn a_colour_inserted_moves_those_below_it_and_what_refers_to_them() {
+        let red = Color {
+            name: "Red".to_string(),
+            rgb: (1.0, 0.0, 0.0),
+            ..Color::default()
+        };
+        let xml = insert_color(SYMBOLS, 1, &red).unwrap();
+        assert!(xml.contains("<colors count=\"3\">"));
+        let red_at = xml.find("name=\"Red\"").unwrap();
+        assert!(xml[..red_at].ends_with("<color priority=\"1\" "));
+        assert!(red_at < xml.find("name=\"Brown\"").unwrap());
+        assert!(xml.contains("<color priority=\"2\" name=\"Brown\">"));
+        // Brown's references follow it; Black's (0) stay.
+        assert!(xml.contains("<line_symbol color=\"2\" line_width=\"140\"/>"));
+        assert!(xml.contains("<area_symbol inner_color=\"2\"/>"));
+        assert!(xml.contains("spotcolor=\"0\""));
     }
 
     #[test]
