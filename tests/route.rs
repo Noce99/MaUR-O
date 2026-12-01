@@ -6,7 +6,8 @@
 
 use maur_o::geometry::Rect;
 use maur_o::route::{
-    estimate_straight_time_s, solve_leg, solve_leg_via, Algorithm, Elevation, Grid, Options, Point,
+    estimate_straight_time_s, measure_path, solve_leg, solve_leg_via, Algorithm, Elevation, Grid,
+    Options, Point,
 };
 
 const CELL: f64 = 10.0;
@@ -334,4 +335,72 @@ fn a_straight_line_can_be_timed_without_a_grid() {
     let flat = estimate_straight_time_s(1000.0, 3.0, 0.9);
     let expected = 1000.0 * (3.0 / 0.9) * (3.5f64 * 0.05).exp() * 0.06;
     assert!((flat - expected).abs() < 1e-9);
+}
+
+#[test]
+fn a_route_given_is_measured_as_a_solved_one() {
+    let mut fixture = Fixture::uniform(11, 11, 1.0);
+    for r in 2..11 {
+        fixture.set(r, 5, 0.0, 1);
+    }
+    for c in 0..11 {
+        fixture.set(8, c, 2.0, 0);
+    }
+    let options = Options::default();
+    let leg = solve_leg(&fixture.grid(), None, at(6, 1), at(6, 9), &options).unwrap();
+    let m = measure_path(&fixture.grid(), None, &leg.path, &options).unwrap();
+    assert!(
+        (m.distance_m - leg.distance_m).abs() < 1e-6,
+        "{m:?} {leg:?}"
+    );
+    assert!((m.time_s - leg.time_s).abs() < 1e-6, "{m:?} {leg:?}");
+    assert_eq!(m.impassable_m, 0.0);
+    assert_eq!(m.climb_m, 0.0);
+}
+
+#[test]
+fn a_route_drawn_through_a_wall_says_how_much_of_it_is_impassable() {
+    let mut fixture = Fixture::uniform(11, 11, 1.0);
+    for r in 0..11 {
+        fixture.set(r, 5, 0.0, 1);
+    }
+    let options = Options::default();
+    let m = measure_path(&fixture.grid(), None, &[at(6, 1), at(6, 9)], &options).unwrap();
+    assert!((m.distance_m - 80.0).abs() < 1e-9);
+    // One cell of wall, sampled every half cell: 10 m of it.
+    assert!((m.impassable_m - 10.0).abs() < 1e-9, "{m:?}");
+    // Timed at the ground's own pace all through.
+    let expected = 80.0 * 3.0 * 0.06 * (3.5f64 * 0.05).exp();
+    assert!(
+        (m.time_s - expected).abs() < 1e-6,
+        "{} vs {expected}",
+        m.time_s
+    );
+    // Nowhere passable: no time.
+    let wall = Fixture::uniform(4, 4, 0.0);
+    assert!(measure_path(&wall.grid(), None, &[at(1, 1), at(1, 3)], &options).is_err());
+}
+
+#[test]
+fn a_route_given_up_a_hill_counts_its_climb() {
+    let fixture = Fixture::uniform(20, 3, 1.0);
+    // Rising 1 m every 10 m eastward.
+    let elev: Vec<f32> = (0..60).map(|i| (i % 20) as f32).collect();
+    let elevation = Elevation {
+        values: &elev,
+        width: 20,
+        height: 3,
+        bounds: Rect::from_ltrb(0.0, 0.0, 200.0, 30.0),
+    };
+    let options = Options::default();
+    let up = measure_path(
+        &fixture.grid(),
+        Some(&elevation),
+        &[at(1, 2), at(1, 12)],
+        &options,
+    )
+    .unwrap();
+    assert!((up.climb_m - 10.0).abs() < 1e-6, "{up:?}");
+    let flat = measure_path(&fixture.grid(), None, &[at(1, 2), at(1, 12)], &options).unwrap();
+    assert!(up.time_s > flat.time_s);
 }

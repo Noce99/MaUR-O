@@ -1151,6 +1151,124 @@ fn build_leg(
     }
 }
 
+/// A route given point by point (one drawn by hand, or a solved one moved),
+/// measured as [`solve_leg`] measures the one it finds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Measured {
+    /// How far it runs, on the ground.
+    pub distance_m: f64,
+    /// How long it takes.
+    pub time_s: f64,
+    /// Metres climbed, counting only the rises (0 without elevations).
+    pub climb_m: f64,
+    /// How much of it is over ground nothing crosses (or off the grid):
+    /// timed there at the pace of the ground before it.
+    pub impassable_m: f64,
+}
+
+/// How long `path` (points in the caller's units, straight between them)
+/// takes and how long it is: each stretch measured as the search measures
+/// the stretches of the route it finds (sampled at half a cell at a time,
+/// each sample on its nearest cell), so the two compare.
+/// Where it crosses ground nothing crosses, or leaves the grid, it is timed
+/// at the pace of the ground before it there, and how far it does so is
+/// told ([`Measured::impassable_m`]): a route drawn by hand may cut a
+/// corner the search goes round. An error where no point of it is on
+/// ground that can be crossed.
+pub fn measure_path(
+    grid: &Grid,
+    elevation: Option<&Elevation>,
+    path: &[Point],
+    options: &Options,
+) -> Result<Measured, Error> {
+    // As `segment_cost` measures a stretch: in cells from their centres, each
+    // sample on the cell nearest it, two samples a cell along the longer axis.
+    let to_cell = |p: Point| {
+        (
+            (p.y - grid.bounds.top()) / grid.pixel_size - 0.5,
+            (p.x - grid.bounds.left()) / grid.pixel_size - 0.5,
+        )
+    };
+    let speed_at = |rf: f64, cf: f64| -> Option<f32> {
+        let (r, c) = (rf.round(), cf.round());
+        if r < 0.0 || c < 0.0 || r >= grid.height as f64 || c >= grid.width as f64 {
+            return None;
+        }
+        let s = grid.values[r as usize * grid.width + c as usize];
+        matches!(
+            s.partial_cmp(&IMPASSABLE),
+            Some(std::cmp::Ordering::Greater)
+        )
+        .then_some(s)
+    };
+    let elevation_at = |rf: f64, cf: f64| {
+        elevation.map_or(0.0, |e| {
+            e.sample(
+                grid.bounds.left() + (cf + 0.5) * grid.pixel_size,
+                grid.bounds.top() + (rf + 0.5) * grid.pixel_size,
+            )
+        })
+    };
+    let cell_m = grid.pixel_size * grid.meters_per_unit;
+    // The places it is measured at (fractional cells), and how far each is
+    // from the one before, in metres.
+    let mut samples: Vec<(f64, f64, f64)> = Vec::new();
+    for (k, pair) in path.windows(2).enumerate() {
+        let ((r1, c1), (r2, c2)) = (to_cell(pair[0]), to_cell(pair[1]));
+        let n = ((2.0 * (r2 - r1).abs().max((c2 - c1).abs())).ceil() as usize).max(1);
+        let ds = (r2 - r1).hypot(c2 - c1) * cell_m / n as f64;
+        for i in usize::from(k > 0)..=n {
+            let t = i as f64 / n as f64;
+            samples.push((
+                r1 + t * (r2 - r1),
+                c1 + t * (c2 - c1),
+                if i == 0 { 0.0 } else { ds },
+            ));
+        }
+    }
+    let first = samples
+        .iter()
+        .find_map(|&(rf, cf, _)| speed_at(rf, cf))
+        .ok_or_else(|| Error("The route is nowhere on ground that can be crossed.".to_string()))?;
+    let mut out = Measured {
+        distance_m: 0.0,
+        time_s: 0.0,
+        climb_m: 0.0,
+        impassable_m: 0.0,
+    };
+    let (mut prev_s, mut prev_e) = (first, f64::NAN);
+    let mut cost = 0.0;
+    for (k, &(rf, cf, ds)) in samples.iter().enumerate() {
+        let s = speed_at(rf, cf);
+        let e = elevation_at(rf, cf);
+        let e = if e.is_finite() { e } else { prev_e };
+        if k > 0 {
+            if s.is_none() {
+                out.impassable_m += ds;
+            }
+            let s = s.unwrap_or(prev_s);
+            let slope = if e.is_finite() && prev_e.is_finite() && ds > 0.0 {
+                (e - prev_e) / ds
+            } else {
+                0.0
+            };
+            if slope > 0.0 {
+                out.climb_m += slope * ds;
+            }
+            out.distance_m += ds;
+            cost += ds
+                * (options.reference_min_per_km / ((f64::from(prev_s) + f64::from(s)) / 2.0))
+                * tobler(slope);
+            prev_s = s;
+        } else if let Some(s) = s {
+            prev_s = s;
+        }
+        prev_e = e;
+    }
+    out.time_s = cost * 0.06;
+    Ok(out)
+}
+
 /// Roughly how long a leg takes as the crow flies, for a map with no grid to
 /// search: reference pace over open forest, on flat ground.
 pub fn estimate_straight_time_s(
