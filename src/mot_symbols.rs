@@ -1451,6 +1451,41 @@ mod tests {
     }
 
     #[test]
+    fn a_paved_area_covers_the_outline_of_a_path_and_not_its_infill() {
+        // A lower priority is drawn on top (Ori to-do #22). A path's infill
+        // still covers the outline of another where two meet; the border of
+        // 501 and the boundary of 520 stay above the paved areas.
+        let (map, _) = read_xml_map_str(Standard::Issprom.reference()).unwrap();
+        let symbol = |code: &str| map.symbols.iter().find(|s| s.code() == code).unwrap();
+        let fill = |code: &str| match symbol(code) {
+            Symbol::Area(a) => a.color,
+            _ => panic!("{code} is an area"),
+        };
+        let line = |code: &str| match symbol(code) {
+            Symbol::Line(l) => (l.color, l.border.color, l.right_border.color),
+            _ => panic!("{code} is a line"),
+        };
+        let paved = fill("501.5").min(fill("501.11"));
+        for code in [
+            "501.6", "501.7", "501.8", "501.9", "501.16", "501.17", "501.18", "501.19", "505.1",
+            "505.2",
+        ] {
+            let (infill, left, right) = line(code);
+            assert!(infill < paved, "{code}'s infill above the paved areas");
+            assert!(left > fill("501.5") && left > fill("501.11"), "{code}");
+            assert_eq!(left, right, "{code}");
+            assert!(
+                left < fill("520"),
+                "{code}'s outline above an area not to enter"
+            );
+            assert!(left > infill, "{code}'s infill covers its outline");
+        }
+        for code in ["520.1", "520.1.90"] {
+            assert!(line(code).0 < paved, "{code} above the paved areas");
+        }
+    }
+
+    #[test]
     fn a_small_fountain_turns_as_it_stands() {
         // No north arrow beside 311 in ISSprOM 2019-2, unlike 313.
         let (map, _) = read_xml_map_str(Standard::Issprom.reference()).unwrap();

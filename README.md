@@ -476,6 +476,13 @@ names say `NOT STANDARD`, and a map's symbol becomes one of them only where a
 symbol map says so (`mot_symbols::accepted`); they are kept as few as can be.
 Anything that shows the symbols has to show them apart from the standard's.
 
+Its colours are the IOF's, in their order, but for one: the outline of the
+footpaths and tracks drawn as lines (501.6–501.9, 501.16–501.19, 505.1, 505.2)
+is a black of its own under the paved areas, so a paved area covers it where a
+path runs into or across it, as mappers using OCAD cut it by hand. The paths'
+infill stays above, so where two paths meet each still covers the other's
+outline.
+
 The features:
 
 - buildings (521) — houses wall to wall, or mapped less than 0.5 m apart,

@@ -119,6 +119,12 @@ IOF = [
     ('White over green and brown', 0, 0, 0, 0, [(0, 'Green 100% point symbols')], True),
     ('Brown 50% for paved area', 10, 35, 50, 0, [(0.5, 'Brown 100%')], True),
     ('Brown 30% for paved area', 6, 23, 33, 0, [(0.3, 'Brown 100%')], True),
+    # Not the IOF's: the outline of the footpaths and tracks drawn as lines,
+    # under the paved areas, so that a paved area covers it where a path runs
+    # into or across it, as OCAD's mappers cut it by hand (Ori to-do #22). The
+    # paths' infill stays above, so where two paths meet each still covers the
+    # other's outline.
+    ('Black 100% for path outline under paved area', 0, 0, 0, 100, [(1, 'Black 100%')], False),
     ('Olive green', 38, 27, 100, 0, [(0.5, 'Green 100% point symbols'), (1, 'Yellow 100% area symbols')], True),
     ('Dark green area symbols', 100, 0, 80, 30, [(1, 'Dark green line symbols')], False),
     ('Green 100% area symbols', 80, 0, 100, 0, [(1, 'Green 100% point symbols')], False),
@@ -208,6 +214,14 @@ o.sub('501.5', r'inner_color="\d+"', f'inner_color="{C("Brown 30% for paved area
 o.sub('501.3', r'area_symbol inner_color="\d+"', f'area_symbol inner_color="{C("Brown 30% for paved area")}"')
 o.sub('501.11', r'inner_color="\d+"', f'inner_color="{C("Brown 50% for paved area")}"')
 o.sub('501', r'line_width="200"', 'line_width="100"')
+# The footprints of paved and unpaved paths (501.6-501.9, 501.16-501.19,
+# 505.1, 505.2) have their outline under the paved areas, which so cover it;
+# the borders of 501 and 501.10 and the boundary of 520 keep the road outline,
+# above them.
+for code in ['501.6', '501.7', '501.8', '501.9', '501.16', '501.17', '501.18', '501.19', '505.1', '505.2']:
+    o.sub(code, r'<border color="%d"' % C('Black 100% for road outline'),
+          f'<border color="{C("Black 100% for path outline under paved area")}"',
+          count=len(re.findall('<border ', o.get(code))))
 
 # --------------------------------------------------------------- landforms ---
 
