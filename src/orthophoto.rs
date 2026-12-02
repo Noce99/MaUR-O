@@ -27,9 +27,10 @@
 //! 6. [`Grid::world_file`]: where the stitched image is on the earth, as the
 //!    world file Mapper reads beside it (`src/templates/world_file.cpp`).
 //!
-//! A world-wide XYZ tile service ([`TileService`]: Google's satellite
-//! tiles) skips steps 2, 4 and 5: it is always asked in Web Mercator, for
-//! whole tiles ([`TileRange`]) at a zoom level instead of a pixel size.
+//! An XYZ tile service ([`TileService`]: Google's satellite tiles, of the
+//! world, or a city's own photos, of its ground) skips steps 2, 4 and 5: it
+//! is always asked in Web Mercator, for whole tiles ([`TileRange`]) at a
+//! zoom level instead of a pixel size.
 //!
 //! Requests use WMS 1.1.1, whose `SRS` bounding box is always easting (or
 //! longitude) first. In 1.3.0 the axis order is whatever the EPSG registry
@@ -609,16 +610,21 @@ impl Grid {
     }
 }
 
-/// A world-wide map tile service in the "XYZ" scheme: Web Mercator
-/// ([`WEB_MERCATOR`]) cut into 256-pixel tiles, `2^z` by `2^z` of them at
-/// zoom level `z`, numbered from the north-west corner. Not a WMS: there is
-/// no choosing a CRS or a box, only which tiles.
+/// A map tile service in the "XYZ" scheme: Web Mercator ([`WEB_MERCATOR`])
+/// cut into 256-pixel tiles, `2^z` by `2^z` of them at zoom level `z`,
+/// numbered from the north-west corner. Not a WMS: there is no choosing a
+/// CRS or a box, only which tiles.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileService {
-    /// A short name to pick it by: `google`.
+    /// A short name to pick it by: `google`, `it-bologna-2025`.
     pub id: &'static str,
     /// What it is, for people.
     pub area: &'static str,
+    /// When the photos were taken (empty where it varies).
+    pub years: &'static str,
+    /// The box its photos are in; `None`: the whole world. Its tiles outside
+    /// the ground it has photos of may still be sent, blank.
+    pub coverage: Option<LatLonBox>,
     /// A tile's URL, with `{x}`, `{y}` and `{z}` in it.
     pub url: &'static str,
     /// The zoom level asked for unless another is given.
@@ -639,6 +645,12 @@ pub const XYZ_TILE_SIZE: u32 = 256;
 const MERCATOR_HALF: f64 = std::f64::consts::PI * WGS84_A;
 
 impl TileService {
+    /// Whether the point `lat`, `lon` is in its box (anywhere, for one of
+    /// the whole world).
+    pub fn covers(&self, lat: f64, lon: f64) -> bool {
+        self.coverage.is_none_or(|c| c.contains(lat, lon))
+    }
+
     /// The URL of tile `x`, `y` at zoom `z`.
     pub fn tile_url(&self, x: u32, y: u32, z: u8) -> String {
         self.url
@@ -1199,6 +1211,13 @@ mod tests {
         let service = TileService {
             id: "t",
             area: "",
+            years: "",
+            coverage: Some(LatLonBox {
+                min_lon: 11.0,
+                min_lat: 44.0,
+                max_lon: 12.0,
+                max_lat: 45.0,
+            }),
             url: "https://example.org/{z}/{x}/{y}.jpg",
             default_zoom: 19,
             max_zoom: 20,
@@ -1206,6 +1225,12 @@ mod tests {
             licence: "",
         };
         assert_eq!(service.tile_url(3, 5, 7), "https://example.org/7/3/5.jpg");
+        assert!(service.covers(44.5, 11.3) && !service.covers(43.9, 11.3));
+        assert!(TileService {
+            coverage: None,
+            ..service
+        }
+        .covers(-60.0, 170.0));
         assert!((xyz_ground_resolution(19, 0.0) - 0.298).abs() < 1e-3);
     }
 

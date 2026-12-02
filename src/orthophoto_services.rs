@@ -1061,6 +1061,46 @@ pub const SERVICES: &[Service] = &[
 
 ];
 
+/// The city of Bologna's own photos, from its tile server (XYZ, PNG, to zoom
+/// level 21, about 7 cm a pixel there): finer and newer than the region's.
+/// Its tiles outside the municipality are sent blank.
+const BOLOGNA_TILES: LatLonBox = LatLonBox {
+    min_lon: 11.22,
+    min_lat: 44.41,
+    max_lon: 11.45,
+    max_lat: 44.57,
+};
+
+/// The open XYZ tile services, best first: a city's photos, where its WMS
+/// has none or coarser ones. Each was checked by hand as the WMS services
+/// were. Only ever used when asked for by name (`--service`): their box is
+/// a rectangle round the city, so they are not picked for a map by
+/// themselves.
+pub const TILE_SERVICES: &[TileService] = &[
+    TileService {
+        id: "it-bologna-2026",
+        area: "Bologna (municipality), Italy",
+        years: "2026",
+        coverage: Some(BOLOGNA_TILES),
+        url: "https://sitmappe.comune.bologna.it/tms/tileserver/Ortofoto2026/{z}/{x}/{y}.png",
+        default_zoom: 20,
+        max_zoom: 21,
+        attribution: "Ortofoto 2026 © Comune di Bologna",
+        licence: "ODbL",
+    },
+    TileService {
+        id: "it-bologna-2025",
+        area: "Bologna (municipality), Italy",
+        years: "2025",
+        coverage: Some(BOLOGNA_TILES),
+        url: "https://sitmappe.comune.bologna.it/tms/tileserver/Ortofoto2025/{z}/{x}/{y}.png",
+        default_zoom: 20,
+        max_zoom: 21,
+        attribution: "Ortofoto 2025 © Comune di Bologna",
+        licence: "ODbL",
+    },
+];
+
 /// Google's satellite imagery: tiles of the whole world, for any map no
 /// open service has photos of, or newer ones. Only ever used when asked for
 /// by name (`--service google`), never picked for a map by itself, since
@@ -1069,12 +1109,19 @@ pub const SERVICES: &[Service] = &[
 pub const GOOGLE: TileService = TileService {
     id: "google",
     area: "the whole world (Google satellite)",
+    years: "",
+    coverage: None,
     url: "https://mts0.googleapis.com/vt?lyrs=s&x={x}&y={y}&z={z}",
     default_zoom: 19,
     max_zoom: 22,
     attribution: "Imagery © Google",
     licence: "Google Maps Platform terms; not licensed for download",
 };
+
+/// The tile service `id`: one of [`TILE_SERVICES`], or [`GOOGLE`].
+pub fn tile_service(id: &str) -> Option<&'static TileService> {
+    TILE_SERVICES.iter().chain([&GOOGLE]).find(|t| t.id == id)
+}
 
 #[cfg(test)]
 mod tests {
@@ -1091,6 +1138,11 @@ mod tests {
                 service.id
             );
             assert_ne!(service.id, GOOGLE.id, "google is taken");
+            assert!(
+                TILE_SERVICES.iter().all(|t| t.id != service.id),
+                "{} is a tile service's id too",
+                service.id
+            );
             assert!(
                 service.url.ends_with('?') || service.url.ends_with('&'),
                 "{}",
@@ -1111,5 +1163,37 @@ mod tests {
                 service.id
             );
         }
+    }
+
+    /// A tile service is asked by its id, has a box and the zooms it serves,
+    /// and its URL names every tile.
+    #[test]
+    fn every_tile_service_is_well_formed() {
+        for (i, t) in TILE_SERVICES.iter().enumerate() {
+            assert!(
+                TILE_SERVICES[..i].iter().all(|o| o.id != t.id),
+                "{} twice",
+                t.id
+            );
+            assert_ne!(t.id, GOOGLE.id);
+            assert_eq!(tile_service(t.id), Some(t));
+            for part in ["{x}", "{y}", "{z}"] {
+                assert!(t.url.contains(part), "{}", t.id);
+            }
+            assert!(t.url.starts_with("https://"), "{}", t.id);
+            assert!(t.default_zoom <= t.max_zoom, "{}", t.id);
+            let c = t.coverage.expect("a city's service has its box");
+            assert!(c.min_lon < c.max_lon && c.min_lat < c.max_lat, "{}", t.id);
+            assert!(
+                !t.attribution.is_empty() && !t.licence.is_empty(),
+                "{}",
+                t.id
+            );
+        }
+        assert_eq!(tile_service("google"), Some(&GOOGLE));
+        assert_eq!(tile_service("it-emilia-romagna-2023"), None);
+        // Bologna's photos: Piazza Maggiore, not Modena.
+        let bologna = tile_service("it-bologna-2025").unwrap();
+        assert!(bologna.covers(44.4938, 11.3426) && !bologna.covers(44.6471, 10.9252));
     }
 }

@@ -197,9 +197,10 @@ else), capabilities parsing, the world file, and what counts as "no photo"
 in a coverage probe. `orthophoto_services.rs` is the hand-checked list of
 services, in priority order (city before region before country). Google's
 satellite tiles (`orthophoto_services::GOOGLE`, a `TileService`: XYZ tiles
-in EPSG:3857, `TileRange` turning a box into tiles and a `Grid`) are
-separate from that list, used only by `--service google`, never picked
-automatically. The binary
+in EPSG:3857, `TileRange` turning a box into tiles and a `Grid`) and a
+city's own tiles (`TILE_SERVICES`, Bologna's, each with its box) are
+separate from that list, used only by `--service <id>` (`tile_service`),
+never picked automatically. The binary
 asks each service whose box holds the map for a small transparent probe and
 takes the first with photos of all of it. `image_template.rs` adds the image
 to the map file as a `TemplateImage` by editing the file's *text*, not by

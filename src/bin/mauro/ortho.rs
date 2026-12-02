@@ -4,7 +4,7 @@
 //! ```text
 //! mauro ortho [--service ID] [--pixel-size M] [--margin M]
 //!                [--image FILE] <map-file> [output-map-file]
-//! mauro ortho --service google [--zoom LEVEL] [--margin M]
+//! mauro ortho --service google|<tile service> [--zoom LEVEL] [--margin M]
 //!                [--image FILE] <map-file> [output-map-file]
 //! mauro ortho --list-services
 //! ```
@@ -24,6 +24,11 @@
 //! about 0.3 m a pixel at the equator, finer towards the poles), not a
 //! pixel size, and its image is always in Web Mercator (EPSG:3857), whole
 //! 256-pixel tiles, so a little more than the map's box.
+//!
+//! A city's own tile service (`it-bologna-2025`: `--list-services` lists
+//! them after the WMS ones) is asked the same way, by its id and a zoom
+//! level (its own default), and is not picked by itself either: its box is
+//! a rectangle round the city, whose tiles outside it come blank.
 //!
 //! The map has to be an OpenOrienteering Mapper `.omap`/`.xmap` file,
 //! georeferenced: placed on the earth in a projected CRS, with the latitude
@@ -73,9 +78,9 @@ use maur_o::image_template::{add_image_template, Added, ImageTemplate};
 use maur_o::orthophoto::{
     capabilities_url, footprint, geographic_anchor, get_map_url, is_blank, pixel_size, request_crs,
     xyz_ground_resolution, Capabilities, GeographicAnchor, Grid, ProjectedBox, Service, Tile,
-    TileRange, WEB_MERCATOR, XYZ_TILE_SIZE,
+    TileRange, TileService, WEB_MERCATOR, XYZ_TILE_SIZE,
 };
-use maur_o::orthophoto_services::{GOOGLE, SERVICES};
+use maur_o::orthophoto_services::{tile_service, GOOGLE, SERVICES, TILE_SERVICES};
 use maur_o::progress::Progress;
 use maur_o::stats::coordinate_bounds;
 use maur_o::xml_reader::read_xml_map_str;
@@ -144,8 +149,9 @@ pub struct Args {
     #[arg(long, value_name = "METERS", alias = "pixel_size")]
     pixel_size: Option<f64>,
 
-    /// The zoom level of Google's tiles, with `--service google` only: each
-    /// level up halves the pixel, 19 is about 0.3 m. Defaults to 19.
+    /// The zoom level of a tile service's tiles (`--service google`, or a
+    /// city's): each level up halves the pixel, 19 is about 0.3 m. Defaults
+    /// to the service's own (19 for Google's).
     #[arg(long, value_name = "LEVEL")]
     zoom: Option<u8>,
 
@@ -195,10 +201,20 @@ fn list_services() {
             service.id, service.ground_resolution, service.years, service.area
         );
     }
-    println!(
-        "{:<34} {:>6}  {:<11} {} (only with --service {}, --zoom for detail)",
-        GOOGLE.id, "zoom", "varies", GOOGLE.area, GOOGLE.id
-    );
+    for tiles in TILE_SERVICES.iter().chain([&GOOGLE]) {
+        println!(
+            "{:<34} {:>6}  {:<11} {} (only with --service {}, --zoom for detail)",
+            tiles.id,
+            format!("z{}", tiles.default_zoom),
+            if tiles.years.is_empty() {
+                "varies"
+            } else {
+                tiles.years
+            },
+            tiles.area,
+            tiles.id
+        );
+    }
 }
 
 /// A photo to download, and what to say about it.
@@ -229,25 +245,30 @@ fn run(args: Args) -> Result<(), Failure> {
         return Ok(());
     }
     let map_file = args.map_file.clone().expect("clap requires it");
-    let google = args.service.as_deref() == Some(GOOGLE.id);
+    // A tile service (Google's, a city's), asked by zoom level, not a WMS.
+    let tiles = args.service.as_deref().and_then(tile_service);
+    let google = tiles.is_some_and(|t| t.id == GOOGLE.id);
     if let Some(zoom) = args.zoom {
-        if !google {
-            return Err(fail(1, "--zoom is for --service google only"));
-        }
-        if zoom > GOOGLE.max_zoom {
+        let Some(t) = tiles else {
             return Err(fail(
                 1,
-                format!("--zoom must be between 0 and {}", GOOGLE.max_zoom),
+                "--zoom is for a tile service only (--service google, or a city's)",
+            ));
+        };
+        if zoom > t.max_zoom {
+            return Err(fail(
+                1,
+                format!("--zoom must be between 0 and {}", t.max_zoom),
             ));
         }
     }
-    if google && args.pixel_size.is_some() {
+    if tiles.is_some() && args.pixel_size.is_some() {
         return Err(fail(
             1,
-            "Google's tiles come in zoom levels: give --zoom, not --pixel-size",
+            "a tile service's tiles come in zoom levels: give --zoom, not --pixel-size",
         ));
     }
-    let chosen = match args.service.as_deref().filter(|_| !google) {
+    let chosen = match args.service.as_deref().filter(|_| tiles.is_none()) {
         Some(id) => Some(SERVICES.iter().find(|s| s.id == id).ok_or_else(|| {
             fail(
                 1,
@@ -306,11 +327,12 @@ fn run(args: Args) -> Result<(), Failure> {
         })
         .build()
         .into();
-    let plan = if google {
-        plan_google(
+    let plan = if let Some(t) = tiles {
+        plan_tiles(
+            t,
             &map,
             &anchor,
-            args.zoom.unwrap_or(GOOGLE.default_zoom),
+            args.zoom.unwrap_or(t.default_zoom),
             args.margin,
         )?
     } else {
@@ -550,8 +572,10 @@ fn plan_wms(
     })
 }
 
-/// The photo from Google's satellite tiles at `zoom`, in Web Mercator.
-fn plan_google(
+/// The photo from the tiles of `service` (Google's satellite tiles, a
+/// city's photos) at `zoom`, in Web Mercator.
+fn plan_tiles(
+    service: &'static TileService,
     map: &maur_o::map::Map,
     anchor: &GeographicAnchor,
     zoom: u8,
@@ -564,23 +588,27 @@ fn plan_google(
     println!(
         "Downloading {} tiles of {} at zoom {zoom} (about {ground_pixel:.2} m a pixel) in EPSG:{WEB_MERCATOR}",
         range.count(),
-        GOOGLE.area
+        service.area
     );
     let tiles: Vec<(Tile, String)> = range
         .tiles()
         .into_iter()
-        .map(|(x, y, tile)| (tile, GOOGLE.tile_url(x, y, zoom)))
+        .map(|(x, y, tile)| (tile, service.tile_url(x, y, zoom)))
         .collect();
     Ok(Plan {
         grid,
         tiles,
         unit: XYZ_TILE_SIZE,
         format: None,
-        delay: GOOGLE_RETRY_DELAY,
+        delay: if service.id == GOOGLE.id {
+            GOOGLE_RETRY_DELAY
+        } else {
+            RETRY_DELAY
+        },
         epsg: WEB_MERCATOR,
-        id: GOOGLE.id,
-        attribution: GOOGLE.attribution,
-        licence: GOOGLE.licence,
+        id: service.id,
+        attribution: service.attribution,
+        licence: service.licence,
         ground_pixel,
     })
 }

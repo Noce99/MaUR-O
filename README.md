@@ -630,7 +630,7 @@ template, ready to draw over in Mapper.
 
 ```
 mauro ortho [--service ID] [--pixel-size M] [--margin M] [--image FILE] <map-file> [output-map-file]
-mauro ortho --service google [--zoom LEVEL] [--margin M] [--image FILE] <map-file> [output-map-file]
+mauro ortho --service google|<tile service> [--zoom LEVEL] [--margin M] [--image FILE] <map-file> [output-map-file]
 mauro ortho --list-services
 ```
 
@@ -674,6 +674,13 @@ and 0.21 m at Bologna's latitude), and the image is always in Web Mercator
 a failed one is asked for again after 4 seconds, since Google turns away a
 burst of requests for a while.
 
+A city's own photos come the same way, as XYZ tiles asked for by name:
+`--service it-bologna-2026` (or `-2025`) for the municipality of Bologna,
+about 11 cm a pixel at its default zoom 20 (21 at most), © Comune di Bologna,
+ODbL. `--list-services` lists them after the WMS services. They are not
+picked by themselves either: their box is a rectangle round the city, and
+its tiles outside the municipality are blank.
+
 The map has to be a Mapper `.omap`/`.xmap`, georeferenced: placed on the
 earth in a projected CRS, with the latitude and longitude Mapper keeps
 beside it. The photo is asked for in the map's own CRS where the service
@@ -686,7 +693,7 @@ OCAD map has to be saved as `.omap` in Mapper first.
 | `--service` | the best for the map's place | Which service to download from, by id. |
 | `--list-services` | | Lists every service, best first, and exits. |
 | `--pixel-size` | the service's own | The image's ground resolution, in meters. Not with `google`. |
-| `--zoom` | `19` | With `--service google` only: the tiles' zoom level, 0 to 22, each level up halving the pixel. |
+| `--zoom` | the service's (`19` for Google) | With a tile service only (`--service google`, `it-bologna-2026`…): the tiles' zoom level, up to the service's highest (22 for Google, 21 for Bologna), each level up halving the pixel. |
 | `--margin` | `50` | How far beyond the map's objects to download, in meters. |
 | `--image` | `<map>_<service id>.jpg` | Where to write the image, beside the output map by default. Its world file (`.jgw`) goes beside it. |
 
