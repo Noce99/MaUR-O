@@ -9,6 +9,11 @@
 //! paved area round it, so that is what is done here: an area is cut by the
 //! footprint of every object that the map draws above it and the standard draws
 //! below it. An area's footprint is the area; a line's, the line at its width.
+//! That is so too of a line the map draws wholly above the area and the standard
+//! only in part, its outline under it: a club's paths on its paved area, which
+//! is ISSprOM's 501.5, drawn over the outline of 501.6-501.9 (their infill
+//! above). Such a line cuts as wide as the standard draws it, so that its outline
+//! shows whole.
 //! Points cut nothing, and nor do objects of fills that are only patterns. What
 //! an area shows is its fill and its patterns: open land with scattered trees,
 //! of the same yellow as the open land over it, is cut for its trees' green,
@@ -24,7 +29,10 @@
 //! of their roads with a paved area in the roads' own infill colour, so that the
 //! roads' outlines stop where they meet. Stored as is, the outlines come back
 //! across the junction. So a line which the map draws wholly under an area and
-//! the standard (at least partly) above it is cut where the area lies over it.
+//! the standard (at least partly) above it, in a colour other than the area's,
+//! is cut where the area lies over it. A path whose infill is the paved area's
+//! brown and whose outline the standard draws under the paved area is left whole:
+//! the area hides its outline as the map's does.
 //! Only a line with nothing laid out along its middle: a dashed one, or one with
 //! dots or tags, would have them spaced anew on each piece (a road's dashed
 //! borders start anew at the cut, which is still the road). It is cut where its middle
@@ -125,6 +133,33 @@ pub(crate) fn paint_priority(symbol: &Symbol, map: &Map) -> Option<i32> {
         .min()
 }
 
+/// The colours `symbol`, one of `map`'s, paints solid, by priority: its areas'
+/// plain fills, its lines and their borders. The largest is the bottommost: a
+/// path's outline, which a standard may draw under a paved area while its
+/// infill is above it.
+pub(crate) fn solid_colors(symbol: &Symbol, map: &Map) -> Vec<i32> {
+    let mut leaves = Vec::new();
+    symbol_leaves(symbol, map, &mut leaves);
+    let mut colors = Vec::new();
+    for leaf in leaves {
+        match leaf {
+            Symbol::Area(a) if a.color >= 0 => colors.push(a.color),
+            Symbol::Line(l) => {
+                if l.color >= 0 && l.line_width > 0.0 {
+                    colors.push(l.color);
+                }
+                for border in [&l.border, &l.right_border] {
+                    if border.is_visible() {
+                        colors.push(border.color);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    colors
+}
+
 /// Half the width `symbol`, one of `map`'s, draws a line: its widest line with
 /// the borders out to their outer edges.
 pub(crate) fn footprint_half(symbol: &Symbol, map: &Map) -> f64 {
@@ -182,6 +217,8 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
     // above what the map draws over it.
     let mut tops: Vec<Option<Order>> = Vec::with_capacity(map.symbols.len());
     let mut paints: Vec<Option<(Order, SymbolKind)>> = Vec::with_capacity(map.symbols.len());
+    // The bottommost colour each symbol paints solid, its borders too.
+    let mut bottoms: Vec<Option<Order>> = Vec::with_capacity(map.symbols.len());
     // Half the width each symbol's lines are drawn in the standard: 0 for none.
     let mut drawn: Vec<f64> = Vec::with_capacity(map.symbols.len());
     for symbol in &map.symbols {
@@ -194,6 +231,7 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             fills.push(None);
             tops.push(None);
             paints.push(None);
+            bottoms.push(None);
             drawn.push(0.0);
             continue;
         };
@@ -219,10 +257,25 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
                 _ => None,
             },
         );
+        let own = solid_colors(symbol, map).into_iter().max();
+        let standard = entry.solid.iter().map(|(p, _)| *p).max();
+        bottoms.push(match (entry.kind, own, standard) {
+            (SymbolKind::Area | SymbolKind::Line, Some(own), Some(standard)) => {
+                Some(Order { own, standard })
+            }
+            _ => None,
+        });
     }
     // For each symbol filling areas, the symbols the map draws above it which the
-    // standard draws below it.
+    // standard draws below it: wholly, or, drawn wholly above it in the map, in
+    // part. A club's paved area under everything, its paths' outlines above it,
+    // is ISSprOM's 501.5, which covers the outline of a path (its infill
+    // above): the paved area is cut where the path lies, as a map drawn to the
+    // standard would be, or the outline would go wherever the paved area is.
     let mut under: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    // The symbols cutting an area as drawn wholly under it in the standard; the
+    // others cut only so that their outline shows.
+    let mut wholly_cutters = BTreeSet::new();
     for (a, fill) in fills.iter().enumerate() {
         let (Some((_, outlined)), Some(top)) = (fill, &tops[a]) else {
             continue;
@@ -232,8 +285,15 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             if *outlined && *kind == SymbolKind::Line {
                 continue;
             }
-            if a != b && top.standard < paint.standard && top.own > paint.own {
+            let wholly = top.standard < paint.standard && top.own > paint.own;
+            let in_part = bottoms[b]
+                .as_ref()
+                .is_some_and(|bottom| top.standard < bottom.standard && top.own > bottom.own);
+            if a != b && (wholly || in_part) {
                 under.entry(a).or_default().insert(b);
+                if wholly {
+                    wholly_cutters.insert(b);
+                }
             }
         }
     }
@@ -273,10 +333,18 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
                 // As wide as the line is drawn in the map, or in the standard
                 // where that is narrower: cut wider than the standard's line,
                 // the area would leave white along it (a club's 0.40 mm hedge
-                // is ISSprOM's 0.25 mm 410.1).
+                // is ISSprOM's 0.25 mm 410.1). A line cutting only so that
+                // its outline shows, as wide as the standard draws it: the
+                // line covers what it cuts, and cut narrower, its outline would
+                // be half under the area (a club's 0.9 mm path is ISSprOM's
+                // 1.0 mm 501.9).
                 let mut half = footprint_half(&map.symbols[s], map);
                 if drawn[s] > 0.0 {
-                    half = half.min(drawn[s]);
+                    half = if wholly_cutters.contains(&s) {
+                        half.min(drawn[s])
+                    } else {
+                        drawn[s]
+                    };
                 }
                 if half <= 0.0 {
                     continue;
@@ -287,7 +355,10 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
                     cap_style::SQUARE => BufferStyle::new(half).line_cap(LineCap::Square),
                     _ => BufferStyle::new(half).line_cap(LineCap::Butt),
                 };
-                let lines: Vec<MultiPolygon> = flatten(&object.coords)
+                // What is left of it where it was taken away under an area: there
+                // it goes on as the area, which cuts what it cuts.
+                let coords = cuts.coords.get(&index).unwrap_or(&object.coords);
+                let lines: Vec<MultiPolygon> = flatten(coords)
                     .iter()
                     .filter(|part| part.points.len() >= 2)
                     .map(|part| {
@@ -403,24 +474,44 @@ fn cut_lines_under_areas(
     // For each line symbol, the area symbols that hide it in the map and not in
     // the standard.
     let mut hidden_by: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for (l, symbol) in map.symbols.iter().enumerate() {
-        let entry = symbol
+    let entry_of = |symbol: &Symbol| {
+        symbol
             .is_visible()
             .then(|| table.closest(symbol, map))
             .flatten()
-            .and_then(|(id, _)| table.get(id));
-        let Some(entry) = entry else { continue };
+            .and_then(|(id, _)| table.get(id))
+    };
+    // The colour each area is filled with in the standard, where it is one.
+    let fill_rgbs: Vec<Option<(f32, f32, f32)>> = fills
+        .iter()
+        .zip(&map.symbols)
+        .map(|(fill, symbol)| fill.as_ref().and_then(|_| entry_of(symbol)?.fill_rgb))
+        .collect();
+    let same = |a: (f32, f32, f32), b: (f32, f32, f32)| {
+        (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3 && (a.2 - b.2).abs() < 1e-3
+    };
+    for (l, symbol) in map.symbols.iter().enumerate() {
+        let Some(entry) = entry_of(symbol) else {
+            continue;
+        };
         if entry.kind != SymbolKind::Line || entry.spaced {
             continue;
         }
-        let (Some(own), Some(standard)) = (paint_priority(symbol, map), entry.paint) else {
+        let Some(own) = paint_priority(symbol, map) else {
             continue;
         };
         for (a, fill) in fills.iter().enumerate() {
             let Some((fill, _)) = fill else { continue };
             // Wholly at or under the area in the map (the same colour is the
-            // area's own), partly over it in the standard.
-            if a != l && own >= fill.own && standard < fill.standard {
+            // area's own), partly over it in the standard: in a colour that
+            // shows. A path's infill in the paved area's own brown, its outline
+            // under the paved area (ISSprOM's 501.6 on 501.5), looks in the
+            // standard as the map draws it: cut, the outline of the pieces left
+            // would no longer go along the area's edge where the map drew it.
+            let shows = entry.solid.iter().any(|&(priority, rgb)| {
+                priority < fill.standard && fill_rgbs[a].is_none_or(|area| !same(rgb, area))
+            });
+            if a != l && own >= fill.own && shows {
                 hidden_by.entry(l).or_default().insert(a);
             }
         }
@@ -860,10 +951,11 @@ mod tests {
     #[test]
     fn a_road_the_map_hides_under_a_paved_area_is_cut_where_it_lies() {
         // The map covers a junction with a paved area above the road; ISSprOM
-        // draws the road (501.7: its infill and outline) above a paved area.
+        // draws the road's infill (501.7, brown 30%) above a paved area of
+        // heavy traffic (501.11, brown 50%), which would show it.
         let road = [(-10.0, 5.0), (0.0, 5.0), (20.0, 5.0)];
         let m = map(
-            &[("501.5", "area", "top"), ("501.7", "line", "bottom")],
+            &[("501.11", "area", "top"), ("501.7", "line", "bottom")],
             &[(0, &square(0.0, 0.0, 10.0)), (1, &road)],
         );
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
@@ -892,7 +984,7 @@ mod tests {
         let road = [(-10.0, -5.0), (5.0, 10.0)];
         let paved = square(0.0, 0.0, 10.0);
         let m = map(
-            &[("501.5", "area", "top"), ("501.7", "line", "bottom")],
+            &[("501.11", "area", "top"), ("501.7", "line", "bottom")],
             &[(0, &paved), (1, &road)],
         );
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
@@ -908,7 +1000,7 @@ mod tests {
         // to the area rather than left uncovered.
         let road = [(-10.0, 0.1), (20.0, 0.1)];
         let m = map(
-            &[("501.5", "area", "top"), ("501.7", "line", "bottom")],
+            &[("501.11", "area", "top"), ("501.7", "line", "bottom")],
             &[(0, &square(0.0, 0.0, 10.0)), (1, &road)],
         );
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
@@ -932,7 +1024,7 @@ mod tests {
         let m = map(
             &[
                 ("405", "area", "bottom"),
-                ("501.5", "area", "top"),
+                ("501.11", "area", "top"),
                 ("501.7", "line", "mid"),
             ],
             &[(0, &forest), (1, &paved), (2, &road)],
@@ -952,11 +1044,48 @@ mod tests {
         // middle: a piece of it is still the path.
         let path = [(-10.0, 5.0), (20.0, 5.0)];
         let m = map(
-            &[("501.5", "area", "top"), ("505.1", "line", "bottom")],
+            &[("501.11", "area", "top"), ("505.1", "line", "bottom")],
             &[(0, &square(0.0, 0.0, 10.0)), (1, &path)],
         );
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
         assert!((line_length(&cuts.coords[&1]) - 20.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_path_the_standard_outlines_under_the_paved_area_hiding_it_is_left_whole() {
+        // ISSprOM's 501.7 on 501.5: its infill is the paved area's brown, its
+        // outline under the paved area, so the paved area hides it as the map
+        // does. Cut, a piece running along the area's edge would lose the
+        // outline the map drew outside the area.
+        let road = [(-10.0, 0.1), (20.0, 0.1)];
+        let m = map(
+            &[("501.5", "area", "top"), ("501.7", "line", "bottom")],
+            &[(0, &square(0.0, 0.0, 10.0)), (1, &road)],
+        );
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        assert!(cuts.coords.is_empty());
+        assert!(cuts.warnings.is_empty(), "{:?}", cuts.warnings);
+    }
+
+    #[test]
+    fn a_paved_area_under_a_path_is_cut_where_the_paths_outline_lies() {
+        // A club's paved area under everything, its path drawn over it; ISSprOM
+        // draws 501.7's outline under 501.5, which is cut where the path lies,
+        // as wide as the standard draws the path (0.70 mm, wider than the map's
+        // 0.40 mm line), or the path's outline would be under it.
+        let road = [(0.0, 5.0), (10.0, 5.0)];
+        let m = map(
+            &[("501.5", "area", "bottom"), ("501.7", "line", "top")],
+            &[(0, &square(0.0, 0.0, 10.0)), (1, &road)],
+        );
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        let cut = &cuts.coords[&0];
+        assert!(
+            (area_of(cut) - (100.0 - 10.0 * 0.7)).abs() < 1e-6,
+            "{}",
+            area_of(cut)
+        );
+        assert!(!cuts.coords.contains_key(&1), "the path is left whole");
     }
 
     #[test]
@@ -984,7 +1113,7 @@ mod tests {
         ];
         let road = [(-10.0, 5.0), (5.0, 20.0)];
         let mut m = map(
-            &[("501.5", "area", "top"), ("501.7", "line", "bottom")],
+            &[("501.11", "area", "top"), ("501.7", "line", "bottom")],
             &[(0, &paved), (1, &road)],
         );
         // The hole, as a second closed part of the same area.

@@ -197,6 +197,10 @@ pub struct SymbolEntry {
     pub top: Option<i32>,
     /// The priority of the topmost colour it paints solid, fill or line.
     pub paint: Option<i32>,
+    /// The colours it paints solid, fills, lines and their borders: each one's
+    /// priority and colour. A road's infill and its outline need not be next
+    /// to each other in the colour order: a paved area may lie between.
+    pub solid: Vec<(i32, (f32, f32, f32))>,
     /// For a line, which side of it the symbol draws on, in mm: positive to the
     /// right of the line's direction, 0 for both alike
     /// ([`crate::mot_adapt::line_side`]). For a point, which side of where it
@@ -516,6 +520,10 @@ impl SymbolTable {
                 fill: crate::mot_cut::fill_priority(symbol, &map),
                 top: crate::mot_cut::top_priority(symbol, &map),
                 paint: crate::mot_cut::paint_priority(symbol, &map),
+                solid: crate::mot_cut::solid_colors(symbol, &map)
+                    .into_iter()
+                    .filter_map(|p| map.color(p).map(|c| (p, c.rgb)))
+                    .collect(),
                 side: match kind {
                     SymbolKind::Line => crate::mot_adapt::line_side(symbol, &map),
                     SymbolKind::Point => crate::mot_adapt::point_side(symbol),
