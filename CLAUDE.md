@@ -252,8 +252,11 @@ closest-symbol rule and each symbol's zoom rule (when it appears, how small it
 may be, how much its line may be thinned); the symbols a set carries beside the
 standard's, accepted by it but not in it (codes `x.y.90`+, `accepted()`), are matched
 only by a symbol map and must always be shown apart as not standard; `mot_adapt.rs` adapts a map's objects to the
-standard's symbols before they are stored (with `mot_cut.rs`: areas and lines cut where the
-colour orders disagree; lines reversed where the symbols draw on opposite sides, and a line drawing nothing
+standard's symbols before they are stored (with `mot_cut.rs`: an area cut by every opaque area
+the map draws above it, whatever the standard's order, so no area lies over another, and areas and lines
+cut by lines where the colour orders disagree; an area whose symbol draws its own outline, stored as a
+standard area whose outline is a line of its own (709, 714), given that line along what is left of its
+edge (`outline_of`); lines reversed where the symbols draw on opposite sides, and a line drawing nothing
 along its middle moved aside where the standard's symbols stand elsewhere; a line with
 no outline stored as the area of its footprint where the standard's outlines it; a point the
 standard has as an area only stored as the area's smallest square, overlapping squares as one; an area

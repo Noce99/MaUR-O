@@ -47,12 +47,19 @@
 //!   whose colour is closest to the one the map's symbol paints
 //!   ([`SymbolTable::closest_plain_area`]), where one is close. Again from the
 //!   symbols alone.
+//! - **Outlined apart**: an area symbol of the map which draws its own outline
+//!   (a club's dehor, its fill and its border in one symbol), stored as a
+//!   standard area which does not, its outline being a line of its own (709 and
+//!   its boundaries 709.1 and 709.2, 714 and 714.2), gets that line along its
+//!   edge ([`SymbolTable::outline_of`]): where the area was cut
+//!   ([`crate::mot_cut`]), only along what is left of its edge, so the outline
+//!   shows where the map showed it and not along a building it went under.
 
 use std::collections::BTreeMap;
 
 use geo::algorithm::bool_ops::unary_union;
 use geo::algorithm::buffer::{BufferStyle, LineCap};
-use geo::{Buffer, Coord as GeoCoord, LineString, MultiPolygon};
+use geo::{BooleanOps, Buffer, Coord as GeoCoord, LineString, MultiLineString, MultiPolygon};
 
 use crate::geometry::flatten;
 use crate::map::{
@@ -60,7 +67,7 @@ use crate::map::{
     PointSymbol, Symbol,
 };
 use crate::mot_convert::SymbolNote;
-use crate::mot_cut::{area_coords, cut_hidden};
+use crate::mot_cut::{area_coords, cut_hidden, joined, line_coords};
 use crate::mot_symbols::{SymbolKind, SymbolTable};
 
 /// How far, in mm, a symbol's one-sided parts must reach further on one side
@@ -143,6 +150,7 @@ pub fn adapt(map: &Map, table: &SymbolTable) -> Adapted {
         notes: Vec::new(),
         filled: BTreeMap::new(),
     };
+    outline_apart(map, table, &cuts.clips, &mut adapted);
     turn_round(map, table, &mut adapted);
     turn_points(map, table, &mut adapted);
     make_areas(map, table, &mut adapted);
@@ -449,6 +457,120 @@ fn fill_under(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
                 objects: n,
             },
         );
+    }
+}
+
+/// The line an area symbol of the map draws round its areas, of its visible
+/// parts: whether it is dashed and how wide it is (mm). `None` for one which
+/// draws no line.
+fn own_outline(symbol: &Symbol, map: &Map) -> Option<(bool, f64)> {
+    fn visible_leaves<'m>(symbol: &'m Symbol, map: &'m Map, out: &mut Vec<&'m Symbol>) {
+        let Symbol::Combined(combined) = symbol else {
+            out.push(symbol);
+            return;
+        };
+        for part in &combined.parts {
+            let part = match *part {
+                crate::map::PartRef::Shared(i) => map.symbols.get(i),
+                crate::map::PartRef::Private(i) => combined.owned_parts.get(i),
+                crate::map::PartRef::None => None,
+            };
+            if let Some(part) = part.filter(|p| p.is_visible()) {
+                visible_leaves(part, map, out);
+            }
+        }
+    }
+    let mut leaves = Vec::new();
+    visible_leaves(symbol, map, &mut leaves);
+    if !leaves.iter().any(|leaf| matches!(leaf, Symbol::Area(_))) {
+        return None;
+    }
+    leaves.iter().find_map(|leaf| match leaf {
+        Symbol::Line(l) if l.color >= 0 && l.line_width > 0.0 => Some((
+            crate::mot_symbols::spaces_out(leaf, map, false),
+            l.line_width,
+        )),
+        _ => None,
+    })
+}
+
+/// Gives the areas whose symbol draws its outline, stored as a standard area
+/// whose outline is a line of its own, that line: along the area's edge, less
+/// what the area was cut by (`clips`, by index in [`Map::objects`]).
+fn outline_apart(
+    map: &Map,
+    table: &SymbolTable,
+    clips: &BTreeMap<usize, MultiPolygon>,
+    adapted: &mut Adapted,
+) {
+    let outlines: Vec<Option<u16>> = map
+        .symbols
+        .iter()
+        .map(|symbol| {
+            if !symbol.is_visible() {
+                return None;
+            }
+            let (dashed, width) = own_outline(symbol, map)?;
+            let (area, _) = table.closest(symbol, map)?;
+            table.outline_of(area, dashed, width)
+        })
+        .collect();
+    let mut outlined = vec![0usize; map.symbols.len()];
+    for (index, object) in map.objects.iter().enumerate() {
+        let (Some(s), ObjectKind::Path(_)) = (object.symbol_index, &object.kind) else {
+            continue;
+        };
+        let Some(line) = outlines[s] else { continue };
+        if object.coords.is_empty() {
+            continue;
+        }
+        let coords = match clips.get(&index) {
+            // Uncut: its own edge, curves and all.
+            None => object.coords.clone(),
+            Some(clip) => {
+                let edge = MultiLineString::new(
+                    flatten(&object.coords)
+                        .iter()
+                        .filter(|part| part.points.len() >= 2)
+                        .map(|part| {
+                            LineString::from(
+                                part.points
+                                    .iter()
+                                    .map(|p| GeoCoord { x: p.x, y: p.y })
+                                    .collect::<Vec<_>>(),
+                            )
+                        })
+                        .collect(),
+                );
+                line_coords(&joined(clip.clip(&edge, true)))
+            }
+        };
+        if coords.is_empty() {
+            continue;
+        }
+        let mut extra = Object::new(ObjectKind::Path(PathObject::default()));
+        extra.symbol_id = object.symbol_id;
+        extra.symbol_index = Some(s);
+        extra.coords = coords;
+        adapted.extras.push((extra, line));
+        outlined[s] += 1;
+    }
+    for (s, n) in outlined.into_iter().enumerate() {
+        let Some(line) = outlines[s].filter(|_| n > 0) else {
+            continue;
+        };
+        let symbol = &map.symbols[s];
+        let entry = table.get(line).expect("an id of the table");
+        let text = format!(
+            "areas of symbol {} \"{}\" outlined apart with {} \"{}\": the map's symbol draws its \
+             outline, the standard's area does not, so the outline is a line of its own, along \
+             what is left of the edge where the area was cut: {n} objects",
+            symbol.code(),
+            symbol.name(),
+            entry.code,
+            entry.name.trim(),
+        );
+        note(adapted, text, s, vec![line], n);
     }
 }
 
@@ -1254,5 +1376,100 @@ mod tests {
             eprintln!("{code}: {side:?}");
             assert!(side.is_some_and(|s| s < 1.5), "{code}: {side:?}");
         }
+    }
+
+    /// A club's dehor: its fill (`paved`) and its border (`paved`, 0.1 mm) in
+    /// one symbol, the border hidden or not.
+    fn dehor(hidden: bool) -> String {
+        format!(
+            r#"<symbol type="16" id="{{id}}" code="714.0" name="s{{id}}"><combined_symbol parts="2"><part private="true"><symbol type="4" code="714.0.1" name="fill"><area_symbol inner_color="1" min_area="0" patterns="0"/></symbol></part><part private="true"><symbol type="2" code="714.0.2" name="border" is_hidden="{hidden}"><line_symbol color="1" line_width="100" minimum_length="0" join_style="1" cap_style="0" start_offset="0" end_offset="0" segment_length="4000" end_length="0" dash_length="4000" break_length="1000" dashes_in_group="1" in_group_break_length="500" mid_symbols_per_spot="1" mid_symbol_distance="0"/></symbol></part></combined_symbol></symbol>"#
+        )
+    }
+
+    /// A building: a black area.
+    const BUILDING: &str = r#"<symbol type="4" id="{id}" code="521" name="s{id}"><area_symbol inner_color="0" min_area="0" patterns="0"/></symbol>"#;
+
+    fn ring(x: f64, y: f64, side: f64) -> Vec<(f64, f64)> {
+        vec![
+            (x, y),
+            (x + side, y),
+            (x + side, y + side),
+            (x, y + side),
+            (x, y),
+        ]
+    }
+
+    fn length(coords: &CoordList) -> f64 {
+        flatten(coords)
+            .iter()
+            .flat_map(|part| part.points.windows(2).map(|w| (w[1] - w[0]).length()))
+            .sum()
+    }
+
+    #[test]
+    fn a_dehor_cut_by_a_building_keeps_its_outline_apart_but_along_the_building() {
+        let m = map(
+            &[&dehor(false), BUILDING],
+            &[(0, &ring(0.0, 0.0, 10.0)), (1, &ring(8.0, -2.0, 4.0))],
+        );
+        let table = SymbolTable::issprom();
+        let adapted = adapt(&m, &table);
+        // The fill: cut where the building lies.
+        let fill = crate::mot_cut::area_shape(&adapted.coords[&0]);
+        use geo::Area;
+        assert!(
+            (fill.unsigned_area() - 96.0).abs() < 1e-6,
+            "{}",
+            fill.unsigned_area()
+        );
+        // Its outline, 714.2, a line of its own along the rest of its edge.
+        assert_eq!(adapted.extras.len(), 1, "{:?}", adapted.warnings);
+        let (outline, id) = &adapted.extras[0];
+        assert_eq!(table.get(*id).unwrap().code, "714.2");
+        assert_eq!(outline.symbol_index, Some(0));
+        assert!(
+            (length(&outline.coords) - 36.0).abs() < 1e-6,
+            "{}",
+            length(&outline.coords)
+        );
+        assert!(adapted
+            .warnings
+            .iter()
+            .any(|w| w.contains("outlined apart")));
+    }
+
+    #[test]
+    fn a_dehor_uncut_keeps_its_whole_edge_as_its_outline() {
+        let square = ring(0.0, 0.0, 10.0);
+        let m = map(&[&dehor(false)], &[(0, &square)]);
+        let adapted = adapt(&m, &SymbolTable::issprom());
+        assert_eq!(adapted.extras.len(), 1);
+        assert_eq!(adapted.extras[0].0.coords, m.objects[0].coords);
+    }
+
+    #[test]
+    fn a_dehor_whose_border_is_hidden_has_no_outline() {
+        let m = map(&[&dehor(true)], &[(0, &ring(0.0, 0.0, 10.0))]);
+        assert!(adapt(&m, &SymbolTable::issprom()).extras.is_empty());
+    }
+
+    #[test]
+    fn an_area_the_standard_outlines_itself_gets_no_outline_apart() {
+        let table = SymbolTable::issprom();
+        let area = |code: &str| table.id_of(code).unwrap();
+        assert_eq!(
+            table
+                .outline_of(area("714"), false, 0.1)
+                .and_then(|id| table.get(id))
+                .map(|e| e.code.as_str()),
+            Some("714.2")
+        );
+        let dashed = table.outline_of(area("709"), true, 0.4).unwrap();
+        assert_eq!(table.get(dashed).unwrap().code, "709.2");
+        let solid = table.outline_of(area("709"), false, 0.4).unwrap();
+        assert_eq!(table.get(solid).unwrap().code, "709.1");
+        // ISSprOM's buildings draw their outline.
+        assert!(table.get(area("521")).unwrap().outlined);
+        assert_eq!(table.outline_of(area("521"), false, 0.14), None);
     }
 }

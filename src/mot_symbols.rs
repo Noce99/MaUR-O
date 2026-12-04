@@ -793,6 +793,48 @@ impl SymbolTable {
         self.entries.get(usize::from(id))
     }
 
+    /// The line that outlines an area of the table's `area` (an id of it) where
+    /// the area does not draw its outline itself, as a line of its own: a line
+    /// of the standard's coded as one of the area's (709.1 and 709.2 for 709,
+    /// 714.2 for 714), and named its outline, boundary or border. Of several,
+    /// the one dashed as `dashed` says, then the one whose width is nearest
+    /// `width` (mm). `None` for an area that outlines itself, or has no such
+    /// line.
+    pub fn outline_of(&self, area: u16, dashed: bool, width: f64) -> Option<u16> {
+        let entry = self.get(area)?;
+        if entry.kind != SymbolKind::Area || entry.outlined {
+            return None;
+        }
+        let prefix = format!("{}.", entry.code);
+        let named = |name: &str| {
+            let name = name.to_lowercase();
+            [
+                "outline",
+                "boundary",
+                "border line",
+                "bank line",
+                "bounding line",
+            ]
+            .iter()
+            .any(|word| name.contains(word))
+        };
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                e.kind == SymbolKind::Line
+                    && !e.accepted
+                    && e.code.starts_with(&prefix)
+                    && named(&e.name)
+            })
+            .min_by(|(_, a), (_, b)| {
+                (a.spaced != dashed)
+                    .cmp(&(b.spaced != dashed))
+                    .then((a.width - width).abs().total_cmp(&(b.width - width).abs()))
+            })
+            .map(|(id, _)| id as u16)
+    }
+
     /// The coarsest zoom any symbol appears at: above it a tile has no objects,
     /// only coverage.
     pub fn min_object_zoom(&self) -> u8 {

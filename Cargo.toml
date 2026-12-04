@@ -48,6 +48,10 @@ tiff = "0.11"
 # (see Contours-to-Raster.md), whose appendices are written directly against
 # this crate's LineString/Polygon/Buffer/Contains API.
 geo = "0.33"
+# The boxes of the areas that may cut an area, searched by where they are
+# (mot_cut.rs): every area of a large map against every other is too slow.
+# The version geo already pulls in.
+rstar = "0.12"
 # Turns contours_to_raster's own geo LineString/Polygon/Coord geometry
 # straight into an SVG for the --create_svg validation dump (Contours-to-Raster.md,
 # "## Visualization"). Depends only on geo-types, which this crate's `geo` uses too.

@@ -19,10 +19,19 @@
 //! of the same yellow as the open land over it, is cut for its trees' green,
 //! which the standard draws above that yellow.
 //!
-//! Two kinds of area are left whole. A course symbol (700s), which the standard
-//! means to cover the map. And, by a line, an area that draws its own outline (a
-//! building, a paved area with its border): a hedge along a building's wall would
-//! notch it and outline the notch, where the map drew the hedge over its edge.
+//! Between areas, the map's order alone decides: an area is cut by every area
+//! the map draws above it, with a plain fill of an opaque colour, wherever the
+//! standard draws the two. No area then lies over another, and the map stays as
+//! it looked whatever order its symbols are drawn in later, the standard's or
+//! another symbol chosen for one of them. A club's dehor (714), under its
+//! buildings and canopies, is cut by them, though the standard draws it above
+//! both; a club's paved area, under its buildings as the standard has it, is
+//! cut by them too. Only the cuts that the standard's order makes show are said
+//! in the warnings: the others change nothing that is seen.
+//!
+//! An area that draws its own outline (a building, a paved area with its
+//! border) is left whole by a line: a hedge along a building's wall would notch
+//! it and outline the notch, where the map drew the hedge over its edge.
 //!
 //! The other way round, a map may draw an area over a line to hide a piece of
 //! it, which the standard draws under the line: a club's maps cover the junctions
@@ -53,6 +62,8 @@ use geo::{
     Area, BooleanOps, BoundingRect, Buffer, Coord as GeoCoord, LineString, MultiLineString,
     MultiPolygon, Polygon,
 };
+use rstar::primitives::{GeomWithData, Rectangle};
+use rstar::{RTree, AABB};
 
 use crate::geometry::flatten;
 use crate::map::{cap_style, coord_flag, symbol_leaves, Coord, CoordList, Map, ObjectKind, Symbol};
@@ -77,6 +88,13 @@ pub(crate) fn fill_priority(symbol: &Symbol, map: &Map) -> Option<i32> {
 /// scattered trees, which may be above the fill of the area over it where the
 /// fills are not). `None` for a symbol with no plain fill.
 pub(crate) fn top_priority(symbol: &Symbol, map: &Map) -> Option<i32> {
+    fill_priority(symbol, map)?;
+    shown_priority(symbol, map)
+}
+
+/// As [`top_priority`], for an area with a plain fill or with patterns only (a
+/// marsh's lines): the topmost colour it shows. `None` where it shows none.
+pub(crate) fn shown_priority(symbol: &Symbol, map: &Map) -> Option<i32> {
     fn point(p: &crate::map::PointSymbol, out: &mut Vec<i32>) {
         if p.inner_radius > 0.0 && p.inner_color >= 0 {
             out.push(p.inner_color);
@@ -106,7 +124,6 @@ pub(crate) fn top_priority(symbol: &Symbol, map: &Map) -> Option<i32> {
             _ => {}
         }
     }
-    fill_priority(symbol, map)?;
     let mut leaves = Vec::new();
     symbol_leaves(symbol, map, &mut leaves);
     let mut colors = Vec::new();
@@ -195,8 +212,12 @@ pub struct Cuts {
     /// The new coordinates of the areas cut, by index in [`Map::objects`]: empty
     /// for one covered whole.
     pub coords: BTreeMap<usize, CoordList>,
-    /// One line per symbol whose areas were cut.
+    /// One line per symbol whose areas were cut where it shows.
     pub warnings: Vec<String>,
+    /// What each area cut was cut by, by index in [`Map::objects`]: the
+    /// footprints of what lay over it. Only of the areas whose symbol draws a
+    /// line (its outline, which may be stored apart: [`crate::mot_adapt`]).
+    pub clips: BTreeMap<usize, MultiPolygon>,
 }
 
 /// Where a symbol stands in both colour orders.
@@ -221,6 +242,12 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
     let mut bottoms: Vec<Option<Order>> = Vec::with_capacity(map.symbols.len());
     // Half the width each symbol's lines are drawn in the standard: 0 for none.
     let mut drawn: Vec<f64> = Vec::with_capacity(map.symbols.len());
+    // Each area symbol to cut by the areas the map draws above it: the topmost
+    // colour it shows in the map, patterns too.
+    let mut shown: Vec<Option<i32>> = Vec::with_capacity(map.symbols.len());
+    // Each area symbol that covers what the map draws under it: its plain fill's
+    // priority in the map, of an opaque colour.
+    let mut covers: Vec<Option<i32>> = Vec::with_capacity(map.symbols.len());
     for symbol in &map.symbols {
         let entry = symbol
             .is_visible()
@@ -233,22 +260,27 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             paints.push(None);
             bottoms.push(None);
             drawn.push(0.0);
+            shown.push(None);
+            covers.push(None);
             continue;
         };
         drawn.push(entry.footprint);
-        let course = entry.code.starts_with('7');
         fills.push(match (entry.kind, fill_priority(symbol, map), entry.fill) {
-            (SymbolKind::Area, Some(own), Some(standard)) if !course => {
+            (SymbolKind::Area, Some(own), Some(standard)) => {
                 Some((Order { own, standard }, entry.outlined))
             }
             _ => None,
         });
         tops.push(match (entry.kind, top_priority(symbol, map), entry.top) {
-            (SymbolKind::Area, Some(own), Some(standard)) if !course => {
-                Some(Order { own, standard })
-            }
+            (SymbolKind::Area, Some(own), Some(standard)) => Some(Order { own, standard }),
             _ => None,
         });
+        let area =
+            entry.kind == SymbolKind::Area && SymbolKind::of(symbol, map) == SymbolKind::Area;
+        shown.push(shown_priority(symbol, map).filter(|_| area));
+        covers.push(fill_priority(symbol, map).filter(|&fill| {
+            area && entry.paint.is_some() && map.color(fill).is_some_and(|c| c.opacity >= 1.0)
+        }));
         paints.push(
             match (entry.kind, paint_priority(symbol, map), entry.paint) {
                 (SymbolKind::Area | SymbolKind::Line, Some(own), Some(standard)) => {
@@ -273,27 +305,41 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
     // above): the paved area is cut where the path lies, as a map drawn to the
     // standard would be, or the outline would go wherever the paved area is.
     let mut under: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    // Of those, the ones the standard's order would show: what the warnings say.
+    let mut showing: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     // The symbols cutting an area as drawn wholly under it in the standard; the
     // others cut only so that their outline shows.
     let mut wholly_cutters = BTreeSet::new();
-    for (a, fill) in fills.iter().enumerate() {
-        let (Some((_, outlined)), Some(top)) = (fill, &tops[a]) else {
+    for (a, &shown_a) in shown.iter().enumerate() {
+        if shown_a.is_none() && fills[a].is_none() {
             continue;
-        };
+        }
         for (b, paint) in paints.iter().enumerate() {
             let Some((paint, kind)) = paint else { continue };
-            if *outlined && *kind == SymbolKind::Line {
+            if a == b {
                 continue;
             }
-            let wholly = top.standard < paint.standard && top.own > paint.own;
-            let in_part = bottoms[b]
-                .as_ref()
-                .is_some_and(|bottom| top.standard < bottom.standard && top.own > bottom.own);
-            if a != b && (wholly || in_part) {
-                under.entry(a).or_default().insert(b);
-                if wholly {
-                    wholly_cutters.insert(b);
+            // Under an area in the map: cut, whatever the standard's order.
+            let covered = shown_a
+                .zip(covers[b])
+                .is_some_and(|(shown, fill)| shown > fill);
+            let (mut wholly, mut in_part) = (false, false);
+            if let (Some((_, outlined)), Some(top)) = (&fills[a], &tops[a]) {
+                if !(*outlined && *kind == SymbolKind::Line) {
+                    wholly = top.standard < paint.standard && top.own > paint.own;
+                    in_part = bottoms[b].as_ref().is_some_and(|bottom| {
+                        top.standard < bottom.standard && top.own > bottom.own
+                    });
                 }
+            }
+            if covered || wholly || in_part {
+                under.entry(a).or_default().insert(b);
+            }
+            if wholly || in_part {
+                showing.entry(a).or_default().insert(b);
+            }
+            if wholly {
+                wholly_cutters.insert(b);
             }
         }
     }
@@ -309,8 +355,10 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
     }
     let cutting: BTreeSet<usize> = under.values().flatten().copied().collect();
 
-    // The footprint of every object that may cut, with its box.
-    let mut footprints: Vec<(usize, geo::Rect, MultiPolygon)> = Vec::new();
+    // The footprint of every object that may cut, with its box. An area's is
+    // its shape, worked out again where it cuts: kept for every area of a large
+    // map, the shapes would take gigabytes.
+    let mut footprints: Vec<(usize, geo::Rect, Footprint)> = Vec::new();
     for (index, object) in map.objects.iter().enumerate() {
         let (Some(s), ObjectKind::Path(_)) = (object.symbol_index, &object.kind) else {
             continue;
@@ -322,6 +370,12 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             continue;
         };
         let shape = match kind {
+            SymbolKind::Area if !added.contains_key(&index) => {
+                if let Some(rect) = coords_box(&object.coords) {
+                    footprints.push((s, rect, Footprint::Area(index)));
+                }
+                continue;
+            }
             SymbolKind::Area => added
                 .get(&index)
                 .into_iter()
@@ -375,13 +429,31 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             }
         };
         if let Some(rect) = shape.bounding_rect() {
-            footprints.push((s, rect, shape));
+            footprints.push((s, rect, Footprint::Shape(shape)));
         }
     }
+    // The areas whose clip is kept: those whose symbol draws a line, and those
+    // grown by the pieces of a line, which are grown less what they were cut by.
+    let outlining: Vec<bool> = map.symbols.iter().map(|s| draws_a_line(s, map)).collect();
+
+    // Found by their boxes: a map's areas may be tens of thousands, nearly every
+    // one of them a cutter of another.
+    let index = RTree::bulk_load(
+        footprints
+            .iter()
+            .enumerate()
+            .map(|(i, (_, r, _))| {
+                GeomWithData::new(
+                    Rectangle::from_corners([r.min().x, r.min().y], [r.max().x, r.max().y]),
+                    i,
+                )
+            })
+            .collect(),
+    );
 
     // Each area cut by what lies over it.
     let mut cut_by: BTreeMap<usize, (usize, BTreeSet<usize>)> = BTreeMap::new();
-    for (index, object) in map.objects.iter().enumerate() {
+    for (object_index, object) in map.objects.iter().enumerate() {
         let (Some(a), ObjectKind::Path(_)) = (object.symbol_index, &object.kind) else {
             continue;
         };
@@ -393,24 +465,58 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
         let Some(rect) = shape.bounding_rect() else {
             continue;
         };
-        let hits: Vec<&(usize, geo::Rect, MultiPolygon)> = footprints
-            .iter()
+        let envelope =
+            AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]);
+        let mut found: Vec<usize> = index
+            .locate_in_envelope_intersecting(&envelope)
+            .map(|hit| hit.data)
+            .collect();
+        // In the order of the map's objects, whatever the tree's.
+        found.sort_unstable();
+        let hits: Vec<&(usize, geo::Rect, Footprint)> = found
+            .into_iter()
+            .map(|i| &footprints[i])
             .filter(|(s, r, _)| over.contains(s) && overlap(r, &rect))
             .collect();
         if hits.is_empty() {
             continue;
         }
-        let clip = unary_union(hits.iter().map(|(_, _, f)| f));
-        let rest = shape.difference(&clip);
+        let shapes: Vec<std::borrow::Cow<MultiPolygon>> = hits
+            .iter()
+            .map(|(_, _, f)| match f {
+                Footprint::Area(i) => std::borrow::Cow::Owned(area_shape(&map.objects[*i].coords)),
+                Footprint::Shape(shape) => std::borrow::Cow::Borrowed(shape),
+            })
+            .collect();
+        let clip = unary_union(shapes.iter().map(|shape| shape.as_ref()));
+        // What lies over it, not what its area changes by: an area only
+        // touching another along an edge would change by rounding (a building
+        // along a canal by a ten-millionth of a mm²), and be stored again with
+        // its curves flattened for nothing.
         let before = shape.unsigned_area();
-        if (before - rest.unsigned_area()).abs() <= before * 1e-9 + 1e-9 {
+        if shape.intersection(&clip).unsigned_area() <= covered_at_least(before) {
             continue;
         }
-        cuts.coords.insert(index, area_coords(&rest));
-        clips.insert(index, clip);
+        let rest = shape.difference(&clip);
+        cuts.coords.insert(object_index, area_coords(&rest));
+        if outlining[a] || added.contains_key(&object_index) {
+            clips.insert(object_index, clip);
+        }
+        // Said where the standard's order would show it: where what it would
+        // draw over the area cuts some of it.
+        let shows: Vec<usize> = (0..hits.len())
+            .filter(|&i| showing.get(&a).is_some_and(|by| by.contains(&hits[i].0)))
+            .collect();
+        if shows.is_empty() {
+            continue;
+        }
+        let seen = unary_union(shows.iter().map(|&i| shapes[i].as_ref()));
+        if shape.intersection(&seen).unsigned_area() <= covered_at_least(before) {
+            continue;
+        }
         let entry = cut_by.entry(a).or_default();
         entry.0 += 1;
-        entry.1.extend(hits.iter().map(|(s, _, _)| *s));
+        entry.1.extend(shows.iter().map(|&i| hits[i].0));
     }
     for (a, (count, by)) in cut_by {
         let by: Vec<String> = by
@@ -427,7 +533,36 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
         ));
     }
     grow(map, added, &clips, &mut cuts);
+    cuts.clips = clips;
     cuts
+}
+
+/// How much of an area of `area` mm² must lie under another for it to be cut: a
+/// millionth of it, and a square micrometre of paper.
+fn covered_at_least(area: f64) -> f64 {
+    area * 1e-6 + 1e-6
+}
+
+/// What an object that may cut an area covers.
+enum Footprint {
+    /// An area, by index in [`Map::objects`]: its shape.
+    Area(usize),
+    /// A shape worked out for it: a line's at its width, an area grown.
+    Shape(MultiPolygon),
+}
+
+/// The box of a path's nodes, control points too: round its curves.
+fn coords_box(coords: &CoordList) -> Option<geo::Rect> {
+    let first = coords.first()?;
+    let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
+    for c in coords.iter() {
+        (x0, x1) = (x0.min(c.x), x1.max(c.x));
+        (y0, y1) = (y0.min(c.y), y1.max(c.y));
+    }
+    Some(geo::Rect::new(
+        GeoCoord { x: x0, y: y0 },
+        GeoCoord { x: x1, y: y1 },
+    ))
 }
 
 /// Adds to each area the pieces of lines taken away under it (by index in
@@ -635,7 +770,7 @@ fn cut_lines_under_areas(
 
 /// The pieces of a clipped line joined again where one ends where the next one
 /// starts: clipping may hand a piece back segment by segment.
-fn joined(pieces: MultiLineString) -> MultiLineString {
+pub(crate) fn joined(pieces: MultiLineString) -> MultiLineString {
     const NEAR: f64 = 1e-9;
     let mut out: Vec<Vec<GeoCoord>> = Vec::new();
     for piece in pieces.0 {
@@ -656,7 +791,7 @@ fn joined(pieces: MultiLineString) -> MultiLineString {
 }
 
 /// Lines as a line's coordinates: one part each, ended by a hole point but the last.
-fn line_coords(lines: &MultiLineString) -> CoordList {
+pub(crate) fn line_coords(lines: &MultiLineString) -> CoordList {
     let parts: Vec<&LineString> = lines.0.iter().filter(|l| l.0.len() >= 2).collect();
     let mut coords = CoordList::new();
     for (i, part) in parts.iter().enumerate() {
@@ -749,7 +884,8 @@ mod tests {
     /// A map with three colours, `top` drawn above `mid` above `bottom`, and
     /// these symbols (code, kind and colour) and objects (symbol index and
     /// coordinates in mm, a closed ring for an area). A "dotted" area is filled
-    /// with its colour and dotted with `mid`.
+    /// with its colour and dotted with `mid`; a "hatched" one has no fill, only
+    /// lines of its colour.
     fn map(symbols: &[(&str, &str, &str)], objects: &[(usize, &[(f64, f64)])]) -> Map {
         let colors = r#"<colors count="3"><color priority="0" name="top" c="0.8" m="0" y="1" k="0" opacity="1"/><color priority="1" name="mid" c="0" m="0.5" y="0.5" k="0" opacity="1"/><color priority="2" name="bottom" c="0" m="0.17" y="0.3" k="0.05" opacity="1"/></colors>"#;
         let mut xml = format!("<map>{colors}<symbols count=\"{}\">", symbols.len());
@@ -762,6 +898,9 @@ mod tests {
             xml += &match *kind {
                 "area" => format!(
                     r#"<symbol type="4" id="{id}" code="{code}" name="s{id}"><area_symbol inner_color="{c}" min_area="0" patterns="0"/></symbol>"#
+                ),
+                "hatched" => format!(
+                    r#"<symbol type="4" id="{id}" code="{code}" name="s{id}"><area_symbol inner_color="-1" min_area="0" patterns="1"><pattern type="1" angle="0.785398" line_spacing="1200" line_offset="0" offset_along_line="0" color="{c}" line_width="200"/></area_symbol></symbol>"#
                 ),
                 "dotted" => format!(
                     r#"<symbol type="4" id="{id}" code="{code}" name="s{id}"><area_symbol inner_color="{c}" min_area="0" patterns="1"><pattern type="2" angle="0" line_spacing="750" line_offset="0" offset_along_line="0" point_distance="750"><symbol type="1" code="" name="dot"><point_symbol inner_radius="300" inner_color="1" outer_width="0" outer_color="-1" elements="0"/></symbol></pattern></area_symbol></symbol>"#
@@ -879,12 +1018,46 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_cut_where_the_map_has_the_standards_order() {
+    fn an_area_under_another_in_the_map_is_cut_in_the_standards_order_too() {
+        // ISSprOM draws 501.5 above 410 as this map does: the 410 under it is
+        // cut all the same, without a warning, as it changes nothing seen.
         let m = map(
             &[("501.5", "area", "top"), ("410", "area", "bottom")],
-            &[(0, &square(0.0, 0.0, 10.0)), (1, &square(4.0, 4.0, 2.0))],
+            &[(0, &square(0.0, 0.0, 10.0)), (1, &square(8.0, 0.0, 4.0))],
+        );
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        assert!((area_of(&cuts.coords[&1]) - 8.0).abs() < 1e-6);
+        assert_eq!(cuts.coords.len(), 1, "the area above is left whole");
+        assert!(cuts.warnings.is_empty(), "{:?}", cuts.warnings);
+    }
+
+    #[test]
+    fn nothing_is_cut_by_an_area_of_patterns_only_or_of_a_translucent_colour() {
+        // A marsh's lines over open land let it show, as does a colour seen
+        // through.
+        let open = square(0.0, 0.0, 10.0);
+        let marsh = square(4.0, 4.0, 2.0);
+        let m = map(
+            &[("401", "area", "bottom"), ("308", "hatched", "top")],
+            &[(0, &open), (1, &marsh)],
         );
         assert!(cut_hidden(&m, &SymbolTable::issprom()).coords.is_empty());
+        let mut m = map(
+            &[("401", "area", "bottom"), ("406", "area", "top")],
+            &[(0, &open), (1, &marsh)],
+        );
+        m.colors[0].opacity = 0.5;
+        assert!(cut_hidden(&m, &SymbolTable::issprom()).coords.is_empty());
+    }
+
+    #[test]
+    fn an_area_of_patterns_only_is_cut_by_an_area_over_it() {
+        let m = map(
+            &[("308", "hatched", "bottom"), ("406", "area", "top")],
+            &[(0, &square(0.0, 0.0, 10.0)), (1, &square(4.0, 4.0, 2.0))],
+        );
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        assert!((area_of(&cuts.coords[&0]) - 96.0).abs() < 1e-6);
     }
 
     #[test]
@@ -917,13 +1090,17 @@ mod tests {
     }
 
     #[test]
-    fn a_course_symbol_is_never_cut() {
-        // 714, a closed area, is meant to cover the map.
+    fn a_dehor_under_a_building_is_cut_by_it() {
+        // A club's dehor (714) under its buildings, which ISSprOM draws below
+        // its purple: cut where the building lies, as the map showed it.
         let m = map(
-            &[("714", "area", "bottom"), ("410", "area", "top")],
-            &[(0, &square(0.0, 0.0, 10.0)), (1, &square(4.0, 4.0, 2.0))],
+            &[("714", "area", "bottom"), ("521", "area", "top")],
+            &[(0, &square(0.0, 0.0, 10.0)), (1, &square(8.0, 0.0, 4.0))],
         );
-        assert!(cut_hidden(&m, &SymbolTable::issprom()).coords.is_empty());
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        assert!((area_of(&cuts.coords[&0]) - 92.0).abs() < 1e-6);
+        assert_eq!(cuts.warnings.len(), 1, "the standard's order shows it");
+        assert!(cuts.warnings[0].contains("714"), "{}", cuts.warnings[0]);
     }
 
     #[test]
