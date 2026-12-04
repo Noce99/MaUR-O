@@ -8,11 +8,14 @@
 //! elevations of the whole map is used. Finer before coarser, newer surveys
 //! before older, a region before its country.
 //!
-//! Left out on purpose: the region's river-corridor surveys
+//! Left out on purpose: Emilia-Romagna's river-corridor surveys
 //! (`Dtm_APC_*`, `Dtm_cgr_emg_fiumi_202305`), too narrow to hold a map, the
 //! national 1 m LiDAR its server also serves (`Dtm1x1PST`), licensed for
-//! institutional use only, and its `Dtm10k_ed2014` WCS, which is a coloured
-//! picture of the terrain, not elevations.
+//! institutional use only (the same survey is all the 1 m LiDAR there is of
+//! Piemonte and Lombardia), and its `Dtm10k_ed2014` WCS, which is a coloured
+//! picture of the terrain, not elevations. Lombardia's own LiDAR surveys
+//! (along its rivers, its lakes) are CNR IRPI's, not to be downloaded: its
+//! 5 m DTM has them where they are, resampled.
 
 use crate::orthophoto::LatLonBox;
 use crate::terrain::{Protocol, TerrainService};
@@ -30,6 +33,17 @@ macro_rules! rer {
 
 /// The region of Emilia-Romagna's own terms for its open data.
 const RER_LICENCE: &str = "CC BY 4.0";
+
+/// The region of Lombardia's ArcGIS server, up to its service names.
+macro_rules! lombardia {
+    ($name:literal) => {
+        concat!(
+            "https://www.cartografia.servizirl.it/arcgis2/rest/services/BaseMap/",
+            $name,
+            "/ImageServer"
+        )
+    };
+}
 
 /// Every service, best first.
 pub const TERRAIN_SERVICES: &[TerrainService] = &[
@@ -135,6 +149,48 @@ pub const TERRAIN_SERVICES: &[TerrainService] = &[
         attribution: "DTM 5x5, Regione Emilia-Romagna",
         licence: RER_LICENCE,
     },
+    // Lombardia's best elevations of 2015 put together: its LiDAR along
+    // rivers and lakes, its topographic database's, the older 20 m DTM's
+    // where there was nothing else.
+    TerrainService {
+        id: "it-lombardia-dtm-5m",
+        area: "Lombardia, Italy (all of it)",
+        years: "2015",
+        url: lombardia!("DTM5_RL_img"),
+        protocol: Protocol::ArcGisImageServer,
+        ground_resolution: 5.0,
+        max_tile_size: 2000,
+        // Within the server's own box (UTM 32N): a map wholly outside it
+        // is refused as an error, not answered with no data.
+        coverage: LatLonBox {
+            min_lon: 8.50,
+            min_lat: 44.68,
+            max_lon: 11.43,
+            max_lat: 46.63,
+        },
+        attribution: "DTM 5x5 ed. 2015, Regione Lombardia",
+        licence: "CC BY 4.0",
+    },
+    // A LiDAR survey of the whole region, ±0.30 m (±0.60 m under woods
+    // and in towns). Its server is a MapServer whose WCS 2.0.1 takes a box
+    // in its own CRS only.
+    TerrainService {
+        id: "it-piemonte-lidar-5m",
+        area: "Piemonte, Italy (LiDAR, all of it)",
+        years: "2009–2011",
+        url: "https://geomap.reteunitaria.piemonte.it/ws/taims/rp-01/taimsdtmwcs/wcs_ice_2009_2011_dtm",
+        protocol: Protocol::Wcs1 { coverage: "DTM" },
+        ground_resolution: 5.0,
+        max_tile_size: 2000,
+        coverage: LatLonBox {
+            min_lon: 6.62,
+            min_lat: 44.05,
+            max_lon: 9.22,
+            max_lat: 46.47,
+        },
+        attribution: "Ripresa aerea ICE 2009-2011 - DTM 5, Regione Piemonte",
+        licence: "CC BY 4.0",
+    },
     TerrainService {
         id: "it-tinitaly",
         area: "Italy (TINITALY 1.1)",
@@ -184,6 +240,18 @@ mod tests {
             .map(|s| s.ground_resolution)
             .collect();
         assert!(resolutions.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn milan_and_turin_are_covered_by_their_regions_first() {
+        let first = |lat, lon| {
+            TERRAIN_SERVICES
+                .iter()
+                .find(|s| s.covers(lat, lon))
+                .map(|s| s.id)
+        };
+        assert_eq!(first(45.464, 9.19), Some("it-lombardia-dtm-5m"));
+        assert_eq!(first(45.07, 7.69), Some("it-piemonte-lidar-5m"));
     }
 
     #[test]

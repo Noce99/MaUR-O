@@ -60,7 +60,7 @@ Cargo workspace — one crate, one binary (`mauro`) with a subcommand per tool.
 | `mauro dem-eval` | Score a predicted DEM GeoTIFF against a ground-truth one (MSE/RMSE/MAE + error maps). |
 | `mauro osm` | Convert OpenStreetMap XML (a file, or downloaded for an area from the Overpass API with `--download`) into an `.omap` drawn to ISSprOM 2019-2 (default) or ISOM 2017-2, or (`--standard osm`, optionally with GTFS feeds) styled like openstreetmap-carto. |
 | `mauro ortho` | Download a map's aerial orthophoto from the best open WMS for its place (European national/regional agencies) and add it to the map as a georeferenced template. |
-| `mauro terrain` | Download a map's terrain model (Emilia-Romagna's LiDAR DTMs, INGV's TINITALY) as an elevation GeoTIFF in the map's own CRS — a ground truth for `mauro dem-eval`. |
+| `mauro terrain` | Download a map's terrain model (Emilia-Romagna's LiDAR DTMs, Lombardia's and Piemonte's 5 m DTMs, INGV's TINITALY) as an elevation GeoTIFF in the map's own CRS — a ground truth for `mauro dem-eval`. |
 | `mauro contours` | Draw a terrain model's (a GeoTIFF in the map's CRS) contour lines into the map at a given equidistance, with its own 101/102/103 symbols, in a map part of their own. |
 | `mauro tiles build` | Convert maps into a MOT archive: the tiled, compact world-map format of `mds/MOT-Format.md` (draft), in PMTiles. |
 | `mauro tiles query` | List the objects of a MOT archive around a place (`--around`/`--bbox`), by symbol, reading only the tiles it touches. |

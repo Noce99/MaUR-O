@@ -9,13 +9,15 @@
 //! [`TERRAIN_SERVICES`](crate::terrain_services::TERRAIN_SERVICES) lists
 //! every one this crate knows of, best first.
 //!
-//! Two kinds of server are spoken to ([`Protocol`]), both able to hand out
+//! Three kinds of server are spoken to ([`Protocol`]), all able to hand out
 //! any box, in any CRS, at any size, as a float TIFF:
 //!
-//! - an ArcGIS `ImageServer`, by its `exportImage` operation (the region of
-//!   Emilia-Romagna's LiDAR surveys);
+//! - an ArcGIS `ImageServer`, by its `exportImage` operation (the regions of
+//!   Emilia-Romagna, its LiDAR surveys, and Lombardia);
 //! - an OGC WCS 2.0.1 server with the CRS and scaling extensions, by
-//!   `GetCoverage` (GeoServer: INGV's TINITALY, all of Italy).
+//!   `GetCoverage` (GeoServer: INGV's TINITALY, all of Italy);
+//! - an OGC WCS 1.0.0 server, by `GetCoverage` (MapServer: the region of
+//!   Piemonte's LiDAR DTM).
 //!
 //! The steps are:
 //!
@@ -58,6 +60,17 @@ pub enum Protocol {
     Wcs {
         /// The coverage's `CoverageId`.
         coverage_id: &'static str,
+    },
+    /// An OGC WCS 1.0.0 server (its URL ends before the `?`), asked by
+    /// `GetCoverage` for one coverage over a `BBOX` in the map's CRS at a
+    /// `WIDTH` by `HEIGHT`. For a MapServer whose WCS 2.0.1 cannot be asked
+    /// in another CRS than its own: it reads `SUBSETTINGCRS` as a `SUBSET`.
+    /// Like ArcGIS, it lays its output exactly on the grid asked for and
+    /// resamples the model onto it itself, leaving its no-data value (in the
+    /// TIFF's `GDAL_NODATA`) where it has none, not blended into the edge.
+    Wcs1 {
+        /// The coverage's name.
+        coverage: &'static str,
     },
 }
 
@@ -115,8 +128,9 @@ fn crs_uri(epsg: i32) -> String {
 /// What to ask `service` for, to fill `area` with `width` by `height`
 /// pixels: the box and the size of the raster to request.
 ///
-/// An ArcGIS server lays its output exactly on the grid asked for and
-/// resamples the model onto it itself, so that is what it is asked for:
+/// An ArcGIS server (and a WCS 1.0.0, MapServer) lays its output exactly on
+/// the grid asked for and resamples the model onto it itself, so that is
+/// what it is asked for:
 /// uncompressed (its LZW streams end without the end code a decoder wants),
 /// and by nearest neighbour (its bilinear blends a survey's edge with the
 /// no-data value, into heights of hundreds of meters below sea level). A
@@ -132,7 +146,7 @@ pub fn request_area(
     height: u32,
 ) -> (ProjectedBox, u32, u32) {
     match service.protocol {
-        Protocol::ArcGisImageServer => (*area, width, height),
+        Protocol::ArcGisImageServer | Protocol::Wcs1 { .. } => (*area, width, height),
         Protocol::Wcs { .. } => {
             let native = service.ground_resolution;
             let grown = ProjectedBox {
@@ -152,7 +166,7 @@ pub fn request_area(
 /// never larger than its [`max_tile_size`](TerrainService::max_tile_size).
 pub fn tile_size(service: &TerrainService, pixel: f64) -> u32 {
     match service.protocol {
-        Protocol::ArcGisImageServer => service.max_tile_size,
+        Protocol::ArcGisImageServer | Protocol::Wcs1 { .. } => service.max_tile_size,
         Protocol::Wcs { .. } => {
             let max = f64::from(service.max_tile_size) - 5.0;
             (max * (service.ground_resolution / pixel).min(1.0))
@@ -164,8 +178,8 @@ pub fn tile_size(service: &TerrainService, pixel: f64) -> u32 {
 
 /// The request for `area` (in EPSG `epsg`) from `service`, as a `width` by
 /// `height` float TIFF of the model's nearest pixels (see [`request_area`] for what to give it). `axes`
-/// are the easting and northing labels to subset a WCS by (one of
-/// [`WCS_AXES`]); an ArcGIS server ignores them.
+/// are the easting and northing labels to subset a WCS 2.0.1 by (one of
+/// [`WCS_AXES`]); an ArcGIS server and a WCS 1.0.0 ignore them.
 pub fn coverage_url(
     service: &TerrainService,
     epsg: i32,
@@ -190,6 +204,12 @@ pub fn coverage_url(
                 service.url, area.min_x, area.max_x, area.min_y, area.max_y,
             )
         }
+        Protocol::Wcs1 { coverage } => format!(
+            "{}?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage&COVERAGE={coverage}\
+             &FORMAT=image/tiff&CRS=EPSG:{epsg}&RESPONSE_CRS=EPSG:{epsg}\
+             &BBOX={},{},{},{}&WIDTH={width}&HEIGHT={height}",
+            service.url, area.min_x, area.min_y, area.max_x, area.max_y,
+        ),
     }
 }
 
@@ -395,6 +415,26 @@ mod tests {
         assert!(url.contains("OUTPUTCRS=http://www.opengis.net/def/crs/EPSG/0/3003"));
         assert!(url.contains("SUBSET=X(680000,681000)&SUBSET=Y(4918000,4919000)"));
         assert!(url.contains("SCALESIZE=i(200),j(100)"));
+    }
+
+    #[test]
+    fn a_wcs_1_request_names_the_box_crs_and_size() {
+        let service = TerrainService {
+            url: "https://example.org/wcs",
+            protocol: Protocol::Wcs1 { coverage: "DTM" },
+            ..arcgis()
+        };
+        let url = coverage_url(&service, 3003, &area(), 200, 100, WCS_AXES[0]);
+        assert!(url
+            .starts_with("https://example.org/wcs?SERVICE=WCS&VERSION=1.0.0&REQUEST=GetCoverage"));
+        assert!(url.contains("COVERAGE=DTM&FORMAT=image/tiff"));
+        assert!(url.contains("&CRS=EPSG:3003&RESPONSE_CRS=EPSG:3003&"));
+        assert!(url.contains("BBOX=680000,4918000,681000,4919000&WIDTH=200&HEIGHT=100"));
+        assert_eq!(
+            request_area(&service, &area(), 200, 100),
+            (area(), 200, 100)
+        );
+        assert_eq!(tile_size(&service, 0.1), 2000);
     }
 
     #[test]

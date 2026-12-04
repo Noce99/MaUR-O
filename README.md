@@ -928,16 +928,20 @@ Finer models come before coarser ones and newer surveys before older ones.
 | `it-bologna-2023` | 0.5 m | Bologna (municipality), LiDAR |
 | `it-er-lidar-2022` | 0.5 m | Emilia-Romagna's 2022 LiDAR survey |
 | `it-er-dtm-5m` | 5 m | All of Emilia-Romagna |
+| `it-lombardia-dtm-5m` | 5 m | All of Lombardia (2015: LiDAR along rivers and lakes, the topographic database elsewhere) |
+| `it-piemonte-lidar-5m` | 5 m | All of Piemonte, LiDAR (2009–2011) |
 | `it-tinitaly` | 10 m | All of Italy (INGV's TINITALY 1.1) |
 
-Emilia-Romagna's models come from the region's ArcGIS server (`exportImage`)
-and TINITALY from INGV's WCS (`GetCoverage`). Both reproject to the map's
+Emilia-Romagna's and Lombardia's models come from the regions' ArcGIS
+servers (`exportImage`), Piemonte's from the region's WCS 1.0.0 and
+TINITALY from INGV's WCS 2.0.1 (`GetCoverage`). All reproject to the map's
 CRS themselves. The region's LiDAR surveys are a patchwork: where none covers
 all of a map, the tool says which ones cover how much of it, falls back to
 the 5 m model, and `--service` downloads a partial one anyway (no data
 where it has none). Left out on purpose: the region's narrow river-corridor
 surveys, and the national 1 m LiDAR its server also offers, which is
-licensed for institutional use only.
+licensed for institutional use only (and is the only 1 m LiDAR of Piemonte
+and Lombardia: Lombardia's own surveys are CNR IRPI's, not to download).
 
 The map may be a Mapper `.omap`/`.xmap` or an OCAD `.ocd`, georeferenced in
 a projected CRS with an EPSG code. The area downloaded is the box around the
@@ -967,8 +971,8 @@ mauro dem casalecchio.omap && mauro dem-eval casalecchio_it-er-lidar-2023-24.tif
 ```
 
 The elevations belong to whoever serves them, and the tool prints who to
-credit: the region of Emilia-Romagna's models are CC BY 4.0 according to its
-catalogue, and TINITALY is CC BY 4.0, to be cited as Tarquini et al. (2023),
+credit: the regions of Emilia-Romagna's, Lombardia's and Piemonte's models
+are CC BY 4.0 according to their catalogues, and TINITALY is CC BY 4.0, to be cited as Tarquini et al. (2023),
 doi:10.13127/tinitaly/1.1.
 
 Exit codes: `0` success, `1` a usage error (an area too large for one
