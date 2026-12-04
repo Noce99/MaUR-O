@@ -652,6 +652,48 @@ mod tests {
     }
 
     #[test]
+    fn two_areas_meeting_along_an_edge_leave_no_seam_between_them() {
+        // Open land and a paved area side by side, their common edge through
+        // the middle of a column of pixels: each covers half of it, and the
+        // paper would show through the quarter the two leave.
+        let table = SymbolTable::issprom();
+        let mut renderer = TileRenderer::new(&table);
+        let id = TileId {
+            z: 14,
+            x: 8700,
+            y: 5900,
+        };
+        let side = (TileId::size(id.z) * 100.0 / 5.0) as i32;
+        let pixels = 512;
+        let edge = side / 2 + side / (2 * pixels as i32);
+        let (top, bottom) = (side * 3 / 10, side * 7 / 10);
+        let mut tile = Tile::new(5);
+        for (code, x0, x1) in [("401", side * 3 / 10, edge), ("501.5", edge, side * 7 / 10)] {
+            tile.objects.push(TileObject {
+                id: tile.objects.len() as u64,
+                symbol: table.id_of(code).unwrap(),
+                rotation: 0.0,
+                shape: Shape::Path(None),
+                nodes: vec![
+                    node(x0, top, 0),
+                    node(x1, top, 0),
+                    node(x1, bottom, 0),
+                    node(x0, bottom, 0),
+                    node(x0, top, node_flag::CLOSE_POINT as u8),
+                ],
+            });
+        }
+        let pixmap = renderer
+            .render(id, &tile, id, SCALE, pixels, CoverageStyle::None)
+            .unwrap();
+        let p = pixmap.pixel(pixels / 2, pixels / 2).unwrap();
+        // Unsealed, 191: a quarter of the paper.
+        assert!(p.alpha() >= 250, "the edge is covered: {}", p.alpha());
+        // Away from the two, the paper stays bare.
+        assert_eq!(pixel(&pixmap, 0.2, 0.5)[3], 0);
+    }
+
+    #[test]
     fn a_building_cut_where_two_maps_meet_has_no_border_along_the_cut() {
         // ISSprOM's building: grey, with a black border.
         let table = SymbolTable::issprom();

@@ -198,6 +198,10 @@ pub(crate) struct Renderable {
     /// units, so that they are flattened at the size at which they are
     /// drawn, as in Mapper.
     pub(crate) transform: Option<Transform>,
+    /// An area's plain fill, drawn in tiles: sealed at paint time, its edge
+    /// stroked with a hairline of its own colour as well (see
+    /// [`Renderer::for_tiles`]).
+    pub(crate) seal: bool,
 }
 
 /// Creates the renderables for all objects of the map, and draws them.
@@ -219,6 +223,13 @@ pub struct Renderer<'m> {
     /// a line as a whole rather than for each of its sections between dash
     /// points (see [`Renderer::for_tiles`]).
     at_least_one_per_line: bool,
+    /// Whether the plain fills of areas are sealed (see [`Renderer::for_tiles`]).
+    seal_areas: bool,
+    /// Set while an object's own areas are added: not the areas of a point
+    /// symbol's elements, nor those of a fill pattern.
+    seal_object: bool,
+    /// Set while an area's plain fill is added, to mark its renderable sealed.
+    sealing: bool,
 }
 
 impl<'m> Renderer<'m> {
@@ -250,11 +261,21 @@ impl<'m> Renderer<'m> {
     /// without them by putting a dash point at its start. Mapper's rule would
     /// put one there all the same, wherever a standard's set has the option on
     /// and the map's own set had it off.
+    ///
+    /// And an area's plain fill of an opaque colour is sealed: its edge is
+    /// stroked as well, with a hairline (one pixel wide) of its own colour. Two
+    /// areas meeting along one edge, one cut by the other (a dehor cut by a
+    /// building; two maps meeting along the border one was added with), are
+    /// each drawn antialiased there, the lower half covering the edge's pixels
+    /// and the upper half covering them over it: a quarter of each pixel stays
+    /// as white as the paper, and the edge shows as a light seam. Sealed, the
+    /// lower area reaches half a pixel under the upper one, and the seam is
+    /// gone. Every area is half a pixel larger for it, which no one sees.
     pub fn for_tiles(map: &'m Map, window: Rect) -> Renderer<'m> {
         Renderer::build(map, Some(window), true)
     }
 
-    fn build(map: &'m Map, window: Option<Rect>, at_least_one_per_line: bool) -> Renderer<'m> {
+    fn build(map: &'m Map, window: Option<Rect>, for_tiles: bool) -> Renderer<'m> {
         let mut renderer = Renderer {
             map,
             renderables: Vec::new(),
@@ -263,7 +284,10 @@ impl<'m> Renderer<'m> {
             current_clip: None,
             current_symbol_id: -1,
             window,
-            at_least_one_per_line,
+            at_least_one_per_line: for_tiles,
+            seal_areas: for_tiles,
+            seal_object: false,
+            sealing: false,
         };
         for object in &map.objects {
             renderer.add_object(object);
@@ -301,6 +325,9 @@ impl<'m> Renderer<'m> {
             current_symbol_id: -1,
             window: None,
             at_least_one_per_line: false,
+            seal_areas: false,
+            seal_object: false,
+            sealing: false,
         };
         if let Some(index) = object.symbol_index {
             let symbol = &map.symbols[index];
@@ -368,6 +395,7 @@ impl<'m> Renderer<'m> {
             miter_clip: true,
             fill_rule,
             transform,
+            seal: self.sealing,
         });
     }
 
@@ -457,6 +485,7 @@ impl<'m> Renderer<'m> {
             miter_clip,
             fill_rule: FillRule::EvenOdd,
             transform,
+            seal: false,
         });
     }
 
@@ -465,7 +494,9 @@ impl<'m> Renderer<'m> {
             let symbol = &self.map.symbols[idx];
             if symbol.is_visible() {
                 self.current_symbol_id = object.symbol_id;
+                self.seal_object = self.seal_areas;
                 self.add_symbol(symbol, object, &object.coords);
+                self.seal_object = false;
                 self.current_symbol_id = -1;
             }
         }
@@ -557,6 +588,7 @@ impl<'m> Renderer<'m> {
         // corners of a line.
         let cos_r = rotation.cos();
         let sin_r = rotation.sin();
+        let seal = std::mem::replace(&mut self.seal_object, false);
         for element in &symbol.elements {
             let mut coords = element.object.coords.clone();
             for coord in &mut coords {
@@ -567,6 +599,7 @@ impl<'m> Renderer<'m> {
             }
             self.add_symbol(&element.symbol, &element.object, &coords);
         }
+        self.seal_object = seal;
     }
 
     /// Adds a point symbol of an unclipped fill pattern, part by part,
@@ -1680,7 +1713,9 @@ impl<'m> Renderer<'m> {
         // fill patterns.
         let bounds = flattened_extent(&flatten(coords));
         self.include(bounds);
+        self.sealing = self.seal_object;
         self.fill(path.clone(), symbol.color, Some(bounds), None);
+        self.sealing = false;
 
         if symbol.patterns.is_empty() {
             return;
@@ -1695,6 +1730,7 @@ impl<'m> Renderer<'m> {
         self.clips.push(path);
         let clip = self.clips.len() - 1;
         let outer_clip = self.current_clip;
+        let seal = std::mem::replace(&mut self.seal_object, false);
         for pattern in &symbol.patterns {
             self.current_clip = if pattern.no_clipping != 0 {
                 outer_clip
@@ -1703,6 +1739,7 @@ impl<'m> Renderer<'m> {
             };
             self.add_pattern(pattern, canvas, clip, delta_rotation, origin);
         }
+        self.seal_object = seal;
         self.current_clip = outer_clip;
     }
 
@@ -2143,6 +2180,21 @@ impl<'m> Renderer<'m> {
                     final_transform,
                     mask.as_ref(),
                 );
+                // A translucent colour would be darker where the two overlap.
+                if renderable.seal && a >= 1.0 {
+                    // Zero wide: a hairline, one pixel at any scale.
+                    let hairline = Stroke {
+                        width: 0.0,
+                        ..Stroke::default()
+                    };
+                    pixmap.stroke_path(
+                        &skia_path,
+                        &paint,
+                        &hairline,
+                        final_transform,
+                        mask.as_ref(),
+                    );
+                }
             }
         }
     }
