@@ -287,8 +287,12 @@ Implemented (`src/mot_history.rs`, the pure part): a `ChangeLog` of `Changeset`s
 changeset which says what the map was at a moment); `VersionedTile`, a tile's
 versions, with `apply` (a changeset's `Add`, `Remove` and `Replace`, all or
 nothing, each later than the last), `at` (the tile as it was after a changeset),
-`head`, and `revert` (the changes which put the tile back as before a changeset,
-to be made as one of their own, so both stay in the history). The head is
+`head`, `revert` (the changes which put the tile back as before a changeset,
+to be made as one of their own, so both stay in the history; an object a later
+changeset changed again is left as that one left it) and `changes_to` (the changes
+which make the head a tile given whole, object by object: an application that
+works out the tile as it is to be, by cutting and adding, gets the changeset from
+it). `mot_archive::write_payloads` writes an archive from heads kept as payloads. The head is
 encoded as an ordinary tile payload, so a viewer which knows nothing of history
 reads it unchanged; the history sidecar holds the closed versions and when each
 current object was born (nothing, for one as first stored: a map with no changes

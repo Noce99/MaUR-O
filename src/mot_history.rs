@@ -241,12 +241,15 @@ impl VersionedTile {
                     v.to = Some(changeset);
                 }
             }
-            for object in adding {
-                // An add of an id that is there is a mistake; a replace has
-                // just closed its own.
-                if closing.is_none() && alive(&next, object.id) {
-                    return Err(format!("object {} is already in the tile", object.id));
+            // An add of an id that is there is a mistake (its pieces are added
+            // together, so checked before the first); a replace has just closed
+            // its own.
+            if closing.is_none() {
+                if let Some(o) = adding.iter().find(|o| alive(&next, o.id)) {
+                    return Err(format!("object {} is already in the tile", o.id));
                 }
+            }
+            for object in adding {
                 next.push(Version {
                     object,
                     from: changeset,
@@ -261,7 +264,9 @@ impl VersionedTile {
     /// The changes which put the tile back as it was before changeset `target`
     /// was made, to be made as a changeset of their own: undoing is a new change
     /// and the history keeps both. The objects it brought are removed and the
-    /// ones it removed or replaced come back as they were.
+    /// ones it removed or replaced come back as they were. An object a later
+    /// changeset replaced or removed again is left as that one left it: the later
+    /// change stays.
     pub fn revert(&self, target: ChangesetId) -> Vec<Change> {
         let mut changes = Vec::new();
         let mut by_id: BTreeMap<u64, (Vec<TileObject>, Vec<TileObject>)> = BTreeMap::new();
@@ -282,11 +287,44 @@ impl VersionedTile {
             }
         }
         for (id, (brought, taken)) in by_id {
+            let later = self.versions.iter().any(|v| {
+                v.object.id == id && (v.from > target || v.to.is_some_and(|to| to > target))
+            });
+            if later {
+                continue;
+            }
             match (brought.is_empty(), taken.is_empty()) {
                 (false, true) => changes.push(Change::Remove(id)),
                 (false, false) => changes.push(Change::Replace(id, taken)),
                 (true, false) => changes.push(Change::Add(taken)),
                 (true, true) => {}
+            }
+        }
+        changes
+    }
+
+    /// The changes which make the head `target`, object by object (by id: one
+    /// object may be several pieces): those only in `target` are added, those
+    /// only in the head removed, and those whose pieces differ replaced. None for
+    /// the head itself. The order of the pieces of an object does not count.
+    pub fn changes_to(&self, target: &Tile) -> Vec<Change> {
+        let mut by_id: BTreeMap<u64, (Vec<&TileObject>, Vec<&TileObject>)> = BTreeMap::new();
+        for v in self.versions.iter().filter(|v| v.to.is_none()) {
+            by_id.entry(v.object.id).or_default().0.push(&v.object);
+        }
+        for o in &target.objects {
+            by_id.entry(o.id).or_default().1.push(o);
+        }
+        let owned = |pieces: &[&TileObject]| pieces.iter().map(|&o| o.clone()).collect();
+        let mut changes = Vec::new();
+        for (id, (now, then)) in by_id {
+            match (now.is_empty(), then.is_empty()) {
+                (true, false) => changes.push(Change::Add(owned(&then))),
+                (false, true) => changes.push(Change::Remove(id)),
+                (false, false) if !same_pieces(&now, &then) => {
+                    changes.push(Change::Replace(id, owned(&then)));
+                }
+                _ => {}
             }
         }
         changes
@@ -393,6 +431,21 @@ impl VersionedTile {
         }
         Ok(VersionedTile { grid_cm, versions })
     }
+}
+
+/// Whether two lists of the pieces of one object are the same pieces, in any order.
+fn same_pieces(a: &[&TileObject], b: &[&TileObject]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut left: Vec<&TileObject> = b.to_vec();
+    a.iter().all(|p| match left.iter().position(|q| q == p) {
+        Some(i) => {
+            left.swap_remove(i);
+            true
+        }
+        None => false,
+    })
 }
 
 #[cfg(test)]
@@ -528,6 +581,69 @@ mod tests {
         let alone = VersionedTile::decode(&head, None).unwrap();
         assert_eq!(ids(&alone.head()), ids(&t.head()));
         assert_eq!(alone.versions.len(), 3);
+    }
+
+    #[test]
+    fn the_changes_to_a_tile_are_those_that_make_it_and_nothing_else() {
+        let mut t = start();
+        // 1 as it was, 2 moved, 3 gone, 4 new, 5 as it was but its two pieces in
+        // another order.
+        t.apply(
+            1,
+            vec![Change::Add(vec![object(5, 9, 0), object(5, 9, 50)])],
+        )
+        .unwrap();
+        let mut target = Tile::new(5);
+        target.objects = vec![
+            object(1, 3, 100),
+            object(2, 3, 250),
+            object(4, 7, 400),
+            object(5, 9, 50),
+            object(5, 9, 0),
+        ];
+        let changes = t.changes_to(&target);
+        assert_eq!(
+            changes,
+            vec![
+                Change::Replace(2, vec![object(2, 3, 250)]),
+                Change::Remove(3),
+                Change::Add(vec![object(4, 7, 400)]),
+            ]
+        );
+        t.apply(2, changes).unwrap();
+        assert_eq!(ids(&t.head()), ids(&target));
+        assert!(t.changes_to(&target).is_empty(), "the head itself");
+    }
+
+    #[test]
+    fn a_revert_leaves_what_a_later_change_changed_again() {
+        let mut t = start();
+        // 1 moves 1 and 2; 2 moves 2 again and removes 1.
+        t.apply(
+            1,
+            vec![
+                Change::Replace(1, vec![object(1, 3, 150)]),
+                Change::Replace(2, vec![object(2, 3, 250)]),
+                Change::Add(vec![object(4, 7, 400)]),
+            ],
+        )
+        .unwrap();
+        t.apply(
+            2,
+            vec![
+                Change::Replace(2, vec![object(2, 3, 260)]),
+                Change::Remove(1),
+            ],
+        )
+        .unwrap();
+        let undo = t.revert(1);
+        // Only 4 goes: 1 and 2 were changed again by 2, which stays.
+        assert_eq!(undo, vec![Change::Remove(4)]);
+        t.apply(3, undo).unwrap();
+        assert_eq!(ids(&t.head()), [(2, 260), (3, 300)]);
+        // Undoing the undo brings 4 back.
+        t.apply(4, t.revert(3)).unwrap();
+        assert_eq!(ids(&t.head()), [(2, 260), (3, 300), (4, 400)]);
     }
 
     #[test]

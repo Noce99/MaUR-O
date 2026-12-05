@@ -164,13 +164,34 @@ pub fn write(
     tiles: &BTreeMap<TileId, Tile>,
     info: &ArchiveInfo,
 ) -> Result<(), String> {
+    write_with(path, tiles.keys().copied(), info, |id| tiles[&id].encode())
+}
+
+/// [`write`] from the tiles' payloads, as [`Tile::encode`] makes them (a store
+/// that keeps them so need not read them to write them again).
+pub fn write_payloads(
+    path: &Path,
+    tiles: &BTreeMap<TileId, Vec<u8>>,
+    info: &ArchiveInfo,
+) -> Result<(), String> {
+    write_with(path, tiles.keys().copied(), info, |id| tiles[&id].clone())
+}
+
+/// Writes the tiles `ids` as [`write`] does, each tile's payload from `payload`.
+fn write_with(
+    path: &Path,
+    ids: impl Iterator<Item = TileId>,
+    info: &ArchiveInfo,
+    payload: impl Fn(TileId) -> Vec<u8>,
+) -> Result<(), String> {
+    let ids: Vec<TileId> = ids.collect();
     let mut west = f64::MAX;
     let mut south = f64::MAX;
     let mut east = f64::MIN;
     let mut north = f64::MIN;
     // The box of the finest level: the coarser ones have the same ground in
     // bigger tiles, so would say the archive is far larger than it is.
-    for id in tiles.keys().filter(|id| id.z == info.max_zoom) {
+    for id in ids.iter().filter(|id| id.z == info.max_zoom) {
         let size = TileId::size(id.z);
         let (x, y) = id.origin();
         (west, east) = (west.min(x), east.max(x + size));
@@ -193,14 +214,14 @@ pub fn write(
 
     // The container wants its tiles in the order of its own tile ids, a Hilbert
     // curve, so that neighbours are stored together.
-    let mut ordered: Vec<(pmtiles::TileId, TileId)> = tiles
-        .keys()
+    let mut ordered: Vec<(pmtiles::TileId, TileId)> = ids
+        .iter()
         .map(|&id| Ok((pmtiles::TileId::from(coord(id)?), id)))
         .collect::<Result<_, String>>()?;
     ordered.sort_by_key(|&(hilbert, _)| u64::from(hilbert));
     for (_, id) in ordered {
         writer
-            .add_tile(coord(id)?, &tiles[&id].encode())
+            .add_tile(coord(id)?, &payload(id))
             .map_err(|e| e.to_string())?;
     }
     writer.finalize().map_err(|e| e.to_string())
@@ -338,6 +359,55 @@ mod tests {
             .tile(TileId { z: 14, x: 1, y: 1 })
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn an_archive_from_payloads_is_the_archive_from_the_tiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let info = ArchiveInfo {
+            layer: "ISSprOM 2019-2".into(),
+            grid_cm: 5,
+            min_zoom: 13,
+            max_zoom: 14,
+            sources: vec![(9, "a.omap".into())],
+        };
+        let tiles: BTreeMap<TileId, Tile> = [
+            (
+                TileId {
+                    z: 14,
+                    x: 8700,
+                    y: 5900,
+                },
+                tile(1),
+            ),
+            (
+                TileId {
+                    z: 13,
+                    x: 4350,
+                    y: 2950,
+                },
+                tile(2),
+            ),
+        ]
+        .into();
+        let payloads: BTreeMap<TileId, Vec<u8>> =
+            tiles.iter().map(|(id, t)| (*id, t.encode())).collect();
+        let (a, b) = (dir.path().join("a.pmtiles"), dir.path().join("b.pmtiles"));
+        write(&a, &tiles, &info).unwrap();
+        write_payloads(&b, &payloads, &info).unwrap();
+        assert_eq!(std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap());
+        let archive = Archive::open(&b).unwrap();
+        assert_eq!(archive.info(), &info);
+        assert_eq!(
+            archive
+                .tile(TileId {
+                    z: 13,
+                    x: 4350,
+                    y: 2950
+                })
+                .unwrap(),
+            Some(tile(2))
+        );
     }
 
     #[test]
