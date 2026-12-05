@@ -120,8 +120,10 @@ to get ground coordinates.
   tile itself. A tile is about `(1 + 2 * buffer)^2` times as big as with none,
   which is also what the archive costs (see the measurements).
   - An object entirely inside the grown box is stored **whole**, curves included.
-  - One that crosses it has its curves **flattened** (to half a grid cell) and is
-    cut. A **line** becomes **pieces**, each its own object with the same id; the
+  - One that crosses it is cut, **curves included**: each curve is cut where it
+    crosses the box's edge (de Casteljau), the piece inside the same curve, so
+    the pieces of neighbouring tiles put back together are the object as drawn
+    (a curve split at a tile's edge is one again). A **line** becomes **pieces**, each its own object with the same id; the
     first and last node of a piece that is a cut carry `CLIPPED`. A closed part
     (an area) is cut into a **ring closed along the box's edge**, and the node
     each edge on the border leaves from carries `CLIPPED`, so a renderer fills

@@ -822,8 +822,8 @@ say where there is a map; the archive remembers which file each came from.
 A tile holds the part of each object inside its box grown by `--buffer` (a
 fraction of the tile's side, 1/32 by default, about 50 m at zoom 14), so a line
 or a symbol at the edge is not cut short; the archive is about `(1 + 2 *
-buffer)^2` times as big as with none. An object that crosses the box has its
-curves flattened and is cut: a line into pieces that say where they were cut,
+buffer)^2` times as big as with none. An object that crosses the box is cut,
+its curves kept (each cut where it crosses the edge is the same curve inside): a line into pieces that say where they were cut,
 an area into a ring closed along the edge, with the cut edges flagged. A line
 whose symbol spaces dashes or symbols along its whole length (a dashed line, one
 with symbols along it) is not cut but kept whole in every tile it crosses, as

@@ -13,8 +13,11 @@
 //!   [`node_flag::CLIPPED`]: a renderer fills
 //!   them and strokes everything else.
 //!
-//! Neither handles curves: [`flatten`] turns them into straight segments first,
-//! which is only done to an object that has to be cut.
+//! Neither handles curves: [`flatten`] turns them into straight segments first.
+//! [`clip_curved_line`] and [`clip_curved_ring`] cut the same way with the curves
+//! kept ([`Segment`]): each curve cut where it crosses the edge is the same curve
+//! inside, so the pieces of a path in neighbouring tiles put back together are the
+//! path as drawn.
 
 use crate::mot::node_flag;
 
@@ -320,6 +323,428 @@ pub fn simplify(vertices: &[Vertex], tolerance: f64) -> Vec<Vertex> {
         .collect()
 }
 
+/// A segment of a path, curves kept: straight, or a cubic Bézier curve.
+///
+/// What [`clip_curved_line`] and [`clip_curved_ring`] cut, where a path is cut to a
+/// box without its curves turned into straight segments: a piece of a curve is the
+/// same curve there (de Casteljau), and a path cut so and put back together (where a
+/// tile's piece meets its neighbour's) is the path it was.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    /// Start, first and second control points, end; of a straight one, the start
+    /// twice and the end twice.
+    pub p: [(f64, f64); 4],
+    /// Whether it is a curve.
+    pub curved: bool,
+    /// The [`node_flag`] bits of the node it leaves from, but those of where parts
+    /// and curves begin and end ([`node_flag::CURVE_START`],
+    /// [`node_flag::CLOSE_POINT`], [`node_flag::HOLE_POINT`]), which the segments
+    /// say.
+    pub flags: u8,
+    /// Those of the node it ends at.
+    pub end_flags: u8,
+    /// Made by a cut, along the edge of the box ([`clip_curved_ring`]): not an edge
+    /// of the map.
+    pub cut: bool,
+}
+
+impl Segment {
+    /// A straight segment from `a` to `b`.
+    pub fn line(a: (f64, f64), b: (f64, f64)) -> Segment {
+        Segment {
+            p: [a, a, b, b],
+            curved: false,
+            flags: 0,
+            end_flags: 0,
+            cut: false,
+        }
+    }
+
+    /// Where it starts.
+    pub fn start(&self) -> (f64, f64) {
+        self.p[0]
+    }
+
+    /// Where it ends.
+    pub fn end(&self) -> (f64, f64) {
+        self.p[3]
+    }
+
+    /// Its point at `t` (0 its start, 1 its end).
+    pub fn at(&self, t: f64) -> (f64, f64) {
+        let [p0, p1, p2, p3] = self.p;
+        if !self.curved {
+            return (p0.0 + t * (p3.0 - p0.0), p0.1 + t * (p3.1 - p0.1));
+        }
+        let s = 1.0 - t;
+        let (a, b, c, d) = (s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t);
+        (
+            a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+            a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
+        )
+    }
+
+    /// The two pieces of it either side of `t`, the same curve (de Casteljau). The
+    /// new node between them has no flags; a cut's pieces are cuts.
+    pub fn split(&self, t: f64) -> (Segment, Segment) {
+        let lerp = |a: (f64, f64), b: (f64, f64)| (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+        let [p0, p1, p2, p3] = self.p;
+        let (left, right) = if self.curved {
+            let (a, b, c) = (lerp(p0, p1), lerp(p1, p2), lerp(p2, p3));
+            let (d, e) = (lerp(a, b), lerp(b, c));
+            let m = lerp(d, e);
+            ([p0, a, d, m], [m, e, c, p3])
+        } else {
+            let m = lerp(p0, p3);
+            ([p0, p0, m, m], [m, m, p3, p3])
+        };
+        (
+            Segment {
+                p: left,
+                end_flags: 0,
+                ..*self
+            },
+            Segment {
+                p: right,
+                flags: 0,
+                ..*self
+            },
+        )
+    }
+
+    /// Its coordinate `axis` (0 x, 1 y) at its start, two control points and end.
+    fn on(&self, axis: usize) -> [f64; 4] {
+        self.p.map(|p| if axis == 0 { p.0 } else { p.1 })
+    }
+
+    /// The parameters strictly between 0 and 1 where its coordinate `axis` crosses
+    /// `c` (a tangent touching it is not a crossing), in order.
+    fn crossings(&self, axis: usize, c: f64) -> Vec<f64> {
+        const EDGE: f64 = 1e-12;
+        let q = self.on(axis);
+        let (lo, hi) = q
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+        if lo > c || hi < c {
+            return Vec::new();
+        }
+        if !self.curved {
+            let d = q[3] - q[0];
+            if d == 0.0 {
+                return Vec::new();
+            }
+            let t = (c - q[0]) / d;
+            return if t > EDGE && t < 1.0 - EDGE {
+                vec![t]
+            } else {
+                Vec::new()
+            };
+        }
+        // f(t) = a t³ + b t² + k t + d, cut where it is monotone (between the roots
+        // of its derivative), each piece with a change of sign halved to its root.
+        let a = -q[0] + 3.0 * q[1] - 3.0 * q[2] + q[3];
+        let b = 3.0 * q[0] - 6.0 * q[1] + 3.0 * q[2];
+        let k = -3.0 * q[0] + 3.0 * q[1];
+        let d = q[0] - c;
+        let f = |t: f64| ((a * t + b) * t + k) * t + d;
+        let mut bounds = vec![0.0, 1.0];
+        let (qa, qb, qc) = (3.0 * a, 2.0 * b, k);
+        let scale = qa.abs().max(qb.abs()).max(qc.abs());
+        if scale > 0.0 {
+            if qa.abs() <= 1e-12 * scale {
+                if qb != 0.0 {
+                    bounds.push(-qc / qb);
+                }
+            } else {
+                let disc = qb * qb - 4.0 * qa * qc;
+                if disc >= 0.0 {
+                    let s = disc.sqrt();
+                    bounds.push((-qb - s) / (2.0 * qa));
+                    bounds.push((-qb + s) / (2.0 * qa));
+                }
+            }
+        }
+        bounds.retain(|t| (0.0..=1.0).contains(t));
+        bounds.sort_by(f64::total_cmp);
+        let mut out = Vec::new();
+        for w in bounds.windows(2) {
+            let (mut l, mut r) = (w[0], w[1]);
+            let (fl, fr) = (f(l), f(r));
+            if fl == 0.0 || fr == 0.0 || (fl < 0.0) == (fr < 0.0) {
+                continue;
+            }
+            for _ in 0..64 {
+                let m = 0.5 * (l + r);
+                if (f(m) < 0.0) == (fl < 0.0) {
+                    l = m;
+                } else {
+                    r = m;
+                }
+            }
+            let t = 0.5 * (l + r);
+            if t > EDGE && t < 1.0 - EDGE {
+                out.push(t);
+            }
+        }
+        // A crossing at a bound itself (f exactly 0 there), between two signs.
+        for w in bounds.windows(3) {
+            let t = w[1];
+            if f(t) == 0.0 && (f(w[0]) < 0.0) != (f(w[2]) < 0.0) && t > EDGE && t < 1.0 - EDGE {
+                out.push(t);
+            }
+        }
+        out.sort_by(f64::total_cmp);
+        out
+    }
+
+    /// Itself cut at each crossing of `axis` with `c` (several, along the box's
+    /// edges), the new nodes on the edge exactly.
+    fn cut_at(&self, cuts: &mut Vec<(f64, usize, f64)>) -> Vec<Segment> {
+        cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        cuts.dedup_by(|b, a| b.0 - a.0 < 1e-12);
+        let mut out = Vec::with_capacity(cuts.len() + 1);
+        let mut rest = *self;
+        let mut done = 0.0;
+        for &(t, axis, c) in cuts.iter() {
+            let (mut left, mut right) = rest.split((t - done) / (1.0 - done));
+            let snap = |p: &mut (f64, f64)| {
+                if axis == 0 {
+                    p.0 = c;
+                } else {
+                    p.1 = c;
+                }
+            };
+            snap(&mut left.p[3]);
+            snap(&mut right.p[0]);
+            if !left.curved {
+                left.p[2] = left.p[3];
+                right.p[1] = right.p[0];
+            }
+            out.push(left);
+            rest = right;
+            done = t;
+        }
+        out.push(rest);
+        out
+    }
+
+    fn length(&self) -> f64 {
+        let [p0, p1, p2, p3] = self.p;
+        let d = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
+        if self.curved {
+            d(p0, p1) + d(p1, p2) + d(p2, p3)
+        } else {
+            d(p0, p3)
+        }
+    }
+}
+
+/// The segments of one part of a path: `coords` as a map stores them (a curve is a
+/// node flagged [`node_flag::CURVE_START`], its two control points and its end).
+/// `closed`: a ring, which goes back to its first node (straight, where its last is
+/// not there).
+pub fn segments(coords: &[(f64, f64, i32)], closed: bool) -> Vec<Segment> {
+    let structure = node_flag::CURVE_START | node_flag::CLOSE_POINT | node_flag::HOLE_POINT;
+    let kept = |f: i32| (f & !structure) as u8;
+    let mut out = Vec::with_capacity(coords.len());
+    let mut i = 0;
+    while i + 1 < coords.len() {
+        let (x, y, f) = coords[i];
+        let curved = f & node_flag::CURVE_START != 0 && i + 3 < coords.len();
+        let n = if curved { 3 } else { 1 };
+        let end = coords[i + n];
+        let p = if curved {
+            [
+                (x, y),
+                (coords[i + 1].0, coords[i + 1].1),
+                (coords[i + 2].0, coords[i + 2].1),
+                (end.0, end.1),
+            ]
+        } else {
+            [(x, y), (x, y), (end.0, end.1), (end.0, end.1)]
+        };
+        out.push(Segment {
+            p,
+            curved,
+            flags: kept(f),
+            end_flags: kept(end.2),
+            cut: false,
+        });
+        i += n;
+    }
+    if let (true, Some(first), Some(last)) = (closed, coords.first(), coords.last()) {
+        if (first.0, first.1) != (last.0, last.1) {
+            out.push(Segment {
+                flags: kept(last.2),
+                end_flags: kept(first.2),
+                ..Segment::line((last.0, last.1), (first.0, first.1))
+            });
+        }
+    }
+    out.retain(|s| s.length() > 0.0);
+    out
+}
+
+/// The nodes of `segments`, one after the other, as a map stores them: a curve's
+/// start flagged [`node_flag::CURVE_START`], a cut's start [`node_flag::CLIPPED`],
+/// and the last segment's end at the end.
+pub fn coords_of(segments: &[Segment]) -> Vec<(f64, f64, i32)> {
+    let mut out = Vec::with_capacity(segments.len() * 2 + 1);
+    for s in segments {
+        let mut f = i32::from(s.flags);
+        if s.curved {
+            f |= node_flag::CURVE_START;
+        }
+        if s.cut {
+            f |= node_flag::CLIPPED;
+        }
+        out.push((s.p[0].0, s.p[0].1, f));
+        if s.curved {
+            out.push((s.p[1].0, s.p[1].1, 0));
+            out.push((s.p[2].0, s.p[2].1, 0));
+        }
+    }
+    if let Some(s) = segments.last() {
+        out.push((s.p[3].0, s.p[3].1, i32::from(s.end_flags)));
+    }
+    out
+}
+
+/// The edges of the box: the axis (0 x, 1 y), where, and whether inside is above it.
+fn sides(rect: &Rect) -> [(usize, f64, bool); 4] {
+    [
+        (0, rect.x0, true),
+        (0, rect.x1, false),
+        (1, rect.y0, true),
+        (1, rect.y1, false),
+    ]
+}
+
+/// A part of a line inside the box, its curves kept.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurvedPiece {
+    /// At least one.
+    pub segments: Vec<Segment>,
+    /// Whether its start is a cut (the line comes into the box there) rather than
+    /// the line's own start.
+    pub start_cut: bool,
+    /// Whether its end is a cut rather than the line's own end.
+    pub end_cut: bool,
+}
+
+/// The parts of the line `segments` (one after the other, no gap) inside `rect`, in
+/// order, as [`clip_line`] cuts a polyline but with its curves kept: each cut where
+/// it crosses the edge.
+pub fn clip_curved_line(segments: &[Segment], rect: &Rect) -> Vec<CurvedPiece> {
+    let grown = Rect {
+        x0: rect.x0 - 1e-7,
+        y0: rect.y0 - 1e-7,
+        x1: rect.x1 + 1e-7,
+        y1: rect.y1 + 1e-7,
+    };
+    let mut pieces = Vec::new();
+    let mut current: Option<CurvedPiece> = None;
+    let mut first = true;
+    for s in segments {
+        let mut cuts: Vec<(f64, usize, f64)> = sides(rect)
+            .iter()
+            .flat_map(|&(axis, c, _)| s.crossings(axis, c).into_iter().map(move |t| (t, axis, c)))
+            .collect();
+        for sub in s.cut_at(&mut cuts) {
+            let mid = sub.at(0.5);
+            if grown.contains(mid.0, mid.1) {
+                current
+                    .get_or_insert_with(|| CurvedPiece {
+                        segments: Vec::new(),
+                        start_cut: !first,
+                        end_cut: false,
+                    })
+                    .segments
+                    .push(sub);
+            } else if let Some(mut piece) = current.take() {
+                piece.end_cut = true;
+                pieces.push(piece);
+            }
+            first = false;
+        }
+    }
+    pieces.extend(current);
+    pieces
+}
+
+/// The ring `segments` (its last ending where its first starts) cut to `rect`, as
+/// [`clip_ring`] cuts a polygon (one side of the box after the other), its curves
+/// kept: each cut where it crosses the edge, and the ring closed along the edge
+/// between where it leaves the box and where it comes back, those segments
+/// [`Segment::cut`]. Empty where nothing of it is inside.
+pub fn clip_curved_ring(segments: &[Segment], rect: &Rect) -> Vec<Segment> {
+    let mut ring: Vec<Segment> = segments.to_vec();
+    for (axis, c, above) in sides(rect) {
+        if ring.is_empty() {
+            break;
+        }
+        let inside = |p: (f64, f64)| {
+            let v = if axis == 0 { p.0 } else { p.1 };
+            if above {
+                v >= c - 1e-7
+            } else {
+                v <= c + 1e-7
+            }
+        };
+        let mut sub: Vec<(Segment, bool)> = Vec::new();
+        for s in &ring {
+            let mut cuts: Vec<(f64, usize, f64)> = s
+                .crossings(axis, c)
+                .into_iter()
+                .map(|t| (t, axis, c))
+                .collect();
+            for piece in s.cut_at(&mut cuts) {
+                let mid = piece.at(0.5);
+                sub.push((piece, inside(mid)));
+            }
+        }
+        let kept: Vec<usize> = (0..sub.len()).filter(|&i| sub[i].1).collect();
+        if kept.len() == sub.len() {
+            continue;
+        }
+        let mut out = Vec::with_capacity(kept.len() + 2);
+        for (k, &i) in kept.iter().enumerate() {
+            out.push(sub[i].0);
+            let j = kept[(k + 1) % kept.len()];
+            if j != (i + 1) % sub.len() {
+                // Out of the box and back: along its edge.
+                let (a, b) = (sub[i].0.end(), sub[j].0.start());
+                if a != b {
+                    out.push(Segment {
+                        cut: true,
+                        ..Segment::line(a, b)
+                    });
+                }
+            }
+        }
+        ring = out;
+    }
+    ring.retain(|s| s.length() > 1e-9);
+    // An edge of the ring along the box's edge is not the map's either.
+    for s in &mut ring {
+        if !s.curved {
+            let (a, b) = (s.start(), s.end());
+            if (a.0 == rect.x0 && b.0 == rect.x0)
+                || (a.0 == rect.x1 && b.0 == rect.x1)
+                || (a.1 == rect.y0 && b.1 == rect.y0)
+                || (a.1 == rect.y1 && b.1 == rect.y1)
+            {
+                s.cut = true;
+            }
+        }
+    }
+    let straight = ring.iter().filter(|s| !s.curved).count();
+    if ring.len() < 2 || (straight == ring.len() && ring.len() < 3) {
+        return Vec::new();
+    }
+    ring
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,5 +983,182 @@ mod tests {
     fn a_straight_path_is_not_changed_by_flattening() {
         let coords = [(0.0, 0.0, 0), (5.0, 5.0, 0), (9.0, 1.0, 0)];
         assert_eq!(flatten(&coords, 0.5).len(), 3);
+    }
+
+    /// The area of a ring of segments, its curves followed closely.
+    fn curved_area(ring: &[Segment]) -> f64 {
+        let pts: Vec<(f64, f64)> = ring
+            .iter()
+            .flat_map(|s| (0..64).map(move |k| s.at(f64::from(k) / 64.0)))
+            .collect();
+        let n = pts.len();
+        (0..n)
+            .map(|i| pts[i].0 * pts[(i + 1) % n].1 - pts[(i + 1) % n].0 * pts[i].1)
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    }
+
+    #[test]
+    fn a_curve_cut_by_the_box_is_the_same_curve_inside() {
+        let coords = [
+            (-50.0, 50.0, node_flag::CURVE_START | node_flag::DASH_POINT),
+            (0.0, -40.0, 0),
+            (100.0, 140.0, 0),
+            (150.0, 50.0, 0),
+        ];
+        let rect = Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 100.0,
+            y1: 100.0,
+        };
+        let segs = segments(&coords, false);
+        let pieces = clip_curved_line(&segs, &rect);
+        assert_eq!(pieces.len(), 1, "{pieces:?}");
+        let p = &pieces[0];
+        assert!(p.start_cut && p.end_cut);
+        assert!(p.segments.iter().all(|s| s.curved));
+        // Its ends on the box's edges, and every point of it on the curve.
+        assert_eq!(p.segments[0].start().0, 0.0);
+        assert_eq!(p.segments.last().unwrap().end().0, 100.0);
+        for s in &p.segments {
+            for k in 0..=20 {
+                let q = s.at(f64::from(k) / 20.0);
+                let on = (0..=4000).any(|j| {
+                    let r = segs[0].at(f64::from(j) / 4000.0);
+                    (r.0 - q.0).hypot(r.1 - q.1) < 0.1
+                });
+                assert!(on, "{q:?}");
+                assert!(rect.contains(q.0, q.1) || q.0.abs() < 1e-6 || (q.0 - 100.0).abs() < 1e-6);
+            }
+        }
+        // The nodes: a curve's start, its two control points and its end.
+        let c = coords_of(&p.segments);
+        assert_eq!(c.len(), 4);
+        assert_eq!(c[0].2, node_flag::CURVE_START);
+    }
+
+    #[test]
+    fn a_curved_ring_cut_by_the_box_keeps_its_curves_and_its_area_inside() {
+        // A circle of four curves round (50, 0), half of it above the box's top.
+        let k = 0.552_284_75 * 60.0;
+        let (cx, cy, r) = (50.0, 0.0, 60.0);
+        let coords = [
+            (cx + r, cy, node_flag::CURVE_START),
+            (cx + r, cy + k, 0),
+            (cx + k, cy + r, 0),
+            (cx, cy + r, node_flag::CURVE_START),
+            (cx - k, cy + r, 0),
+            (cx - r, cy + k, 0),
+            (cx - r, cy, node_flag::CURVE_START),
+            (cx - r, cy - k, 0),
+            (cx - k, cy - r, 0),
+            (cx, cy - r, node_flag::CURVE_START),
+            (cx + k, cy - r, 0),
+            (cx + r, cy - k, 0),
+            (cx + r, cy, node_flag::CLOSE_POINT),
+        ];
+        let rect = Rect {
+            x0: -100.0,
+            y0: 0.0,
+            x1: 200.0,
+            y1: 200.0,
+        };
+        let ring = clip_curved_ring(&segments(&coords, true), &rect);
+        assert_eq!(ring.iter().filter(|s| s.curved).count(), 2, "{ring:?}");
+        assert_eq!(ring.iter().filter(|s| s.cut).count(), 1, "{ring:?}");
+        let half = std::f64::consts::PI * r * r / 2.0;
+        assert!(
+            (curved_area(&ring) - half).abs() < half * 0.002,
+            "{}",
+            curved_area(&ring)
+        );
+        // As the flattened ring cut so.
+        let flat = clip_ring(&flatten(&coords, 0.01), &rect);
+        let n = flat.len();
+        let flat_area = (0..n)
+            .map(|i| flat[i].x * flat[(i + 1) % n].y - flat[(i + 1) % n].x * flat[i].y)
+            .sum::<f64>()
+            .abs()
+            / 2.0;
+        assert!((curved_area(&ring) - flat_area).abs() < 1.0, "{flat_area}");
+    }
+
+    #[test]
+    fn a_ring_cut_with_its_curves_has_the_area_the_flattened_one_has() {
+        let mut rng = Lcg(11);
+        let rect = Rect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 100.0,
+            y1: 100.0,
+        };
+        for _ in 0..200 {
+            // A wobbly ring of curves round a random middle, often across the box.
+            let (cx, cy) = (rng.next() * 160.0 - 30.0, rng.next() * 160.0 - 30.0);
+            let n = 5;
+            let mut coords = Vec::new();
+            for i in 0..n {
+                let a = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+                let r = 20.0 + rng.next() * 40.0;
+                let p = (cx + r * a.cos(), cy + r * a.sin());
+                coords.push((p.0, p.1, node_flag::CURVE_START));
+                coords.push((
+                    p.0 + rng.next() * 30.0 - 15.0,
+                    p.1 + rng.next() * 30.0 - 15.0,
+                    0,
+                ));
+                coords.push((
+                    p.0 + rng.next() * 30.0 - 15.0,
+                    p.1 + rng.next() * 30.0 - 15.0,
+                    0,
+                ));
+            }
+            let first = coords[0];
+            coords.push((first.0, first.1, node_flag::CLOSE_POINT));
+            let ring = clip_curved_ring(&segments(&coords, true), &rect);
+            let flat = clip_ring(&flatten(&coords, 0.005), &rect);
+            let m = flat.len();
+            let flat_area = (0..m)
+                .map(|i| flat[i].x * flat[(i + 1) % m].y - flat[(i + 1) % m].x * flat[i].y)
+                .sum::<f64>()
+                .abs()
+                / 2.0;
+            let area = if ring.is_empty() {
+                0.0
+            } else {
+                curved_area(&ring)
+            };
+            assert!((area - flat_area).abs() < 2.0, "{area} vs {flat_area}");
+            for s in &ring {
+                for k in 0..=8 {
+                    let q = s.at(f64::from(k) / 8.0);
+                    assert!(
+                        q.0 > -1e-6 && q.0 < 100.0 + 1e-6 && q.1 > -1e-6 && q.1 < 100.0 + 1e-6,
+                        "{q:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_straight_ring_is_cut_as_clip_ring_cuts_it() {
+        let ring = [
+            v(-10.0, 20.0),
+            v(50.0, 20.0),
+            v(50.0, 120.0),
+            v(-10.0, 120.0),
+        ];
+        let rect = rect(0.0, 0.0, 100.0, 100.0);
+        let coords: Vec<(f64, f64, i32)> = ring.iter().map(|p| (p.x, p.y, 0)).collect();
+        let curved = clip_curved_ring(&segments(&coords, true), &rect);
+        let flat = clip_ring(&ring, &rect);
+        assert_eq!(curved.len(), flat.len());
+        assert_eq!(
+            curved.iter().filter(|s| s.cut).count(),
+            flat.iter().filter(|p| p.flags != 0).count()
+        );
     }
 }

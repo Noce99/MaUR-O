@@ -34,7 +34,7 @@ use crate::mot::{
     WORLD_HALF,
 };
 use crate::mot_adapt::{adapt, Adapted};
-use crate::mot_clip::{clip_line, clip_ring, flatten, simplify, Rect, Vertex};
+use crate::mot_clip::{self as clip, clip_line, clip_ring, flatten, simplify, Rect, Vertex};
 use crate::mot_lattice::{from_grid, grid_turn, keeps_its_map, nearest_origin};
 use crate::mot_symbols::{Match, SymbolTable, ZoomRule};
 use crate::ocd::{is_ocd_file, ocd_to_omap_xml};
@@ -1185,15 +1185,16 @@ fn generalize(
 
 /// The parts of a path inside `rect`, as the nodes of each, pushed to `stored`.
 ///
-/// `locals` are the path's coordinates in the tile's grid units. The path is
-/// flattened first. A closed part is cut as a ring, and all of them make one
-/// object, as the rings of an area do; an open one is cut into line pieces,
-/// each its own.
+/// `locals` are the path's coordinates in the tile's grid units. Its curves are
+/// kept: each is cut where it crosses the box, and the piece inside is the same
+/// curve (a coarser level has none left, [`generalize`] having flattened them). A
+/// closed part is cut as a ring, and all of them make one object, as the rings of
+/// an area do; an open one is cut into line pieces, each its own.
 fn clip_path(flags: &[i32], locals: &[(f64, f64)], rect: &Rect, stored: &mut Vec<Vec<Node>>) {
-    let node = |v: &Vertex| Node {
-        x: v.x.round() as i32,
-        y: v.y.round() as i32,
-        flags: v.flags,
+    let node = |&(x, y, f): &(f64, f64, i32)| Node {
+        x: x.round() as i32,
+        y: y.round() as i32,
+        flags: f as u8,
     };
     let structure = (node_flag::CLOSE_POINT | node_flag::HOLE_POINT) as u8;
     let mut rings: Vec<Vec<Node>> = Vec::new();
@@ -1206,30 +1207,37 @@ fn clip_path(flags: &[i32], locals: &[(f64, f64)], rect: &Rect, stored: &mut Vec
             .map(|i| (locals[i].0, locals[i].1, flags[i]))
             .collect();
         begin = end + 1;
-        let vertices = flatten(&part, 0.5);
-        if flags[end] & node_flag::CLOSE_POINT != 0 {
-            let ring = clip_ring(&vertices, rect);
-            if let Some(first) = ring.first() {
-                let mut nodes: Vec<Node> = ring.iter().map(&node).collect();
-                for n in &mut nodes {
-                    n.flags &= !structure;
-                }
-                nodes.push(Node {
-                    flags: node_flag::CLOSE_POINT as u8,
-                    ..node(first)
-                });
-                rings.push(nodes);
-            }
-            continue;
-        }
-        // An open part: a line, which stops at a gap and goes on after it.
-        let mut run_start = 0;
-        for (i, v) in vertices.iter().enumerate() {
-            if v.flags & node_flag::GAP_POINT as u8 == 0 && i + 1 != vertices.len() {
+        let closed = flags[end] & node_flag::CLOSE_POINT != 0;
+        let segments = clip::segments(&part, closed);
+        if closed {
+            let ring = clip::clip_curved_ring(&segments, rect);
+            if ring.is_empty() {
                 continue;
             }
-            for piece in clip_line(&vertices[run_start..=i], rect) {
-                let mut nodes: Vec<Node> = piece.vertices.iter().map(&node).collect();
+            // Its nodes, the last (the first again) closing it.
+            let mut nodes: Vec<Node> = clip::coords_of(&ring).iter().map(node).collect();
+            for n in &mut nodes {
+                n.flags &= !structure;
+            }
+            let last = nodes.len() - 1;
+            nodes[last].flags = node_flag::CLOSE_POINT as u8;
+            rings.push(nodes);
+            continue;
+        }
+        // An open part: a line, which stops at a gap (the segment leaving a gap
+        // point is not drawn) and goes on after it.
+        let mut runs: Vec<Vec<clip::Segment>> = vec![Vec::new()];
+        for s in segments {
+            if s.flags & node_flag::GAP_POINT as u8 != 0 {
+                runs.push(Vec::new());
+            } else {
+                runs.last_mut().unwrap().push(s);
+            }
+        }
+        for run in runs.iter().filter(|r| !r.is_empty()) {
+            for piece in clip::clip_curved_line(run, rect) {
+                let mut nodes: Vec<Node> =
+                    clip::coords_of(&piece.segments).iter().map(node).collect();
                 for n in &mut nodes {
                     n.flags &= !structure;
                 }
@@ -1242,7 +1250,6 @@ fn clip_path(flags: &[i32], locals: &[(f64, f64)], rect: &Rect, stored: &mut Vec
                 }
                 stored.push(nodes);
             }
-            run_start = i + 1;
         }
     }
     let last = rings.len().saturating_sub(1);
@@ -1972,7 +1979,7 @@ mod tests {
     }
 
     #[test]
-    fn a_curve_which_is_cut_is_flattened_and_one_which_is_not_stays_a_curve() {
+    fn a_curve_stays_a_curve_whole_and_in_each_piece_a_tile_cuts() {
         let mut map = empty_map();
         let curve = |x: f64| {
             vec![
@@ -2013,7 +2020,7 @@ mod tests {
             },
         );
         assert_eq!(curves(&big), 2);
-        // In small ones they cross borders, and the pieces carry no curves.
+        // In small ones they cross borders, and each piece is a piece of the curve.
         let small = convert_with(
             &map,
             &Options {
@@ -2023,7 +2030,14 @@ mod tests {
             },
         );
         assert!(small.tiles.len() > 2);
-        assert_eq!(curves(&small), 0);
+        let pieces = small
+            .tiles
+            .values()
+            .flat_map(|t| &t.objects)
+            .filter(|o| o.symbol != COVERAGE_SYMBOL)
+            .count();
+        assert!(pieces > 2);
+        assert_eq!(curves(&small), pieces);
     }
 
     #[test]
