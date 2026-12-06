@@ -369,6 +369,8 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
         let Some((_, kind)) = &paints[s] else {
             continue;
         };
+        // An area grown: its own curves are those of its edge still.
+        let curved = (*kind == SymbolKind::Area).then_some(index);
         let shape = match kind {
             SymbolKind::Area if !added.contains_key(&index) => {
                 if let Some(rect) = coords_box(&object.coords) {
@@ -429,7 +431,7 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             }
         };
         if let Some(rect) = shape.bounding_rect() {
-            footprints.push((s, rect, Footprint::Shape(shape)));
+            footprints.push((s, rect, Footprint::Shape(shape, curved)));
         }
     }
     // The areas whose clip is kept: those whose symbol draws a line, and those
@@ -485,7 +487,7 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             .iter()
             .map(|(_, _, f)| match f {
                 Footprint::Area(i) => std::borrow::Cow::Owned(area_shape(&map.objects[*i].coords)),
-                Footprint::Shape(shape) => std::borrow::Cow::Borrowed(shape),
+                Footprint::Shape(shape, _) => std::borrow::Cow::Borrowed(shape),
             })
             .collect();
         let clip = unary_union(shapes.iter().map(|shape| shape.as_ref()));
@@ -498,7 +500,18 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             continue;
         }
         let rest = shape.difference(&clip);
-        cuts.coords.insert(object_index, area_coords(&rest));
+        // Its curves, and those of the areas over it, where its new edge runs
+        // along theirs: a lake drawn over a private area leaves a hole of the
+        // lake's curves, not of the hundreds of points they were flattened into.
+        let mut sources = vec![&object.coords];
+        sources.extend(hits.iter().filter_map(|(_, _, f)| match f {
+            Footprint::Area(i) | Footprint::Shape(_, Some(i)) => Some(&map.objects[*i].coords),
+            Footprint::Shape(_, None) => None,
+        }));
+        cuts.coords.insert(
+            object_index,
+            curved_area_coords(&rest, &Curves::of(&sources)),
+        );
         if outlining[a] || added.contains_key(&object_index) {
             clips.insert(object_index, clip);
         }
@@ -547,8 +560,9 @@ fn covered_at_least(area: f64) -> f64 {
 enum Footprint {
     /// An area, by index in [`Map::objects`]: its shape.
     Area(usize),
-    /// A shape worked out for it: a line's at its width, an area grown.
-    Shape(MultiPolygon),
+    /// A shape worked out for it: a line's at its width, an area grown (by index
+    /// in [`Map::objects`], whose curves its edge keeps where it is the area's).
+    Shape(MultiPolygon, Option<usize>),
 }
 
 /// The box of a path's nodes, control points too: round its curves.
@@ -590,7 +604,9 @@ fn grow(
         // A footprint wholly under the area adds nothing but rounding, and the
         // area keeps its own coordinates (and curves).
         if shape.unsigned_area() > base.unsigned_area() * (1.0 + 1e-6) + 1e-4 {
-            cuts.coords.insert(area, area_coords(&shape));
+            let coords = cuts.coords.get(&area).unwrap_or(&map.objects[area].coords);
+            let curved = curved_area_coords(&shape, &Curves::of(&[coords]));
+            cuts.coords.insert(area, curved);
         }
     }
 }
@@ -876,6 +892,228 @@ pub(crate) fn area_coords(shape: &MultiPolygon) -> CoordList {
     coords
 }
 
+/// How near, in mm, a corner of a shape worked out from flattened areas lies to
+/// the polygon a curve was flattened into, to be on it: far less than the
+/// flattening's own error ([`crate::geometry::BEZIER_ERROR`]), more than the
+/// rounding of the boolean operations.
+const ON_CURVE: f64 = 1e-4;
+
+/// A flattened piece of a curve, by its box: the curve (index in
+/// [`Curves::curves`]), the piece's ends, and the curve's parameter at each.
+type CurvePiece = GeomWithData<Rectangle<[f64; 2]>, (usize, [f64; 2], [f64; 2], f64, f64)>;
+
+/// The curves of some areas' coordinates, with the pieces of the polygons they
+/// were flattened into ([`flatten`], as [`area_shape`] does): what gives a shape
+/// worked out from those areas its curves back ([`curved_area_coords`]).
+pub(crate) struct Curves {
+    /// Each curve's start, control points and end.
+    curves: Vec<[[f64; 2]; 4]>,
+    /// The flattened pieces of them.
+    pieces: RTree<CurvePiece>,
+}
+
+impl Curves {
+    /// The curves of `sources`, each an area's coordinates.
+    pub(crate) fn of(sources: &[&CoordList]) -> Curves {
+        let mut curves = Vec::new();
+        let mut pieces = Vec::new();
+        for coords in sources {
+            // The index in `curves` of the curve starting at each coordinate.
+            let mut at = BTreeMap::new();
+            for part in flatten(coords) {
+                let point = |k: usize| [part.points[k].x, part.points[k].y];
+                for i in 0..part.points.len() - 1 {
+                    let j = i + 1;
+                    // The curve this piece is of, from which parameter to which.
+                    let (c, ta, tb) = if part.curve_points[j] {
+                        let ta = if part.curve_points[i] {
+                            part.params[i]
+                        } else {
+                            0.0
+                        };
+                        (
+                            part.coord_index[j],
+                            f64::from(ta),
+                            f64::from(part.params[j]),
+                        )
+                    } else if part.curve_points[i] {
+                        (part.coord_index[i], f64::from(part.params[i]), 1.0)
+                    } else {
+                        let c = part.coord_index[i];
+                        if !(coords[c].is_curve_start() && part.coord_index[j] == c + 3) {
+                            continue;
+                        }
+                        (c, 0.0, 1.0)
+                    };
+                    let curve = *at.entry(c).or_insert_with(|| {
+                        curves.push([0, 1, 2, 3].map(|d| [coords[c + d].x, coords[c + d].y]));
+                        curves.len() - 1
+                    });
+                    let (a, b) = (point(i), point(j));
+                    let r = ON_CURVE;
+                    let rect = Rectangle::from_corners(
+                        [a[0].min(b[0]) - r, a[1].min(b[1]) - r],
+                        [a[0].max(b[0]) + r, a[1].max(b[1]) + r],
+                    );
+                    pieces.push(GeomWithData::new(rect, (curve, a, b, ta, tb)));
+                }
+            }
+        }
+        Curves {
+            curves,
+            pieces: RTree::bulk_load(pieces),
+        }
+    }
+
+    /// The curves `p` lies on, each once, with its parameter there.
+    fn at(&self, p: [f64; 2]) -> Vec<(usize, f64)> {
+        let mut found: Vec<(usize, f64)> = Vec::new();
+        for hit in self
+            .pieces
+            .locate_in_envelope_intersecting(&AABB::from_point(p))
+        {
+            let (curve, a, b, ta, tb) = hit.data;
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let len2 = d[0] * d[0] + d[1] * d[1];
+            let f = if len2 > 0.0 {
+                (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if (p[0] - a[0] - f * d[0]).hypot(p[1] - a[1] - f * d[1]) > ON_CURVE {
+                continue;
+            }
+            // At a piece's end, the curve's parameter there exactly.
+            let t = if (p[0] - a[0]).hypot(p[1] - a[1]) <= ON_CURVE {
+                ta
+            } else if (p[0] - b[0]).hypot(p[1] - b[1]) <= ON_CURVE {
+                tb
+            } else {
+                ta + f * (tb - ta)
+            };
+            if !found.iter().any(|&(c, _)| c == curve) {
+                found.push((curve, t));
+            }
+        }
+        // In the order of the curves, whatever the tree's.
+        found.sort_by_key(|&(c, _)| c);
+        found
+    }
+
+    /// The curve the straight edge `a`–`b` of a shape follows, from which
+    /// parameter to which: one its ends and its middle all lie on.
+    fn along(&self, a: [f64; 2], b: [f64; 2]) -> Option<(usize, f64, f64)> {
+        if (a[0] - b[0]).hypot(a[1] - b[1]) <= ON_CURVE {
+            return None;
+        }
+        let ends = self.at(b);
+        let middle = self.at([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
+        self.at(a).into_iter().find_map(|(curve, ta)| {
+            let &(_, tb) = ends.iter().find(|&&(c, _)| c == curve)?;
+            ((ta - tb).abs() > 1e-9 && middle.iter().any(|&(c, _)| c == curve))
+                .then_some((curve, ta, tb))
+        })
+    }
+
+    /// The piece of curve `curve` from parameter `t0` to `t1` (backwards where
+    /// `t1` is the lower), its ends moved to `a` and `b` and its control points
+    /// with them: it meets the edges either side where they are.
+    fn piece(&self, curve: usize, t0: f64, t1: f64, a: [f64; 2], b: [f64; 2]) -> [[f64; 2]; 4] {
+        let p = self.curves[curve];
+        let (lo, hi) = (t0.min(t1), t0.max(t1));
+        let mut q = if lo <= 1e-9 && hi >= 1.0 - 1e-9 {
+            p
+        } else {
+            // De Casteljau: the curve's two pieces either side of `t`.
+            let split = |p: [[f64; 2]; 4], t: f64| {
+                let lerp =
+                    |u: [f64; 2], v: [f64; 2]| [u[0] + t * (v[0] - u[0]), u[1] + t * (v[1] - u[1])];
+                let (ab, bc, cd) = (lerp(p[0], p[1]), lerp(p[1], p[2]), lerp(p[2], p[3]));
+                let (abc, bcd) = (lerp(ab, bc), lerp(bc, cd));
+                let m = lerp(abc, bcd);
+                ([p[0], ab, abc, m], [m, bcd, cd, p[3]])
+            };
+            let (left, _) = split(p, hi);
+            split(left, lo / hi).1
+        };
+        if t0 > t1 {
+            q.reverse();
+        }
+        let da = [a[0] - q[0][0], a[1] - q[0][1]];
+        let db = [b[0] - q[3][0], b[1] - q[3][1]];
+        [
+            a,
+            [q[1][0] + da[0], q[1][1] + da[1]],
+            [q[2][0] + db[0], q[2][1] + db[1]],
+            b,
+        ]
+    }
+}
+
+/// A shape as an area's coordinates, as [`area_coords`] has them, but where its
+/// edges run along one of `curves`: there that curve, or the piece of it they
+/// follow, instead of the points it was flattened into. A shape worked out from
+/// curved areas (one cut by another) keeps their curves so.
+pub(crate) fn curved_area_coords(shape: &MultiPolygon, curves: &Curves) -> CoordList {
+    if curves.curves.is_empty() {
+        return area_coords(shape);
+    }
+    let rings: Vec<&LineString> = shape
+        .0
+        .iter()
+        .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+        .filter(|r| r.0.len() >= 4)
+        .collect();
+    let mut coords = CoordList::new();
+    for (r, ring) in rings.iter().enumerate() {
+        let v: Vec<[f64; 2]> = ring.0[..ring.0.len() - 1]
+            .iter()
+            .map(|c| [c.x, c.y])
+            .collect();
+        let n = v.len();
+        let on: Vec<Option<(usize, f64, f64)>> =
+            (0..n).map(|i| curves.along(v[i], v[(i + 1) % n])).collect();
+        // Whether edge `j` goes on along the curve edge `i` follows.
+        let goes_on = |i: usize, j: usize| match (on[i], on[j]) {
+            (Some((c, a0, a1)), Some((d, b0, b1))) => {
+                c == d && (a1 - b0).abs() < 1e-6 && (a1 > a0) == (b1 > b0)
+            }
+            _ => false,
+        };
+        // From a corner no curve goes on through, so that none is cut in two.
+        let start = (0..n).find(|&i| !goes_on((i + n - 1) % n, i)).unwrap_or(0);
+        coords.push(Coord::new(v[start][0], v[start][1], 0));
+        let mut k = 0;
+        while k < n {
+            let i = (start + k) % n;
+            let mut end = k + 1;
+            if let Some((curve, t0, _)) = on[i] {
+                while end < n && goes_on((start + end - 1) % n, (start + end) % n) {
+                    end += 1;
+                }
+                let (_, _, t1) = on[(start + end - 1) % n].unwrap_or_default();
+                let b = v[(start + end) % n];
+                let [_, c1, c2, _] = curves.piece(curve, t0, t1, v[i], b);
+                if let Some(last) = coords.last_mut() {
+                    last.flags |= coord_flag::CURVE_START;
+                }
+                coords.push(Coord::new(c1[0], c1[1], 0));
+                coords.push(Coord::new(c2[0], c2[1], 0));
+            }
+            let b = v[(start + end) % n];
+            coords.push(Coord::new(b[0], b[1], 0));
+            k = end;
+        }
+        if let Some(last) = coords.last_mut() {
+            last.flags |= coord_flag::CLOSE_POINT;
+            if r + 1 < rings.len() {
+                last.flags |= coord_flag::HOLE_POINT;
+            }
+        }
+    }
+    coords
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1101,6 +1339,107 @@ mod tests {
         assert!((area_of(&cuts.coords[&0]) - 92.0).abs() < 1e-6);
         assert_eq!(cuts.warnings.len(), 1, "the standard's order shows it");
         assert!(cuts.warnings[0].contains("714"), "{}", cuts.warnings[0]);
+    }
+
+    /// A circle of four curves round (`x`, `y`), closed, from its east going
+    /// round as y grows.
+    fn circle(x: f64, y: f64, r: f64) -> CoordList {
+        let k = r * 0.552_284_75;
+        let pts = [
+            (x + r, y, coord_flag::CURVE_START),
+            (x + r, y + k, 0),
+            (x + k, y + r, 0),
+            (x, y + r, coord_flag::CURVE_START),
+            (x - k, y + r, 0),
+            (x - r, y + k, 0),
+            (x - r, y, coord_flag::CURVE_START),
+            (x - r, y - k, 0),
+            (x - k, y - r, 0),
+            (x, y - r, coord_flag::CURVE_START),
+            (x + k, y - r, 0),
+            (x + r, y - k, 0),
+            (x + r, y, coord_flag::CLOSE_POINT),
+        ];
+        pts.iter().map(|&(x, y, f)| Coord::new(x, y, f)).collect()
+    }
+
+    /// The parts of `coords`: how many coordinates each has, and how many
+    /// curves.
+    fn parts_of(coords: &CoordList) -> Vec<(usize, usize)> {
+        let mut out = vec![(0, 0)];
+        for c in coords {
+            let last = out.last_mut().unwrap();
+            last.0 += 1;
+            if c.is_curve_start() {
+                last.1 += 1;
+            }
+            if c.is_close_point() && c.is_hole_point() {
+                out.push((0, 0));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_lake_over_a_private_area_leaves_a_hole_of_its_curves() {
+        // A lake drawn in the editor over a private area: the hole it makes is
+        // the lake's four curves, not the hundred points they flatten into.
+        let mut m = map(
+            &[("520", "area", "bottom"), ("301.1", "area", "top")],
+            &[(0, &square(0.0, 0.0, 20.0)), (1, &square(0.0, 0.0, 1.0))],
+        );
+        let lake = circle(10.0, 10.0, 4.0);
+        m.objects[1].coords = lake.clone();
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        let cut = &cuts.coords[&0];
+        let mut parts = parts_of(cut);
+        parts.sort();
+        assert_eq!(parts, vec![(5, 0), (13, 4)], "{cut:?}");
+        // The hole is the lake, its nodes and control points.
+        for c in cut.iter().skip(5) {
+            let near = lake
+                .iter()
+                .map(|l| (l.x - c.x).hypot(l.y - c.y))
+                .fold(f64::MAX, f64::min);
+            assert!(near < 1e-6, "{c:?} is not one of the lake's");
+        }
+        let flat = area_coords(&area_shape(&m.objects[0].coords).difference(&area_shape(&lake)));
+        assert!((area_of(cut) - area_of(&flat)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_curved_area_cut_by_another_keeps_its_curves_where_it_is_not_cut() {
+        // A round private area with a building over its eastern edge: the
+        // building's straight sides where it is cut, the circle's curves (and
+        // the pieces of the two the building cuts) elsewhere.
+        let mut m = map(
+            &[("520", "area", "bottom"), ("521", "area", "top")],
+            &[(0, &square(0.0, 0.0, 1.0)), (1, &square(8.0, -2.0, 4.0))],
+        );
+        let round = circle(0.0, 0.0, 10.0);
+        m.objects[0].coords = round.clone();
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        let cut = &cuts.coords[&0];
+        let parts = parts_of(cut);
+        // Four curves (two whole, two cut), the building's three sides inside
+        // the circle: 1 + 4 * 3 + 3 coordinates.
+        assert_eq!(parts, vec![(16, 4)], "{cut:?}");
+        let flat = area_coords(&area_shape(&round).difference(&area_shape(&m.objects[1].coords)));
+        // As near as two flattenings of the same curves are: the circle's own
+        // differs from the true one by 0.19 mm².
+        assert!(
+            (area_of(cut) - area_of(&flat)).abs() < 0.1,
+            "{} {}",
+            area_of(cut),
+            area_of(&flat)
+        );
+        // Every point of the curved edge is on the circle.
+        for part in flatten(cut) {
+            for p in part.points {
+                let r = p.x.hypot(p.y);
+                assert!(r < 10.0 + 0.01 && (r > 10.0 - 0.01 || p.x > 7.9), "{p:?}");
+            }
+        }
     }
 
     #[test]
