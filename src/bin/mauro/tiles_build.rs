@@ -362,6 +362,7 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
         detail_zoom: args.zoom,
         grid_cm: args.grid_cm,
         buffer: args.buffer,
+        land: true,
     };
     // One archive per symbol set: what is to go in it so far.
     struct Group {

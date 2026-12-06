@@ -64,6 +64,12 @@ pub struct Options {
     /// A tile holds roughly `(1 + 2 * buffer)^2` times what it would with none,
     /// so this is also the size of the archive.
     pub buffer: f64,
+    /// Whether the map's land is worked out ([`crate::mot_land`]): what it
+    /// covers, and the white of its forest filled with areas of 405. Without,
+    /// it covers the box of its paper and has no forest added: for a conversion
+    /// only drawn to be looked at, where the forest's white is the paper's and
+    /// the land of a large map would cost a gigabyte.
+    pub land: bool,
 }
 
 impl Default for Options {
@@ -73,6 +79,7 @@ impl Default for Options {
             detail_zoom: 14,
             grid_cm: 5,
             buffer: 1.0 / 32.0,
+            land: true,
         }
     }
 }
@@ -379,7 +386,7 @@ pub fn convert(
     first_id: u64,
     options: &Options,
 ) -> Result<Converted, String> {
-    let (adapted, land) = adapt_with_land(map, table);
+    let (adapted, land) = adapt_with_land(map, table, options);
     let mut result = convert_cut(
         map,
         anchor,
@@ -422,9 +429,13 @@ pub fn convert_with_extent(
 /// The objects of `map` adapted to `table`'s symbols ([`crate::mot_adapt`]), the
 /// land they map ([`crate::mot_land::land`]) and the white of the forest they
 /// leave blank on it among the objects made for them
-/// ([`crate::mot_land::fill_forest`]).
-fn adapt_with_land(map: &Map, table: &SymbolTable) -> (Adapted, MultiPolygon) {
+/// ([`crate::mot_land::fill_forest`]); none of either where `options` says no
+/// land ([`Options::land`]).
+fn adapt_with_land(map: &Map, table: &SymbolTable, options: &Options) -> (Adapted, MultiPolygon) {
     let mut adapted = adapt(map, table);
+    if !options.land {
+        return (adapted, MultiPolygon::new(vec![]));
+    }
     let land = crate::mot_land::land(map, table, &adapted);
     crate::mot_land::fill_forest(map, table, &mut adapted);
     (adapted, land)
@@ -1335,7 +1346,7 @@ pub fn convert_levels(
 ) -> Result<Converted, String> {
     let detail = options.zoom;
     // Once for every level: the objects adapted to the standard's symbols.
-    let (adapted, land) = adapt_with_land(map, table);
+    let (adapted, land) = adapt_with_land(map, table, options);
     let extent = paper_extent(map);
     let mut result = convert_cut(
         map,
@@ -1523,11 +1534,18 @@ mod tests {
     }
 
     #[test]
-    fn the_blank_a_path_encloses_is_forest_unless_some_forest_is_drawn() {
+    fn the_blank_a_path_encloses_is_forest_round_the_forest_drawn() {
         let table = SymbolTable::isom();
+        // The forest made, and its area in mm².
         let filled = |map: &Map| {
             let mut adapted = adapt(map, &table);
-            crate::mot_land::fill_forest(map, &table, &mut adapted)
+            let made = crate::mot_land::fill_forest(map, &table, &mut adapted);
+            let area: f64 = adapted
+                .extras
+                .iter()
+                .map(|(o, _)| geo::Area::unsigned_area(&crate::mot_cut::area_shape(&o.coords)))
+                .sum();
+            (made, area)
         };
         let mut map = empty_map();
         let ring = [(0.0, 0.0), (8.0, 0.0), (8.0, 8.0), (0.0, 8.0), (0.0, 0.0)];
@@ -1538,10 +1556,11 @@ mod tests {
             ring.iter().map(|&(x, y)| Coord::new(x, y, 0)).collect(),
         );
         map.objects.push(path);
-        assert_eq!(filled(&map), 1, "the blank inside is forest");
+        let (made, area) = filled(&map);
+        assert_eq!(made, 1, "the blank inside is forest");
+        assert!((area - 64.0).abs() < 0.5, "{area}");
 
-        // An extract sent back with the forest an import made: its curves leave
-        // slivers along their neighbours, none of which gets a forest more.
+        // A forest drawn inside it already: the forest round it, not over it.
         let square = [(3.0, 3.0), (5.0, 3.0), (5.0, 5.0), (3.0, 5.0), (3.0, 3.0)];
         let drawn = object_of(
             &map,
@@ -1550,7 +1569,9 @@ mod tests {
             square.iter().map(|&(x, y)| Coord::new(x, y, 0)).collect(),
         );
         map.objects.push(drawn);
-        assert_eq!(filled(&map), 0, "none round the forest drawn");
+        let (made, area) = filled(&map);
+        assert_eq!(made, 1, "round the forest drawn");
+        assert!((area - 60.0).abs() < 0.5, "{area}");
     }
 
     #[test]

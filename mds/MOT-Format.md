@@ -96,8 +96,9 @@ stored as areas of the standard's 405 (Forest), as a mapper would draw them: the
 land of the symbols' middles less every area with a plain fill and every symbol
 showing a colour the forest's white would hide (undergrowth's stripes). The tiles
 have no paper: without them a renderer would show whatever is under the map there.
-A map with any of its forest drawn already (an extract sent back with the forest an
-import made, too) gets none more.
+The forest a map draws already covers its land and is left out of it (the land is
+of the other symbols): an extract sent back with the forest an import made gets none
+more, as it gets none in the seams of its curves (thinner than 1 mm along it).
 
 Not yet: provenance beyond the file name (date, licence).
 

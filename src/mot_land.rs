@@ -29,9 +29,11 @@
 //! forest, and the patterns of areas such as a marsh's lines or stony ground's
 //! dots too. A sliver between two areas that were drawn not quite touching is
 //! left out (thinner than [`THINNEST_MM`]), and the forest follows the curves of
-//! the areas round it, as an area cut by another does ([`crate::mot_cut`]). A
-//! map with any of its forest drawn already (by its mapper, or an extract sent
-//! back with the forest an import made) gets none more.
+//! the areas round it, as an area cut by another does ([`crate::mot_cut`]). The
+//! forest a map draws already is not of that land, and covers it: an extract
+//! sent back with the forest an import made has the same land as then, and gets
+//! none more (a piece thinner than [`SEAM_MM`] along it is the seam of its
+//! curves).
 
 use std::collections::HashSet;
 
@@ -58,10 +60,14 @@ const SPACING_MM: f64 = REACH_MM / 4.0;
 const SNAP_MM: f64 = 0.005;
 /// The thinnest piece of forest kept, as twice its area over its perimeter
 /// (mm): a sliver between two areas drawn not quite touching is not one.
-pub const THINNEST_MM: f64 = 0.03;
+pub const THINNEST_MM: f64 = 0.1;
 /// How far from a line, in mm of paper, the points the land is made of may be
 /// ([`thinned`]).
 const THIN_MM: f64 = 0.05;
+/// A piece thinner than this (as [`THINNEST_MM`]) along the forest a map draws
+/// already is the seam between that forest's curves and what is next to it (an
+/// extract sent back with the forest an import made), not forest left blank.
+const SEAM_MM: f64 = 1.0;
 /// The smallest piece of forest kept, in mm².
 const LEAST_MM2: f64 = 0.01;
 
@@ -134,6 +140,12 @@ fn land_of(map: &Map, table: &SymbolTable, adapted: &Adapted, drawn: bool) -> Mu
     let mut areas = Vec::new();
     for s in stored(map, table, adapted) {
         if s.entry.code.starts_with('6') || s.entry.kind == SymbolKind::Text {
+            continue;
+        }
+        // The forest's own land is of the other symbols: an extract sent back with
+        // the forest an import made has the land it had then, not one its curves
+        // reach past.
+        if !drawn && s.entry.code == FOREST {
             continue;
         }
         reach_of(&s, drawn, &mut points);
@@ -451,6 +463,23 @@ fn whole(pieces: Vec<Polygon>, reach: f64) -> MultiPolygon {
     MultiPolygon::new(land)
 }
 
+/// Whether `piece` touches any of `drawn` (within a hundredth of a mm).
+fn touches(piece: &Polygon, drawn: &[Polygon]) -> bool {
+    use geo::{BoundingRect, Distance, Euclidean};
+    let Some(b) = piece.bounding_rect() else {
+        return false;
+    };
+    let near = 0.01;
+    drawn.iter().any(|f| {
+        f.bounding_rect().is_some_and(|r| {
+            r.min().x <= b.max().x + near
+                && r.max().x >= b.min().x - near
+                && r.min().y <= b.max().y + near
+                && r.max().y >= b.min().y - near
+        }) && Euclidean.distance(piece, f) <= near
+    })
+}
+
 /// Adds to `adapted`'s objects the white of the forest `map` leaves blank (see
 /// the module's documentation), as areas of the standard's [`FOREST`], and
 /// returns how many. Nothing where the standard has no such symbol or the map no
@@ -468,11 +497,6 @@ pub fn fill_forest(map: &Map, table: &SymbolTable, adapted: &mut Adapted) -> usi
     let own = map.symbols.iter().position(|s| {
         s.is_visible() && plain(s) && table.closest(s, map).is_some_and(|(id, _)| id == forest)
     });
-    // Its forest drawn already (by its mapper, or by an import before: an
-    // extract sent back): none more, not even the slivers along its curves.
-    if own.is_some_and(|own| map.objects.iter().any(|o| o.symbol_index == Some(own))) {
-        return 0;
-    }
     let Some(symbol) = own.or_else(|| map.symbols.iter().position(|s| s.is_visible() && plain(s)))
     else {
         return 0;
@@ -484,6 +508,8 @@ pub fn fill_forest(map: &Map, table: &SymbolTable, adapted: &mut Adapted) -> usi
 
     let mut covered: Vec<Polygon> = Vec::new();
     let mut sources: Vec<&CoordList> = Vec::new();
+    // The forest drawn already.
+    let mut drawn: Vec<Polygon> = Vec::new();
     let all = stored(map, table, adapted);
     for s in &all {
         let ObjectKind::Path(_) = s.object.kind else {
@@ -491,6 +517,9 @@ pub fn fill_forest(map: &Map, table: &SymbolTable, adapted: &mut Adapted) -> usi
         };
         let hides = s.entry.bottom.is_some_and(|b| b > white);
         if s.entry.kind == SymbolKind::Area {
+            if s.entry.code == FOREST {
+                drawn.extend(area_shape(s.coords).0);
+            }
             if s.entry.fill.is_some() || hides {
                 covered.extend(
                     area_shape(s.coords)
@@ -536,7 +565,13 @@ pub fn fill_forest(map: &Map, table: &SymbolTable, adapted: &mut Adapted) -> usi
                     .sum::<f64>()
             })
             .sum();
-        if area < LEAST_MM2 || perimeter <= 0.0 || 2.0 * area / perimeter < THINNEST_MM {
+        let thick = if perimeter > 0.0 {
+            2.0 * area / perimeter
+        } else {
+            0.0
+        };
+        if area < LEAST_MM2 || thick < THINNEST_MM || (thick < SEAM_MM && touches(&polygon, &drawn))
+        {
             continue;
         }
         let coords = curved_area_coords(&MultiPolygon::new(vec![polygon]), &curves);
