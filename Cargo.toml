@@ -52,6 +52,9 @@ geo = "0.33"
 # (mot_cut.rs): every area of a large map against every other is too slow.
 # The version geo already pulls in.
 rstar = "0.12"
+# The Delaunay triangulation a map's land is worked out on (mot_land.rs): the
+# version geo already pulls in.
+spade = "2"
 # Turns contours_to_raster's own geo LineString/Polygon/Coord geometry
 # straight into an SVG for the --create_svg validation dump (Contours-to-Raster.md,
 # "## Visualization"). Depends only on geo-types, which this crate's `geo` uses too.

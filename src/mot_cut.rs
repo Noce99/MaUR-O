@@ -135,6 +135,70 @@ pub(crate) fn shown_priority(symbol: &Symbol, map: &Map) -> Option<i32> {
     colors.into_iter().min()
 }
 
+/// The priority of the bottommost colour `symbol`, one of `map`'s, shows at all:
+/// its areas' fills and patterns, its lines with their borders and the symbols
+/// along them, its points. What a colour above it would hide some of (the green
+/// stripes of undergrowth under the white of the forest). `None` where it shows
+/// none.
+pub(crate) fn bottom_priority(symbol: &Symbol, map: &Map) -> Option<i32> {
+    fn point(p: &crate::map::PointSymbol, out: &mut Vec<i32>) {
+        if p.inner_radius > 0.0 && p.inner_color >= 0 {
+            out.push(p.inner_color);
+        }
+        if p.outer_width > 0.0 && p.outer_color >= 0 {
+            out.push(p.outer_color);
+        }
+        for element in &p.elements {
+            leaf(&element.symbol, out);
+        }
+    }
+    fn leaf(symbol: &Symbol, out: &mut Vec<i32>) {
+        match symbol {
+            Symbol::Area(a) => {
+                out.extend((a.color >= 0).then_some(a.color));
+                for pattern in &a.patterns {
+                    if pattern.line_color >= 0 && pattern.line_width > 0.0 {
+                        out.push(pattern.line_color);
+                    }
+                    if let Some(p) = &pattern.point {
+                        point(p, out);
+                    }
+                }
+            }
+            Symbol::Line(l) => {
+                if l.color >= 0 && l.line_width > 0.0 {
+                    out.push(l.color);
+                }
+                for border in [&l.border, &l.right_border] {
+                    if border.is_visible() {
+                        out.push(border.color);
+                    }
+                }
+                for p in [
+                    &l.start_symbol,
+                    &l.mid_symbol,
+                    &l.end_symbol,
+                    &l.dash_symbol,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    point(p, out);
+                }
+            }
+            Symbol::Point(p) => point(p, out),
+            _ => {}
+        }
+    }
+    let mut leaves = Vec::new();
+    symbol_leaves(symbol, map, &mut leaves);
+    let mut colors = Vec::new();
+    for symbol in leaves {
+        leaf(symbol, &mut colors);
+    }
+    colors.into_iter().max()
+}
+
 /// The priority of the topmost colour `symbol`, one of `map`'s, paints solid: an
 /// area's plain fill or a line. `None` where it paints only patterns or points.
 pub(crate) fn paint_priority(symbol: &Symbol, map: &Map) -> Option<i32> {

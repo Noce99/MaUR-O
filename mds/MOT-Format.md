@@ -74,20 +74,32 @@ from the objects. They are needed for two reasons:
 Coverage replaces the "map table" idea: there are no separate maps as visible
 entities, only footprints with provenance (source, date, licence).
 
-Implemented: a map's footprint is a **rectangle in the map's own frame** round the
-nodes of the objects it draws (without the outermost 0.05% on each side, so a
-stray object does not stretch it, and with a margin of 1%), which the projection
-turns as it turns the map. It is stored in every level, clipped to each tile like
-an area, as an object of the reserved symbol `COVERAGE_SYMBOL` (65535) with an id of
-its own, after the objects' (so it is also in the levels below the first symbol,
-which have nothing else). The archive's metadata says, for each coverage id, the
-file the map was made from (`sources`); a query reports the maps whose coverage an
-area is in, which is what tells a place that is mapped but empty from one that
-is not mapped. A viewer draws it tinted where no symbol shows yet, and as an
-outline over the symbols (not along the edges a tile cut it by).
+Implemented: a map's footprint is its **land** (`src/mot_land.rs`): where its
+symbols are, as wide as they are drawn, every two closer than 10 mm of paper joined
+(the triangles of their Delaunay triangulation no side of which is longer), the
+areas whole, the holes filled; texts and the 6xx symbols left out, and a piece
+smaller than a circle 10 mm wide where the map has a larger one (a scale bar off
+the map). Along the line a map was cut by, where its lines and areas end side by
+side, its edge is that line. A map with no such land (texts only) has the
+rectangle in its own frame round the nodes of the objects it draws instead. It is
+stored in every level (simplified to half a pixel below the finest), clipped to
+each tile like an area, as an object of the reserved symbol `COVERAGE_SYMBOL`
+(65535) with an id of its own, after the objects' (so it is also in the levels
+below the first symbol, which have nothing else). The archive's metadata says, for
+each coverage id, the file the map was made from (`sources`); a query reports the
+maps whose coverage an area is in, which is what tells a place that is mapped but
+empty from one that is not mapped. A viewer draws it tinted where no symbol shows
+yet, and as an outline over the symbols (not along the edges a tile cut it by).
 
-Not yet: provenance beyond the file name (date, licence), and a footprint that
-follows a map's real outline instead of a rectangle.
+The white a map leaves blank on its land, its forest as the standard has it, is
+stored as areas of the standard's 405 (Forest), as a mapper would draw them: the
+land of the symbols' middles less every area with a plain fill and every symbol
+showing a colour the forest's white would hide (undergrowth's stripes). The tiles
+have no paper: without them a renderer would show whatever is under the map there.
+A map with any of its forest drawn already (an extract sent back with the forest an
+import made, too) gets none more.
+
+Not yet: provenance beyond the file name (date, licence).
 
 ### Scale
 

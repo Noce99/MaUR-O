@@ -63,7 +63,9 @@
 //! map per symbol set (`mds/MOT-Format.md`, a draft). [`mot`] is its tile
 //! addressing and payload codec, [`mot_symbols`] a layer's symbol table,
 //! [`mot_adapt`] (with [`mot_cut`]) adapts a map's objects to the standard's
-//! symbols, [`mot_convert`] makes tiles from a map, `mot_archive` keeps them in a
+//! symbols, [`mot_land`] works out the land a map maps (its coverage) and fills
+//! the white of its forest it leaves blank, [`mot_convert`] makes tiles from a
+//! map, `mot_archive` keeps them in a
 //! PMTiles file (native builds only), [`mot_render`] draws a tile with the
 //! renderer that draws `.omap` files, and [`mot_history`] keeps the versions of a
 //! tile's objects and the changesets that made them.
@@ -157,6 +159,7 @@ pub mod mot_clip;
 pub mod mot_convert;
 pub mod mot_cut;
 pub mod mot_history;
+pub mod mot_land;
 pub mod mot_lattice;
 pub mod mot_render;
 pub mod mot_symbols;

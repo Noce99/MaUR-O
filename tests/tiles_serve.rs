@@ -219,13 +219,14 @@ fn archives_are_layers_and_the_first_has_the_priority() {
     assert!(both.starts_with(PNG) && both.len() > 1000);
     // The same ground is mapped in both, so where the first covers only it shows:
     // the stacked picture is the first's, but for the edge of what it covers,
-    // where the second shows. The two symbol sets draw it differently.
+    // where the second shows (the edge of its land, which its symbols end at).
+    // The two symbol sets draw it differently.
     let (near, far) = (differing(&both, &top), differing(&top, &bottom));
     assert!(
         near < 0.03,
         "stacked and first differ in {near} of the pixels"
     );
-    assert!(far > near * 3.0 && far > 0.01, "{near} against {far}");
+    assert!(far > near * 2.0 && far > 0.01, "{near} against {far}");
     assert_eq!(tile("&layers=0,1"), both);
     assert!(server.get("/tiles/16/1/1.png?layers=9").0.contains("400"));
     assert!(server.get("/tiles/16/1/1.png?layers=x").0.contains("400"));

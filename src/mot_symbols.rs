@@ -197,6 +197,9 @@ pub struct SymbolEntry {
     pub top: Option<i32>,
     /// The priority of the topmost colour it paints solid, fill or line.
     pub paint: Option<i32>,
+    /// The priority of the bottommost colour it shows, fills, patterns, lines
+    /// and points alike: an area of a colour above it hides some of it.
+    pub bottom: Option<i32>,
     /// The colours it paints solid, fills, lines and their borders: each one's
     /// priority and colour. A road's infill and its outline need not be next
     /// to each other in the colour order: a paved area may lie between.
@@ -520,6 +523,7 @@ impl SymbolTable {
                 fill: crate::mot_cut::fill_priority(symbol, &map),
                 top: crate::mot_cut::top_priority(symbol, &map),
                 paint: crate::mot_cut::paint_priority(symbol, &map),
+                bottom: crate::mot_cut::bottom_priority(symbol, &map),
                 solid: crate::mot_cut::solid_colors(symbol, &map)
                     .into_iter()
                     .filter_map(|p| map.color(p).map(|c| (p, c.rgb)))

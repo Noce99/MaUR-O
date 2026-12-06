@@ -27,6 +27,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use geo::MultiPolygon;
+
 use crate::map::{FillPattern, Georeferencing, Map, ObjectKind, PartRef, Point, Symbol};
 use crate::mot::node_flag;
 use crate::mot::{
@@ -377,7 +379,7 @@ pub fn convert(
     first_id: u64,
     options: &Options,
 ) -> Result<Converted, String> {
-    let adapted = adapt(map, table);
+    let (adapted, land) = adapt_with_land(map, table);
     let mut result = convert_cut(
         map,
         anchor,
@@ -385,6 +387,7 @@ pub fn convert(
         first_id,
         options,
         paper_extent(map),
+        &land,
         &adapted,
     )?;
     result.warnings.extend(adapted.warnings);
@@ -411,13 +414,27 @@ pub fn convert_with_extent(
         first_id,
         options,
         extent,
+        &MultiPolygon::new(vec![]),
         &Adapted::default(),
     )
 }
 
+/// The objects of `map` adapted to `table`'s symbols ([`crate::mot_adapt`]), the
+/// land they map ([`crate::mot_land::land`]) and the white of the forest they
+/// leave blank on it among the objects made for them
+/// ([`crate::mot_land::fill_forest`]).
+fn adapt_with_land(map: &Map, table: &SymbolTable) -> (Adapted, MultiPolygon) {
+    let mut adapted = adapt(map, table);
+    let land = crate::mot_land::land(map, table, &adapted);
+    crate::mot_land::fill_forest(map, table, &mut adapted);
+    (adapted, land)
+}
+
 /// [`convert_with_extent`] with the objects adapted to the standard's symbols
 /// (see [`crate::mot_adapt`]): the coordinates of those cut or turned round in
-/// place of their own, and the objects made for them stored too.
+/// place of their own, and the objects made for them stored too. The area the
+/// map covers is its `land` (mm of paper), or the box `extent` where it has none.
+#[allow(clippy::too_many_arguments)]
 fn convert_cut(
     map: &Map,
     anchor: &GeographicAnchor,
@@ -425,6 +442,7 @@ fn convert_cut(
     first_id: u64,
     options: &Options,
     extent: Option<[f64; 4]>,
+    land: &MultiPolygon,
     adapted: &Adapted,
 ) -> Result<Converted, String> {
     let placement = Placement::new(map, anchor)?;
@@ -825,12 +843,38 @@ fn convert_cut(
         }
     }
 
-    if let Some([x0, y0, x1, y1]) = extent {
-        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| project(x, y));
+    // What the map covers: its land, ring by ring, or its box where it has none.
+    let rings: Vec<Vec<(f64, f64)>> = if land.0.is_empty() {
+        extent
+            .map(|[x0, y0, x1, y1]| vec![vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]])
+            .unwrap_or_default()
+    } else {
+        land.0
+            .iter()
+            .map(|p| {
+                let ring = &p.exterior().0;
+                ring[..ring.len().saturating_sub(1)]
+                    .iter()
+                    .map(|c| (c.x, c.y))
+                    .collect()
+            })
+            .collect()
+    };
+    if !rings.is_empty() {
         let id = converted.next_id;
         converted.next_id += 1;
         converted.coverage_id = Some(id);
-        store_coverage(&mut converted.tiles, &corners, id, options, grid_cm);
+        for ring in rings {
+            let ring: Vec<(f64, f64)> = ring.into_iter().map(|(x, y)| project(x, y)).collect();
+            store_coverage(
+                &mut converted.tiles,
+                &ring,
+                id,
+                options,
+                grid_cm,
+                coarse.then_some(pixel),
+            );
+        }
     }
 
     if texts > 0 {
@@ -925,13 +969,15 @@ fn convert_cut(
 
 /// Puts the ring `corners` (Mercator meters) in every tile of the level it
 /// touches, cut to the tile's box and its buffer like an area, as an object of
-/// the [`COVERAGE_SYMBOL`].
+/// the [`COVERAGE_SYMBOL`]; on a coarser level than the finest, simplified to
+/// half its `pixel` (Mercator meters).
 fn store_coverage(
     tiles: &mut BTreeMap<TileId, Tile>,
-    corners: &[(f64, f64); 4],
+    corners: &[(f64, f64)],
     id: u64,
     options: &Options,
     grid_cm: u32,
+    pixel: Option<f64>,
 ) {
     let per_unit = 100.0 / f64::from(grid_cm);
     let side = TileId::size(options.zoom) * per_unit;
@@ -950,7 +996,7 @@ fn store_coverage(
     let grow = options.buffer.max(0.0) * TileId::size(options.zoom);
     for tile_id in TileId::covering(options.zoom, [x0 - grow, y0 - grow, x1 + grow, y1 + grow]) {
         let (west, top) = tile_id.origin();
-        let ring: Vec<Vertex> = corners
+        let mut ring: Vec<Vertex> = corners
             .iter()
             .map(|&(x, y)| Vertex {
                 x: (x - west) * per_unit,
@@ -958,6 +1004,12 @@ fn store_coverage(
                 flags: 0,
             })
             .collect();
+        if let Some(pixel) = pixel {
+            ring = simplify(&ring, pixel / 2.0 * per_unit);
+        }
+        if ring.len() < 3 {
+            continue;
+        }
         let cut = clip_ring(&ring, &rect);
         let Some(first) = cut.first() else { continue };
         let mut nodes: Vec<Node> = cut
@@ -1283,7 +1335,7 @@ pub fn convert_levels(
 ) -> Result<Converted, String> {
     let detail = options.zoom;
     // Once for every level: the objects adapted to the standard's symbols.
-    let adapted = adapt(map, table);
+    let (adapted, land) = adapt_with_land(map, table);
     let extent = paper_extent(map);
     let mut result = convert_cut(
         map,
@@ -1295,6 +1347,7 @@ pub fn convert_levels(
             ..*options
         },
         extent,
+        &land,
         &adapted,
     )?;
     result.warnings.extend(adapted.warnings.iter().cloned());
@@ -1317,6 +1370,7 @@ pub fn convert_levels(
                 ..*options
             },
             extent,
+            &land,
             &adapted,
         )?;
         result.levels.push(LevelSummary {
@@ -1460,6 +1514,43 @@ mod tests {
 
     fn convert_map(map: &Map) -> Converted {
         convert(map, &anchor(), &SymbolTable::isom(), 0, &Options::default()).unwrap()
+    }
+
+    /// The id of ISOM's forest, which the white the test maps leave blank is
+    /// filled with ([`crate::mot_land::fill_forest`]).
+    fn forest() -> u16 {
+        SymbolTable::isom().id_of(crate::mot_land::FOREST).unwrap()
+    }
+
+    #[test]
+    fn the_blank_a_path_encloses_is_forest_unless_some_forest_is_drawn() {
+        let table = SymbolTable::isom();
+        let filled = |map: &Map| {
+            let mut adapted = adapt(map, &table);
+            crate::mot_land::fill_forest(map, &table, &mut adapted)
+        };
+        let mut map = empty_map();
+        let ring = [(0.0, 0.0), (8.0, 0.0), (8.0, 8.0), (0.0, 8.0), (0.0, 0.0)];
+        let path = object_of(
+            &map,
+            |s| s.code() == "505",
+            ObjectKind::Path(PathObject::default()),
+            ring.iter().map(|&(x, y)| Coord::new(x, y, 0)).collect(),
+        );
+        map.objects.push(path);
+        assert_eq!(filled(&map), 1, "the blank inside is forest");
+
+        // An extract sent back with the forest an import made: its curves leave
+        // slivers along their neighbours, none of which gets a forest more.
+        let square = [(3.0, 3.0), (5.0, 3.0), (5.0, 5.0), (3.0, 5.0), (3.0, 3.0)];
+        let drawn = object_of(
+            &map,
+            |s| s.code() == crate::mot_land::FOREST,
+            ObjectKind::Path(PathObject::default()),
+            square.iter().map(|&(x, y)| Coord::new(x, y, 0)).collect(),
+        );
+        map.objects.push(drawn);
+        assert_eq!(filled(&map), 0, "none round the forest drawn");
     }
 
     #[test]
@@ -1914,11 +2005,10 @@ mod tests {
                 .count();
             assert_eq!(others, 0, "zoom {zoom}");
         }
-        // The pieces over a level's tiles are the box the objects are in: a
-        // rectangle of the map's frame, so its area is its sides' product.
-        let [x0, y0, x1, y1] = paper_extent(&map).unwrap();
+        // The pieces over a level's tiles are the land the map maps: the lake, 100
+        // mm square, the pond far off a speck left out.
         let stretch = 1.0 / anchor().lat.to_radians().cos();
-        let expected = (x1 - x0) * (y1 - y0) * (10.0 * stretch) * (10.0 * stretch);
+        let expected = 100.0 * 100.0 * (10.0 * stretch) * (10.0 * stretch);
         let mut area = 0.0;
         for (tile_id, o) in coverage_at(&levels, 14) {
             let tile = &levels.tiles[&tile_id];
@@ -2034,7 +2124,7 @@ mod tests {
             .tiles
             .values()
             .flat_map(|t| &t.objects)
-            .filter(|o| o.symbol != COVERAGE_SYMBOL)
+            .filter(|o| o.symbol != COVERAGE_SYMBOL && o.symbol != forest())
             .count();
         assert!(pieces > 2);
         assert_eq!(curves(&small), pieces);
@@ -2090,7 +2180,8 @@ mod tests {
         map.objects.push(o);
         let converted = convert_map(&map);
         let tile = converted.tiles.values().next().unwrap();
-        let flags: Vec<u8> = tile.objects[0].nodes.iter().map(|n| n.flags).collect();
+        let area = tile.objects.iter().find(|o| o.symbol != forest()).unwrap();
+        let flags: Vec<u8> = area.nodes.iter().map(|n| n.flags).collect();
         assert_eq!(
             flags,
             vec![
@@ -2103,7 +2194,7 @@ mod tests {
             ]
         );
         assert!(
-            matches!(tile.objects[0].shape, Shape::Path(Some(_))),
+            matches!(area.shape, Shape::Path(Some(_))),
             "an area with a fill pattern keeps its pattern origin"
         );
     }
@@ -2316,7 +2407,7 @@ mod tests {
             assert_eq!(back.objects.len(), expected.objects.len());
             for (a, b) in back.objects.iter().zip(&expected.objects) {
                 assert_eq!((a.id, a.symbol, &a.nodes), (b.id, b.symbol, &b.nodes));
-                if a.symbol != COVERAGE_SYMBOL {
+                if a.symbol != COVERAGE_SYMBOL && a.symbol != forest() {
                     seen.insert(a.id);
                 }
             }

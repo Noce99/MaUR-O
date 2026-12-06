@@ -263,9 +263,13 @@ standard has as an area only stored as the area's smallest square, overlapping s
 of the closest plain colour under a line whose middle the standard's symbol leaves empty),
 all worked out from the symbols; `mot_convert.rs` places a `Map` on the earth and stores each
 object in the tiles it touches, cut to each tile's box plus a buffer, and the
-area each map covers (`paper_extent`: a box in the map's frame, stored as an object
+area each map covers (its land, `mot_land.rs`: where its symbols are drawn, those closer
+than 10 mm of paper joined by the triangles of a Delaunay triangulation, holes filled; a
+box in the map's frame, `paper_extent`, where it has none; stored as an object
 of `COVERAGE_SYMBOL` in every level, which is all the levels below the first
-symbol have)
+symbol have), with the white the map leaves blank on it stored as areas of the standard's
+405 (`mot_land::fill_forest`: less every plain fill and every symbol whose colours the
+forest's white would hide)
 (`mot_clip.rs`: curves flattened, lines into pieces, areas
 into rings with their cut edges flagged); `mot_history.rs` is the pure part of versioning (changesets, a tile's versions, undo
 as a new change; the head stays a plain tile payload). `convert_levels` builds the pyramid from the finest level up to a coarser one,

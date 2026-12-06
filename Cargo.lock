@@ -1098,6 +1098,7 @@ dependencies = [
  "ratatui",
  "rstar",
  "rustybuzz",
+ "spade",
  "tempfile",
  "tiff",
  "tiny-skia",
