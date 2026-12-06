@@ -59,6 +59,9 @@ const SNAP_MM: f64 = 0.005;
 /// The thinnest piece of forest kept, as twice its area over its perimeter
 /// (mm): a sliver between two areas drawn not quite touching is not one.
 pub const THINNEST_MM: f64 = 0.03;
+/// How far from a line, in mm of paper, the points the land is made of may be
+/// ([`thinned`]).
+const THIN_MM: f64 = 0.05;
 /// The smallest piece of forest kept, in mm².
 const LEAST_MM2: f64 = 0.01;
 
@@ -138,7 +141,7 @@ fn land_of(map: &Map, table: &SymbolTable, adapted: &Adapted, drawn: bool) -> Mu
             areas.extend(area_shape(s.coords).0);
         }
     }
-    let mut pieces = triangles(&points, REACH_MM);
+    let mut pieces = triangles(points, REACH_MM);
     pieces.extend(areas);
     whole(pieces, REACH_MM)
 }
@@ -165,7 +168,7 @@ fn reach_of(s: &Stored, drawn: bool, out: &mut Vec<[f64; 2]>) {
             // The standard's width: what the tiles are drawn with.
             let half = if drawn { s.entry.footprint } else { 0.0 };
             for part in flatten(s.coords) {
-                let p = &part.points;
+                let p = &thinned(&part.points, THIN_MM);
                 if p.is_empty() {
                     continue;
                 }
@@ -210,6 +213,50 @@ fn reach_of(s: &Stored, drawn: bool, out: &mut Vec<[f64; 2]>) {
     }
 }
 
+/// `points` followed to `t` (Douglas–Peucker): the ends kept, and every point
+/// of the polyline within `t` of the one returned. A curve flattened into
+/// hundreds of points is a few, as far as the land goes.
+fn thinned(points: &[crate::map::Point], t: f64) -> Vec<crate::map::Point> {
+    let n = points.len();
+    if n <= 2 {
+        return points.to_vec();
+    }
+    let mut keep = vec![false; n];
+    keep[0] = true;
+    keep[n - 1] = true;
+    let mut stack = vec![(0, n - 1)];
+    while let Some((a, b)) = stack.pop() {
+        if b <= a + 1 {
+            continue;
+        }
+        let (p, q) = (points[a], points[b]);
+        let (dx, dy) = (q.x - p.x, q.y - p.y);
+        let len2 = dx * dx + dy * dy;
+        let mut far = (0.0, a);
+        for (i, r) in points.iter().enumerate().take(b).skip(a + 1) {
+            let k = if len2 == 0.0 {
+                0.0
+            } else {
+                (((r.x - p.x) * dx + (r.y - p.y) * dy) / len2).clamp(0.0, 1.0)
+            };
+            let d = (r.x - p.x - k * dx).hypot(r.y - p.y - k * dy);
+            if d > far.0 {
+                far = (d, i);
+            }
+        }
+        if far.0 > t {
+            keep[far.1] = true;
+            stack.push((a, far.1));
+            stack.push((far.1, b));
+        }
+    }
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(p, k)| k.then_some(*p))
+        .collect()
+}
+
 /// How far a point symbol reaches from where it stands, in mm, whichever way it
 /// is turned.
 fn point_radius(point: &PointSymbol) -> f64 {
@@ -235,13 +282,79 @@ fn point_radius(point: &PointSymbol) -> f64 {
 /// together, holes filled, the pieces smaller than a circle `reach` wide left
 /// out where there is a larger one.
 pub fn hull(points: &[[f64; 2]], reach: f64) -> MultiPolygon {
-    whole(triangles(points, reach), reach)
+    whole(triangles(points.to_vec(), reach), reach)
 }
 
 /// The triangles of `points`' Delaunay triangulation with no side longer than
 /// `reach`, put together: the outer rings of what they cover, its holes left
-/// out.
-fn triangles(points: &[[f64; 2]], reach: f64) -> Vec<Polygon> {
+/// out. A map of millions of points is triangulated a tile at a time
+/// ([`TILE_POINTS`]): a triangle kept is no wider than `reach`, so the points
+/// within twice that of a tile are all its triangles need; each tile keeps
+/// those whose middle is in it, and the rings of next tiles meet along the
+/// sides of the same triangles. A triangle with a corner in a tile is that
+/// tile's too: where two tiles split four points on a circle the other way
+/// round, they overlap rather than leave a gap.
+fn triangles(mut points: Vec<[f64; 2]>, reach: f64) -> Vec<Polygon> {
+    points.retain(|p| p[0].is_finite() && p[1].is_finite());
+    let Some(first) = points.first() else {
+        return Vec::new();
+    };
+    let mut core = [first[0], first[1], first[0], first[1]];
+    for p in &points {
+        core = [
+            core[0].min(p[0]),
+            core[1].min(p[1]),
+            core[2].max(p[0]),
+            core[3].max(p[1]),
+        ];
+    }
+    // Past the last point, as a tile holds its west and south sides only.
+    core[2] += 1.0;
+    core[3] += 1.0;
+    let mut rings = Vec::new();
+    tiled(points, core, reach, TILE_POINTS, &mut rings);
+    rings
+}
+
+/// The points one triangulation takes at most ([`triangles`]).
+const TILE_POINTS: usize = 400_000;
+
+/// The rings of the triangles kept whose middle or a corner is in `core` (west, south,
+/// east, north), of `points` (those within twice `reach` of it), added to
+/// `out`: at once, or a quarter of `core` at a time where they are more than
+/// `most`.
+fn tiled(points: Vec<[f64; 2]>, core: [f64; 4], reach: f64, most: usize, out: &mut Vec<Polygon>) {
+    let margin = 2.0 * reach;
+    let [w, s, e, n] = core;
+    if points.len() <= most || (e - w).min(n - s) < 4.0 * margin {
+        out.extend(triangles_in(&points, reach, core));
+        return;
+    }
+    let (mx, my) = ((w + e) / 2.0, (s + n) / 2.0);
+    for q in [
+        [w, s, mx, my],
+        [mx, s, e, my],
+        [w, my, mx, n],
+        [mx, my, e, n],
+    ] {
+        let near = |p: &&[f64; 2]| {
+            p[0] >= q[0] - margin
+                && p[0] < q[2] + margin
+                && p[1] >= q[1] - margin
+                && p[1] < q[3] + margin
+        };
+        tiled(
+            points.iter().filter(near).copied().collect(),
+            q,
+            reach,
+            most,
+            out,
+        );
+    }
+}
+
+/// [`triangles`] of `points`, those whose middle or a corner is in `core` only.
+fn triangles_in(points: &[[f64; 2]], reach: f64, core: [f64; 4]) -> Vec<Polygon> {
     let mut seen = HashSet::new();
     let vertices: Vec<Point2<f64>> = points
         .iter()
@@ -260,7 +373,11 @@ fn triangles(points: &[[f64; 2]], reach: f64) -> Vec<Polygon> {
     let reach2 = reach * reach;
     let mut kept = vec![false; t.num_all_faces()];
     for face in t.inner_faces() {
-        kept[face.fix().index()] = face.adjacent_edges().iter().all(|e| e.length_2() <= reach2);
+        let inside =
+            |c: Point2<f64>| c.x >= core[0] && c.y >= core[1] && c.x < core[2] && c.y < core[3];
+        kept[face.fix().index()] = (inside(face.center())
+            || face.positions().into_iter().any(inside))
+            && face.adjacent_edges().iter().all(|e| e.length_2() <= reach2);
     }
     let is_kept = |f: Option<usize>| f.is_some_and(|i| kept[i]);
     // The edges with a kept triangle on their left and none on their right,
@@ -462,6 +579,41 @@ mod tests {
             out.push([x + w, py]);
         }
         out
+    }
+
+    #[test]
+    fn a_land_triangulated_a_tile_at_a_time_is_the_land_at_once() {
+        // Frames and lines 3 mm apart over 400 by 300 mm, with gaps wider and
+        // narrower than the reach between them.
+        let mut points = Vec::new();
+        for i in 0..40 {
+            for j in 0..12 {
+                let (x, y) = (f64::from(i) * 10.0, f64::from(j) * 25.0);
+                if (i + j) % 7 != 0 {
+                    points.extend(box_points(
+                        x,
+                        y,
+                        8.0 + f64::from(i % 3),
+                        12.0 + f64::from(j % 4) * 3.0,
+                        3.0,
+                    ));
+                }
+            }
+        }
+        let core = [-1.0, -1.0, 500.0, 400.0];
+        let rings = |most: usize| {
+            let mut out = Vec::new();
+            tiled(points.clone(), core, REACH_MM, most, &mut out);
+            out
+        };
+        let (whole_once, tiles) = (
+            whole(rings(usize::MAX), REACH_MM),
+            whole(rings(500), REACH_MM),
+        );
+        let (a, b) = (whole_once.unsigned_area(), tiles.unsigned_area());
+        assert!(a > 50_000.0, "{a}");
+        assert!((a - b).abs() < 1e-6 * a, "{a} at once, {b} in tiles");
+        assert!(whole_once.difference(&tiles).unsigned_area() < 1e-6 * a);
     }
 
     #[test]
