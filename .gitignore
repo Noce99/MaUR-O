@@ -34,3 +34,6 @@ graphify-out/
 .claude/settings.local.json
 CLAUDE.local.md
 human_test_map/
+
+# Slurm job output.
+sbatch/logs/
