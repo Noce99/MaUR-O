@@ -27,8 +27,10 @@
 //! control     what the watcher asks for: `run`, `pause` or `stop`
 //! ```
 //!
-//! The status carries the run's process id, which is how the watcher finds the
-//! GPU it is using.
+//! The status carries the run's process id and the name of the machine it
+//! runs on, which is how the watcher finds the GPU it is using — on its own
+//! machine only: a run on another one (a cluster's node, the folder on a file
+//! system they share) is watched all the same, but its GPU is out of sight.
 //!
 //! Nothing here needs a signal or a pid, which is what keeps it the same on
 //! every platform: a run that is alive rewrites `status` twice a second
@@ -96,6 +98,30 @@ const BEAT: Duration = Duration::from_millis(500);
 
 /// A status older than this many beats is a run that is gone.
 const MISSED_BEATS: u64 = 8;
+
+/// The name of the machine this runs on, as `hostname` prints it, if it can
+/// be found out.
+pub fn hostname() -> Option<String> {
+    let clean = |name: String| Some(name.trim().to_string()).filter(|n| !n.is_empty());
+    fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .and_then(clean)
+        .or_else(|| {
+            ["HOSTNAME", "COMPUTERNAME"]
+                .iter()
+                .find_map(|var| std::env::var(var).ok().and_then(clean))
+        })
+        .or_else(|| {
+            let out = std::process::Command::new("hostname")
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+                .and_then(clean)
+        })
+}
 
 /// What a watcher asks of a run.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -214,6 +240,8 @@ pub struct Status {
     /// The process id of the run, which is how a watcher finds the GPU it is
     /// using: the driver lists the processes on each one.
     pub pid: Option<u32>,
+    /// The machine the run is on, which is where that pid means something.
+    pub host: Option<String>,
     /// When this was written, in seconds since the epoch.
     pub updated: u64,
 }
@@ -233,6 +261,7 @@ impl Default for Status {
             run: None,
             message: None,
             pid: None,
+            host: None,
             updated: now(),
         }
     }
@@ -280,7 +309,16 @@ impl Status {
         if let Some(pid) = self.pid {
             text.push_str(&format!("pid={pid}\n"));
         }
+        if let Some(host) = &self.host {
+            text.push_str(&format!("host={host}\n"));
+        }
         text
+    }
+
+    /// Writes this as `job`'s status, whole: for whoever has to speak for a
+    /// run which can no longer speak for itself.
+    pub fn write(&self, job: &Path) -> std::io::Result<()> {
+        write_whole(&job.join(STATUS_FILE), &self.to_text())
     }
 
     /// Parses what [`Status::to_text`] wrote; `None` for what it did not.
@@ -308,6 +346,7 @@ impl Status {
                 "run" => status.run = Some(PathBuf::from(value)),
                 "message" => status.message = Some(value.to_string()),
                 "pid" => status.pid = value.parse().ok(),
+                "host" => status.host = Some(value.to_string()).filter(|h| !h.is_empty()),
                 _ => {}
             }
         }
@@ -443,6 +482,7 @@ impl Monitor {
             dir,
             status: Arc::new(Mutex::new(Status {
                 pid: Some(std::process::id()),
+                host: hostname(),
                 ..Status::default()
             })),
             gate: Gate::default(),
@@ -945,6 +985,7 @@ mod tests {
             run: Some(PathBuf::from("trainings/UNet_x")),
             message: None,
             pid: Some(4242),
+            host: Some("gpu-node-3".to_string()),
             updated: 12,
         };
         assert_eq!(Status::parse(&status.to_text()), Some(status));

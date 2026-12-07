@@ -70,6 +70,7 @@ Cargo workspace — one crate, one binary (`mauro`) with a subcommand per tool.
 | `mauro net show-batches` | Draw the batches a run would be trained on, from the tensors, to check the labels. |
 | `mauro net photo train` | Train the photo network (`src/net/photo/`) on a dataset of aerial photos and their classes (CluMaIn's frame folders: `foto.jpg`, `classi[-<id>].png`, `metadata.json`, and `classes.json`), split into training and validation **by place**; `--backbone-weights` is a ResNet-18/34 `.safetensors` of ImageNet weights. |
 | `mauro net describe` | Write each network's architecture (`net/describe.rs`) into the versioned `networks/` folder; `--check` is the CI/hook gate. |
+| `mauro job run` | Run a training in the foreground as a job the TUI can watch: makes the job folder (`jobs::create`, with `host=`/`slurm=`), runs the command with `MAURO_JOB_DIR` set, tees its output into `output.log`. What `sbatches/*.sbatch` use, so the TUI on the login node watches a GPU node's run through the shared home. |
 
 `src/bin/mauro/main.rs` is only the dispatcher (the clap `Cli`, one module per
 subcommand, each module's `Args` and `pub fn main(args) -> ExitCode`). A usage
@@ -80,11 +81,14 @@ argument list, checks it with `tui::check` (the same clap `Cli`), and runs
 `mauro` with it as a child process (`tui/job.rs`, which sets
 `progress::LIVE_ENV` so progress bars still draw through the pipe) — so it
 can't drift from the CLI. The one exception to "runs and waits" is a long job
-(`mauro net train`, a `Tool::background()` kind): `tui/jobs.rs` starts it
+(`mauro net train`, a `Tool::background()` kind): `jobs.rs` (outside
+`tui/`, shared with `mauro job run`) starts it
 detached (own process group, output to a file) with `MAURO_JOB_DIR` set, and
 it reports through that folder (`net/monitor.rs`: `status`, `losses`, and a
 `control` file for pause/stop). The home screen's jobs panel lists those
-folders and `tui/watch.rs` draws one, so closing the TUI never touches the job. Each screen (`tui/screens/<subcommand>.rs`) is a
+folders and `tui/watch.rs` draws one, so closing the TUI never touches the job.
+A status carries the run's `host`: the watcher only looks a job's pid up in
+`nvidia-smi` on that same machine. Each screen (`tui/screens/<subcommand>.rs`) is a
 `form::Tool` on the shared `form::Form`; a field naming its clap argument
 (`Field::arg("id")`) takes its help and default from clap, so don't copy those
 into the TUI. Defaults are not in the clap definitions: every option's default is in

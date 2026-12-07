@@ -111,6 +111,47 @@ fn a_photo_network_trains_and_reports_every_class() {
     assert_eq!(config["backbone"], "resnet18");
 }
 
+/// The same run through `mauro job run`, as a batch script starts one: it
+/// reports into a job folder the terminal interface lists, metrics and all.
+#[test]
+fn a_run_through_job_run_reports_into_its_job_folder() {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let folder = dataset(dir.path());
+    let trainings = dir.path().join("trainings");
+    let jobs = dir.path().join("jobs");
+
+    mauro()
+        .env("MAURO_JOBS_DIR", &jobs)
+        .args(["job", "run", "--", "net", "photo", "train"])
+        .arg(&folder)
+        .arg(&trainings)
+        .args(["--backbone", "resnet18", "-e", "1", "-b", "3", "-c", "32"])
+        .args(["-w", "1", "--split-block", "1000", "--valid-share", "0.5"])
+        .assert()
+        .success();
+
+    let job = std::fs::read_dir(&jobs)
+        .expect("the jobs folder")
+        .map(|entry| entry.expect("an entry").path())
+        .next()
+        .expect("a job folder");
+    let status = std::fs::read_to_string(job.join("status")).unwrap();
+    assert!(status.contains("state=finished\n"), "{status}");
+    assert!(status.contains("host="), "{status}");
+    for file in [
+        "job",
+        "parameters",
+        "output.log",
+        "losses",
+        "mean_iou",
+        "class_iou",
+    ] {
+        let text = std::fs::read_to_string(job.join(file)).unwrap_or_default();
+        assert!(!text.is_empty(), "no {file} in {}", job.display());
+    }
+    assert!(run_of(&trainings).join("best.bpk").is_file());
+}
+
 #[test]
 fn a_crop_the_encoder_cannot_halve_is_a_usage_error() {
     let dir = tempfile::tempdir().expect("a temporary folder");

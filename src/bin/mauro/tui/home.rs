@@ -13,7 +13,6 @@ use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Tabs};
 use ratatui::Frame;
 
 use super::form::Tool;
-use super::jobs::{self, Health, Job, KINDS};
 use super::screens::{
     benchmark_create::BenchmarkCreate, benchmark_run::BenchmarkRun, dem::Dem, dem_eval::DemEval,
     net_dataset::NetDataset, net_describe::NetDescribe, net_grid_to_map::NetGridToMap,
@@ -21,6 +20,7 @@ use super::screens::{
     net_show_batches::NetShowBatches, net_train::NetTrain, ortho::Ortho, osm::Osm, render::Render,
 };
 use super::Action;
+use crate::jobs::{self, Health, Job, KINDS};
 use maur_o::net::monitor::State;
 
 /// A tool on the list.

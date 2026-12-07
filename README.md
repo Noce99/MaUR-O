@@ -112,6 +112,7 @@ tool:
 | [`mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train) | Trains a network to read aerial photos into a simplified map. |
 | [`mauro net show-batches`](#mauro-net-show-batches) | Shows the batches the net is trained on. |
 | [`mauro net describe`](#mauro-net-describe) | Writes the networks' architectures into a folder of versioned descriptors. |
+| [`mauro job run`](#mauro-job-run-watching-a-training-started-elsewhere) | Runs a training as a job the terminal interface can watch, from a batch script say. |
 
 `mauro --help` lists them, and every one of them takes `--help` and
 `--version` (`mauro render --help`). `mauro` on its own, in a terminal,
@@ -211,7 +212,39 @@ Beside the form, what can be known before running:
   is used of how much there is, and how much of it is this job's) with its load,
   temperature, power draw and clock in the title. It needs `nvidia-smi`, which
   an NVIDIA driver installs, and finds the job's GPU by the job's process id;
-  without the program, or for a job on the CPU, there is no bar.
+  without the program, or for a job on the CPU, there is no bar. A job on
+  another machine (see [`mauro job run`](#mauro-job-run-watching-a-training-started-elsewhere))
+  says which one instead: its GPU cannot be seen from here.
+
+#### `mauro job run`: watching a training started elsewhere
+
+The interface lists the trainings it started itself. One started anywhere
+else — from a shell, or from a Slurm batch script on a cluster's GPU node —
+is run through `mauro job run` to be listed too:
+
+```bash
+mauro job run -- net photo train --gpu 0 photos trainings
+```
+
+It makes the same job folder the interface would (under `$MAURO_JOBS_DIR`,
+else `$XDG_STATE_HOME/mauro/jobs`, else `~/.local/state/mauro/jobs`), writes
+in it the command, its parameters, the machine and the Slurm job
+(`$SLURM_JOB_ID`), runs the command reporting into it, and waits for it. What
+the command prints goes to `mauro job run`'s own output — the batch job's log
+— and to the folder's `output.log`. With the folder on a file system the
+machines share (a home directory on a cluster usually is), `mauro` opened on
+the login node lists the run in its jobs panel and draws its metrics as they
+come; pause and stop work too, though a paused Slurm job keeps its
+allocation. `sbatches/photo_train.sbatch` runs its training this way.
+
+Only a training (`net train`, `net photo train`) runs as a job; the command
+is checked as `mauro` would check it first. A run which ended without saying
+so (killed, or crashed) is written down as failed, with its exit code or
+signal; one killed together with `mauro job run` (a time limit, `scancel`)
+shows as lost.
+
+Exit codes: 0 success, 1 usage error, 2 the job could not be set up, or the
+run could not be started, could not finish, or was killed.
 
 Every screen builds an ordinary `mauro` command line, shown at the bottom as
 it is filled in, and running it runs exactly that, its output (progress bars

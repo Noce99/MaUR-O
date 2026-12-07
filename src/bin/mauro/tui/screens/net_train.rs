@@ -302,7 +302,7 @@ impl Tool for NetTrain {
     }
 
     fn background(&self) -> Option<&'static str> {
-        Some(crate::tui::jobs::TRAINING)
+        Some(crate::jobs::TRAINING)
     }
 
     fn panel(&self) -> Option<(&'static str, Vec<Line<'static>>)> {

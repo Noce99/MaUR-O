@@ -6,26 +6,43 @@
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=64G
 #SBATCH --time=1-00:00:00
-#SBATCH --output=sbatch/logs/%x-%j.out
-#SBATCH --error=sbatch/logs/%x-%j.out
+#SBATCH --output=sbatches/logs/%x-%j.out
+#SBATCH --error=sbatches/logs/%x-%j.out
 #
 # Train the photo network (`mauro net photo train`) on a GH200 node.
-# Build first, then submit from the repo root:
+# Build first, then submit from the repo root (the log path below is relative
+# to the directory you submit from; the script itself finds the repo root):
 #   cargo build --release
-#   sbatch sbatch/photo_train.sbatch
+#   sbatch sbatches/photo_train.sbatch
 #
 # Extra arguments go to `mauro net photo train`, after the ones below, e.g.
-#   sbatch sbatch/photo_train.sbatch --epochs 50 --batch-size 16
-#   sbatch --time=01:00:00 sbatch/photo_train.sbatch --epochs 1   # smoke run
+#   sbatch sbatches/photo_train.sbatch --epochs 50 --batch-size 16
+#   sbatch --time=01:00:00 sbatches/photo_train.sbatch --epochs 1   # smoke run
 #
 # DATASET, WEIGHTS and TRAININGS can be overridden from the environment:
-#   DATASET=/path/to/frames sbatch sbatch/photo_train.sbatch
+#   DATASET=/path/to/frames sbatch sbatches/photo_train.sbatch
+#
+# The run goes through `mauro job run`, which makes it a job of the terminal
+# interface's: open `mauro` on the login node and it is in the jobs panel,
+# its metrics drawn live (the job folder is under ~/.local/state/mauro/jobs,
+# on the home directory the nodes share; MAURO_JOBS_DIR moves it). Pause and
+# stop work from there too; a paused job keeps its GPU allocation.
 
 DATASET=${DATASET:-/home/enrico/shared/MaUR-O/dataset/aereo_to_map/issprom_10000}
 WEIGHTS=${WEIGHTS:-resnet34.safetensors}
 TRAININGS=${TRAININGS:-trainings}
 
-cd "${SLURM_SUBMIT_DIR}" || exit 1
+# Slurm runs a copy of this script from its spool directory, so find the repo
+# from where the job was submitted: the nearest directory up with Cargo.toml.
+ROOT=${SLURM_SUBMIT_DIR:-$PWD}
+while [[ "${ROOT}" != / && ! -f "${ROOT}/Cargo.toml" ]]; do
+    ROOT=$(dirname "${ROOT}")
+done
+if [[ ! -f "${ROOT}/Cargo.toml" ]]; then
+    echo "error: no MaUR-O checkout at or above ${SLURM_SUBMIT_DIR:-$PWD}" >&2
+    exit 1
+fi
+cd "${ROOT}" || exit 1
 
 # The node's /usr/local/cuda has no nvvm/libdevice: without this toolkit the
 # CUDA kernels fail to compile, burn's matmul autotune falls back to its naive
@@ -51,7 +68,7 @@ echo "[job] ${SLURM_JOB_ID} on $(hostname) | GPU: ${CUDA_VISIBLE_DEVICES:-none}"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 
 # Slurm exposes the one GPU it gives the job as device 0.
-"${MAURO}" net photo train --gpu 0 \
+"${MAURO}" job run -- net photo train --gpu 0 \
     --backbone-weights "${WEIGHTS}" \
     "${DATASET}" "${TRAININGS}" \
     "$@"

@@ -19,7 +19,7 @@
 //! with its load, temperature and power in the title (see [`super::gpu`]).
 //!
 //! It owns nothing of the job: everything it shows is read from the job's
-//! folder (see [`super::jobs`]) and everything it asks is written there, so
+//! folder (see [`crate::jobs`]) and everything it asks is written there, so
 //! closing it, or the whole interface, changes nothing about the job.
 
 use std::fs::File;
@@ -43,9 +43,9 @@ use maur_o::net::monitor::{
 
 use super::form::{CHANGED_COLOR, DEFAULT_COLOR};
 use super::gpu::{Gpu, Probe};
-use super::jobs::{Health, Job};
 use super::Action;
 use crate::defaults::{Parameter, Source};
+use crate::jobs::{Health, Job};
 
 /// What the chart shows. Tab goes through the ones the run has numbers for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -164,6 +164,9 @@ pub struct Watch {
     message: Option<String>,
     /// Asks the driver what the GPUs are doing.
     gpu: Probe,
+    /// The machine this screen is drawn on: the driver's answer is about its
+    /// GPUs, and a job's process id about the machine the job is on.
+    here: Option<String>,
     /// What the job was started with, where it wrote that down.
     parameters: Option<Vec<Parameter>>,
     /// How far down the parameters panel is scrolled, in rows.
@@ -199,6 +202,7 @@ impl Watch {
             class_iou_points: Vec::new(),
             class_iou_offset: 0,
             class_iou_partial: String::new(),
+            here: maur_o::net::monitor::hostname(),
             view: View::Loss,
             confirming: false,
             message: None,
@@ -432,6 +436,11 @@ impl Watch {
         if !self.running() {
             return GpuPanel::Hidden;
         }
+        if let Some(there) = self.elsewhere() {
+            return GpuPanel::Note(format!(
+                "this job runs on {there}: its GPU cannot be seen from here"
+            ));
+        }
         let snapshot = self.gpu.snapshot();
         if !snapshot.available {
             return GpuPanel::Hidden;
@@ -453,6 +462,16 @@ impl Watch {
                 .map(|(gpu, job)| GpuRow::of(gpu, job))
                 .collect(),
         )
+    }
+
+    /// The machine the job runs on, where that is not this one.
+    fn elsewhere(&self) -> Option<&str> {
+        let there = self
+            .status
+            .as_ref()
+            .and_then(|status| status.host.as_deref())
+            .or(self.job.host.as_deref())?;
+        (self.here.as_deref() != Some(there)).then_some(there)
     }
 
     fn state_line(&self) -> (String, Color) {
@@ -537,6 +556,25 @@ impl Watch {
             Line::from(Span::styled(state, Style::new().fg(color).bold())),
             Line::from(self.job.command.clone()).dim(),
         ];
+        let host = self
+            .status
+            .as_ref()
+            .and_then(|status| status.host.clone())
+            .or_else(|| self.job.host.clone());
+        let place = match (host, &self.job.slurm) {
+            // A paused job keeps its allocation, and its hours go on counting.
+            (Some(host), Some(slurm)) => Some(format!(
+                "Slurm job {slurm} on {host}: a pause keeps the allocation"
+            )),
+            (None, Some(slurm)) => Some(format!("Slurm job {slurm}: a pause keeps the allocation")),
+            (Some(host), None) if self.here.as_deref() != Some(host.as_str()) => {
+                Some(format!("on {host}"))
+            }
+            _ => None,
+        };
+        if let Some(place) = place {
+            lines.push(Line::from(place).dim());
+        }
         if let Some(status) = &self.status {
             if let Some(run) = &status.run {
                 lines.push(Line::from(format!("run: {}", run.display())).dim());
@@ -1000,6 +1038,8 @@ mod tests {
             id: "x".into(),
             kind: "Training".into(),
             command: "mauro net train d".into(),
+            host: None,
+            slurm: None,
             dir: dir.to_path_buf(),
         }
     }
@@ -1117,6 +1157,15 @@ mod tests {
 
     /// A running job's screen, drawn against `snapshot`, as text.
     fn shown_with(pid: Option<u32>, snapshot: crate::tui::gpu::Snapshot) -> String {
+        shown_on(pid, None, snapshot)
+    }
+
+    /// The same, for a job which says it runs on `host`.
+    fn shown_on(
+        pid: Option<u32>,
+        host: Option<&str>,
+        snapshot: crate::tui::gpu::Snapshot,
+    ) -> String {
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
 
@@ -1126,6 +1175,7 @@ mod tests {
             epoch: 1,
             epochs: 2,
             pid,
+            host: host.map(str::to_string),
             ..Status::default()
         };
         std::fs::write(dir.path().join("status"), status.to_text()).unwrap();
@@ -1165,6 +1215,18 @@ mod tests {
             assert!(shown.contains(wanted), "{wanted} missing from:\n{shown}");
         }
         assert!(!shown.contains("GTX 1650"), "{shown}");
+    }
+
+    #[test]
+    fn a_job_on_another_machine_is_not_looked_up_on_this_ones_gpus() {
+        // The pid is one this machine's driver lists: it is not the job's.
+        let shown = shown_on(Some(4242), Some("no-such-node.invalid"), two_gpus());
+        assert!(shown.contains("runs on no-such-node.invalid"), "{shown}");
+        assert!(!shown.contains("RTX 4060 Ti"), "{shown}");
+        // On this one, it is.
+        let here = maur_o::net::monitor::hostname();
+        let shown = shown_on(Some(4242), here.as_deref(), two_gpus());
+        assert!(shown.contains("RTX 4060 Ti"), "{shown}");
     }
 
     #[test]

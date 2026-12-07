@@ -9,7 +9,9 @@
 //! [`root`]:
 //!
 //! ```text
-//! job         what was started: `kind=`, `command=`, `started=`
+//! job         what was started: `kind=`, `command=`, `started=`, and where
+//!             it is known `host=` (the machine it runs on) and `slurm=`
+//!             (the Slurm job it runs in)
 //! parameters  every option it was started with, given or defaulted, as of
 //!             then: `given|default|unset`, the name and the value, a tab
 //!             apart, one per line
@@ -19,7 +21,12 @@
 //! ```
 //!
 //! The interface never needs the process itself, only those files, which is
-//! why it cannot tell a run from another session's from its own.
+//! why it cannot tell a run from another session's from its own — nor from
+//! one started somewhere else entirely: `mauro job run` ([`crate::job_run`])
+//! makes the same folder for a command it runs in the foreground, in a batch
+//! script on a cluster's node say, and with the folder on a file system the
+//! nodes share (a home directory usually is) the interface watches that run
+//! from the login node as it would one of its own.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,7 +35,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use maur_o::net::monitor::{Control, State, Status, JOB_DIR_ENV};
 
-use super::job::command_line;
 use crate::defaults::{Parameter, Source};
 
 /// The file in a job's folder its parameters are written to.
@@ -74,6 +80,10 @@ pub struct Job {
     pub kind: String,
     /// The command line it was started with.
     pub command: String,
+    /// The machine it runs on, where it was written down.
+    pub host: Option<String>,
+    /// The Slurm job it runs in, if it does.
+    pub slurm: Option<String>,
     /// Its folder.
     pub dir: PathBuf,
 }
@@ -189,6 +199,8 @@ fn read(dir: &Path) -> Option<Job> {
         id: dir.file_name()?.to_string_lossy().into_owned(),
         kind: field("kind")?,
         command: field("command")?,
+        host: field("host"),
+        slurm: field("slurm"),
         dir: dir.to_path_buf(),
     })
 }
@@ -227,8 +239,27 @@ fn read_parameters(text: &str) -> Vec<Parameter> {
         .collect()
 }
 
-/// Starts `mauro` with `args` as a job of `kind`, detached.
-pub fn start(kind: &str, args: &[String]) -> Result<Job, String> {
+/// The kind of job `args` (a `mauro` command line, without `mauro`) is,
+/// if it is one which runs as a job rather than on the job screen: what the
+/// terminal interface's screen for it says (`Tool::background`), for
+/// `mauro job run` to agree with.
+pub fn kind_of(args: &[String]) -> Option<&'static str> {
+    let words: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .take_while(|a| !a.starts_with('-'))
+        .collect();
+    match words.as_slice() {
+        ["net", "train", ..] | ["net", "photo", "train", ..] => Some(TRAINING),
+        _ => None,
+    }
+}
+
+/// Makes the folder of a new job of `kind`, which is to run `mauro` with
+/// `args`: its description and its parameters, with no process behind it
+/// yet. The job's own process is to be started with [`JOB_DIR_ENV`] naming
+/// the folder, and its output going to `output.log` in it.
+pub fn create(kind: &str, args: &[String]) -> Result<Job, String> {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -239,17 +270,32 @@ pub fn start(kind: &str, args: &[String]) -> Result<Job, String> {
     let dir = root().join(&id);
     fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let command = command_line(args);
-    fs::write(
-        dir.join("job"),
-        format!("kind={kind}\ncommand={command}\nstarted={secs}\n"),
-    )
-    .map_err(|e| format!("cannot write the job's description: {e}"))?;
-    // Written now, since a default may change before the job is looked at.
-    if let Ok(parameters) = crate::defaults::parameters(args) {
-        fs::write(dir.join(PARAMETERS_FILE), write_parameters(&parameters))
-            .map_err(|e| format!("cannot write the job's parameters: {e}"))?;
+    let mut description = format!("kind={kind}\ncommand={command}\nstarted={secs}\n");
+    if let Some(host) = maur_o::net::monitor::hostname() {
+        description.push_str(&format!("host={host}\n"));
     }
+    if let Some(slurm) = std::env::var("SLURM_JOB_ID").ok().filter(|s| !s.is_empty()) {
+        description.push_str(&format!("slurm={slurm}\n"));
+    }
+    let written = fs::write(dir.join("job"), description)
+        .map_err(|e| format!("cannot write the job's description: {e}"))
+        // Written now, since a default may change before the job is looked at.
+        .and_then(|()| match crate::defaults::parameters(args) {
+            Ok(parameters) => fs::write(dir.join(PARAMETERS_FILE), write_parameters(&parameters))
+                .map_err(|e| format!("cannot write the job's parameters: {e}")),
+            Err(_) => Ok(()),
+        });
+    if let Err(e) = written {
+        fs::remove_dir_all(&dir).ok();
+        return Err(e);
+    }
+    read(&dir).ok_or_else(|| "the job's folder is unreadable".to_string())
+}
 
+/// Starts `mauro` with `args` as a job of `kind`, detached.
+pub fn start(kind: &str, args: &[String]) -> Result<Job, String> {
+    let job = create(kind, args)?;
+    let dir = job.dir.clone();
     let log = fs::File::create(dir.join("output.log"))
         .map_err(|e| format!("cannot write the job's log: {e}"))?;
     let log_err = log
@@ -268,12 +314,32 @@ pub fn start(kind: &str, args: &[String]) -> Result<Job, String> {
     match spawned {
         // Not waited for: the job is not this process's to reap, and the
         // handle going away does not touch the process.
-        Ok(_) => read(&dir).ok_or_else(|| "the job's folder is unreadable".to_string()),
+        Ok(_) => Ok(job),
         Err(e) => {
             fs::remove_dir_all(&dir).ok();
             Err(format!("cannot start mauro: {e}"))
         }
     }
+}
+
+/// `args` as a `mauro` command line, quoted where a shell would need it.
+pub fn command_line(args: &[String]) -> String {
+    let mut line = String::from("mauro");
+    for arg in args {
+        line.push(' ');
+        let plain = !arg.is_empty()
+            && arg
+                .chars()
+                .all(|c| c.is_alphanumeric() || "-_./,:=+@%".contains(c));
+        if plain {
+            line.push_str(arg);
+        } else {
+            line.push('\'');
+            line.push_str(&arg.replace('\'', r"'\''"));
+            line.push('\'');
+        }
+    }
+    line
 }
 
 /// Puts the child out of the reach of this terminal: its own process group
@@ -305,15 +371,40 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::write(
             folder.join("job"),
-            "kind=Training\ncommand=mauro net train data\nstarted=1\n",
+            "kind=Training\ncommand=mauro net train data\nstarted=1\nhost=node7\nslurm=42\n",
         )
         .unwrap();
         let job = read(&folder).unwrap();
         assert_eq!(job.kind, TRAINING);
         assert_eq!(job.command, "mauro net train data");
+        assert_eq!(job.host.as_deref(), Some("node7"));
+        assert_eq!(job.slurm.as_deref(), Some("42"));
         assert_eq!(job.health(), Health::Waiting);
         assert!(read(dir.path()).is_none());
         assert_eq!(job.parameters(), None, "started before they were written");
+    }
+
+    #[test]
+    fn command_lines_quote_what_needs_it() {
+        let args = ["render", "my map.omap", "-r", "3", "it's.png"].map(String::from);
+        assert_eq!(
+            command_line(&args),
+            r"mauro render 'my map.omap' -r 3 'it'\''s.png'"
+        );
+    }
+
+    #[test]
+    fn a_training_is_a_job_and_the_rest_are_not() {
+        let kind = |line: &str| kind_of(&line.split(' ').map(str::to_string).collect::<Vec<_>>());
+        assert_eq!(kind("net train data"), Some(TRAINING));
+        assert_eq!(
+            kind("net photo train --gpu 0 photos trainings"),
+            Some(TRAINING)
+        );
+        assert_eq!(kind("net --help"), None);
+        assert_eq!(kind("net dataset a.omap out"), None);
+        assert_eq!(kind("render map.omap"), None);
+        assert_eq!(kind("job run net train data"), None);
     }
 
     #[test]

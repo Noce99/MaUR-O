@@ -28,9 +28,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 use ratatui::Frame;
 
-use super::job::{command_line, JobSpec};
+use super::job::JobSpec;
 use super::widgets::{relative, visible, FilePicker, Pick, Picked, TextInput};
 use super::Action;
+use crate::jobs::command_line;
 
 /// What a value is drawn in where it is its option's default.
 pub const DEFAULT_COLOR: Color = Color::Green;

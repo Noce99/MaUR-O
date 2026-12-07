@@ -11,7 +11,7 @@
 //! The screens: [`home::Home`] lists the tools; [`screens`] has one per
 //! tool, each a [`form::Tool`] on the shared [`form::Form`]; and the job
 //! screen shows a running command's output as it comes. A long job — a
-//! training — is not run on it: it is started detached ([`jobs`]), listed in
+//! training — is not run on it: it is started detached ([`crate::jobs`]), listed in
 //! the home screen's jobs panel, and watched on [`watch::Watch`], which
 //! the interface can be closed on without the job noticing.
 
@@ -19,7 +19,6 @@ mod form;
 mod gpu;
 mod home;
 mod job;
-mod jobs;
 mod screens;
 mod watch;
 mod widgets;
@@ -48,10 +47,10 @@ pub enum Action {
     /// Run `mauro` with these arguments, on the job screen.
     Run(JobSpec),
     /// Start `mauro` with these arguments detached, as a job of this kind
-    /// (see [`jobs`]), and watch it.
+    /// (see [`crate::jobs`]), and watch it.
     Launch(&'static str, Vec<String>),
     /// Watch a job which is already going.
-    Watch(jobs::Job),
+    Watch(crate::jobs::Job),
 }
 
 /// The screen being shown.
@@ -104,7 +103,7 @@ impl App {
                 }
             }
             Action::Open(tool) => self.screen = Screen::Tool(tool),
-            Action::Launch(kind, args) => match jobs::start(kind, &args) {
+            Action::Launch(kind, args) => match crate::jobs::start(kind, &args) {
                 Ok(job) => self.screen = Screen::Watch(Box::new(Watch::new(job))),
                 Err(why) => {
                     if let Screen::Tool(tool) = &mut self.screen {

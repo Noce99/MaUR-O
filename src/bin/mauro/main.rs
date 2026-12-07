@@ -13,6 +13,9 @@
 //! mauro net train        train a network to read a rendered map back into its symbols
 //! mauro net image-to-map read a picture of a map back into a map with a trained network
 //! mauro net show-batches draw the batches a run would be trained on
+//! mauro net photo train  train a network to read aerial photos into a simplified map
+//! mauro net describe     write the networks' architectures into versioned descriptors
+//! mauro job run          run a training in the foreground as a job the interface watches
 //! ```
 //!
 //! Each subcommand is documented in its own module, exit codes included;
@@ -30,6 +33,8 @@ mod benchmark_run;
 mod defaults;
 mod dem;
 mod dem_eval;
+mod job_run;
+mod jobs;
 mod net_dataset;
 mod net_describe;
 mod net_grid_to_map;
@@ -76,6 +81,14 @@ enum Cmd {
     /// Makes a dataset of random maps and trains a network to read them back.
     #[command(subcommand)]
     Net(NetCmd),
+    /// Runs a training as a job the terminal interface can watch.
+    #[command(subcommand)]
+    Job(JobCmd),
+}
+
+#[derive(Subcommand)]
+enum JobCmd {
+    Run(job_run::Args),
 }
 
 #[derive(Subcommand)]
@@ -143,5 +156,6 @@ fn main() -> ExitCode {
         Cmd::Net(NetCmd::ImageToMap(args)) => net_image_to_map::main(args),
         Cmd::Net(NetCmd::ShowBatches(args)) => net_show_batches::main(args),
         Cmd::Net(NetCmd::Photo(NetPhotoCmd::Train(args))) => net_photo_train::main(args),
+        Cmd::Job(JobCmd::Run(args)) => job_run::main(args),
     }
 }
