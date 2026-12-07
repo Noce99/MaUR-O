@@ -124,6 +124,12 @@ patience = 8
 workers = 4
 seed = 0
 
+[net.photo.image-to-map]
+scale = 10000
+tile = 512
+tolerance = 1
+gpu = 0
+
 [net.image-to-map]
 same_angle = 0.05
 line_threshold = 0.5

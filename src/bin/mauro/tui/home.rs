@@ -16,8 +16,9 @@ use super::form::Tool;
 use super::screens::{
     benchmark_create::BenchmarkCreate, benchmark_run::BenchmarkRun, dem::Dem, dem_eval::DemEval,
     net_dataset::NetDataset, net_describe::NetDescribe, net_grid_to_map::NetGridToMap,
-    net_image_to_map::NetImageToMap, net_photo_train::NetPhotoTrain,
-    net_show_batches::NetShowBatches, net_train::NetTrain, ortho::Ortho, osm::Osm, render::Render,
+    net_image_to_map::NetImageToMap, net_photo_image_to_map::NetPhotoImageToMap,
+    net_photo_train::NetPhotoTrain, net_show_batches::NetShowBatches, net_train::NetTrain,
+    ortho::Ortho, osm::Osm, render::Render,
 };
 use super::Action;
 use crate::jobs::{self, Health, Job, KINDS};
@@ -34,7 +35,7 @@ struct Entry {
 }
 
 /// The tools in the order the list shows them.
-const TOOLS: [Entry; 14] = [
+const TOOLS: [Entry; 15] = [
     Entry {
         command: "render",
         about: "Render a map to an image (PNG, JPEG, TIFF, BMP) or to SVG",
@@ -94,6 +95,11 @@ const TOOLS: [Entry; 14] = [
         command: "net image-to-map",
         about: "Read a picture of a map back into a map",
         open: || Box::new(NetImageToMap::new()),
+    },
+    Entry {
+        command: "net photo image-to-map",
+        about: "Read an aerial photo into a simplified map",
+        open: || Box::new(NetPhotoImageToMap::new()),
     },
     Entry {
         command: "net show-batches",

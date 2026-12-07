@@ -30,9 +30,12 @@
 //! * [`resnet`] is the encoder and its pretrained weights;
 //! * [`unet`] is the network, and how the decoder joins the encoder;
 //! * [`training`] is what it is scored on — a cross-entropy weighted by
-//!   class, and the intersection over union of each class — and the loop.
+//!   class, and the intersection over union of each class — and the loop;
+//! * [`predict`] reads a photo with a trained run, tile by tile, and writes
+//!   what it read as a simplified map (`mauro net photo image-to-map`).
 
 pub mod data;
+pub mod predict;
 pub mod resnet;
 pub mod training;
 pub mod unet;

@@ -165,7 +165,9 @@
 //! is a Cargo feature, since burn takes its backend as a type parameter.
 //! [`net::photo`] is its other network, which reads aerial photos rather than
 //! drawings: a U-Net on a ResNet pretrained on ImageNet, answering a class of
-//! a simplified map for every pixel, behind `mauro net photo train`.
+//! a simplified map for every pixel, behind `mauro net photo train`, and
+//! read back into a map by `mauro net photo image-to-map`
+//! ([`net::photo::predict`]).
 
 // Every public item carries a doc comment; this keeps it that way.
 #![warn(missing_docs)]

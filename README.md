@@ -65,6 +65,7 @@ together.
   - [`mauro net show-batches`](#mauro-net-show-batches)
   - [`mauro net describe`](#mauro-net-describe)
 - [Reading aerial photos: `mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train)
+  - [A photo into a simplified map: `mauro net photo image-to-map`](#a-photo-into-a-simplified-map-mauro-net-photo-image-to-map)
 - [Using it as a library](#using-it-as-a-library)
 - [Development](#development)
 - [Implementation Details](#implementation-details)
@@ -110,6 +111,7 @@ tool:
 | [`mauro net image-to-map`](#mauro-net-image-to-map) | Reads a map back from its image with the trained net. |
 | `mauro net train` | Trains the net: see [Reading a map back](#reading-a-map-back-the-net-module). |
 | [`mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train) | Trains a network to read aerial photos into a simplified map. |
+| [`mauro net photo image-to-map`](#a-photo-into-a-simplified-map-mauro-net-photo-image-to-map) | Reads an aerial photo into a simplified map with a trained photo run. |
 | [`mauro net show-batches`](#mauro-net-show-batches) | Shows the batches the net is trained on. |
 | [`mauro net describe`](#mauro-net-describe) | Writes the networks' architectures into a folder of versioned descriptors. |
 | [`mauro job run`](#mauro-job-run-watching-a-training-started-elsewhere) | Runs a training as a job the terminal interface can watch, from a batch script say. |
@@ -1773,7 +1775,8 @@ of the frames instead of whole ones (a multiple of 32); validation is always
 on whole frames.
 
 A run folder is laid out as `mauro net train`'s is: `training.json` (with the
-class weights the run used), `architecture.txt`, `classes.json`,
+class weights the run used, and `ground_resolution`, the metres a pixel of
+the frames was), `architecture.txt`, `classes.json`,
 `checkpoint/`, `train/` and `valid/` with every epoch's metrics,
 `experiment.log`, and `best.bpk`, the epoch with the lowest validation loss.
 The run stops early after `--patience` epochs without a lower one. In the
@@ -1784,6 +1787,37 @@ validation, a line each.
 
 Exit codes: 0 success, 1 usage error, 2 the run could not be started or
 could not finish.
+
+### A photo into a simplified map: `mauro net photo image-to-map`
+
+```bash
+mauro net photo image-to-map [OPTIONS] <run-folder> <photo> [map-file]
+mauro net photo image-to-map trainings/PhotoUNet_2026_12_07__18_12_23 ortho.jpg simple.omap \
+    --classes-image classes.png
+```
+
+Reads an aerial photo with a photo run's network and writes what it read as
+an `.omap` (the photo's name with `.omap` by default): the regions of each
+class, vectorized as in `mauro net image-to-map` and simplified by
+`--tolerance` pixels (1), as area objects of one plain area symbol per class,
+named and coloured as the run's `classes.json` has it. The background is
+left empty. The photo is read in tiles of `--tile` pixels (512, rounded up to
+a multiple of 32) overlapping by `--overlap` (a quarter of a tile), each
+pixel taking the answer of the tile which saw it furthest from its edge.
+`--classes-image` also writes the class of every pixel as a PNG in the
+classes' colours.
+
+How much ground a pixel is comes from `--pixel-size` (metres), else from a
+world file beside the photo (`.jgw`, `.pgw`, `.tfw` or `.wld`, as
+`mauro ortho` writes one) where it is a north-up grid in metres, else from
+what the run was trained at. A photo at another density than the run's is
+resampled to it before it is read. A run from before training recorded its
+density reads the photo as it is, and needs `--pixel-size` or a world file.
+The map is written at `--scale` (1:10000) in local coordinates, centred on
+the photo; it is not georeferenced. `--weights` picks a checkpoint instead
+of `best.bpk`, and `--gpu` the GPU, as for training.
+
+Exit codes: 0 success, 1 usage error, 2 the map could not be made.
 
 ## Using it as a library
 

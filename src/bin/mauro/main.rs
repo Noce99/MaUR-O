@@ -14,6 +14,7 @@
 //! mauro net image-to-map read a picture of a map back into a map with a trained network
 //! mauro net show-batches draw the batches a run would be trained on
 //! mauro net photo train  train a network to read aerial photos into a simplified map
+//! mauro net photo image-to-map  read an aerial photo into a simplified map
 //! mauro net describe     write the networks' architectures into versioned descriptors
 //! mauro job run          run a training in the foreground as a job the interface watches
 //! ```
@@ -39,6 +40,7 @@ mod net_dataset;
 mod net_describe;
 mod net_grid_to_map;
 mod net_image_to_map;
+mod net_photo_image_to_map;
 mod net_photo_train;
 mod net_show_batches;
 mod net_train;
@@ -99,7 +101,7 @@ enum NetCmd {
     Train(net_train::Args),
     ImageToMap(net_image_to_map::Args),
     ShowBatches(net_show_batches::Args),
-    /// Trains a network to read aerial photos into a simplified map.
+    /// Trains a network to read aerial photos into a simplified map, and reads them with it.
     #[command(subcommand)]
     Photo(NetPhotoCmd),
 }
@@ -107,6 +109,7 @@ enum NetCmd {
 #[derive(Subcommand)]
 enum NetPhotoCmd {
     Train(net_photo_train::Args),
+    ImageToMap(net_photo_image_to_map::Args),
 }
 
 #[derive(Subcommand)]
@@ -156,6 +159,9 @@ fn main() -> ExitCode {
         Cmd::Net(NetCmd::ImageToMap(args)) => net_image_to_map::main(args),
         Cmd::Net(NetCmd::ShowBatches(args)) => net_show_batches::main(args),
         Cmd::Net(NetCmd::Photo(NetPhotoCmd::Train(args))) => net_photo_train::main(args),
+        Cmd::Net(NetCmd::Photo(NetPhotoCmd::ImageToMap(args))) => {
+            net_photo_image_to_map::main(args)
+        }
         Cmd::Job(JobCmd::Run(args)) => job_run::main(args),
     }
 }

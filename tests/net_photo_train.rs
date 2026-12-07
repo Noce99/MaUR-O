@@ -10,7 +10,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
-use image::{GrayImage, Luma, Rgb, RgbImage};
+use image::{GenericImageView, GrayImage, Luma, Rgb, RgbImage};
 
 fn mauro() -> Command {
     common::mauro().unwrap()
@@ -109,6 +109,65 @@ fn a_photo_network_trains_and_reports_every_class() {
     assert_eq!(config["classes"], 3);
     assert_eq!(config["class_weights"].as_array().unwrap().len(), 3);
     assert_eq!(config["backbone"], "resnet18");
+    // 32 metres over 64 pixels.
+    assert_eq!(config["ground_resolution"], 0.5);
+
+    // The run reads a photo back: one larger than a tile, with a world file
+    // saying its pixels are twice the run's, so it is resampled first.
+    let photo = dir.path().join("ortho.png");
+    RgbImage::from_fn(50, 35, |x, _| {
+        Rgb(if x < 25 {
+            [30, 90, 200]
+        } else {
+            [150, 150, 150]
+        })
+    })
+    .save(&photo)
+    .unwrap();
+    std::fs::write(
+        dir.path().join("ortho.pgw"),
+        "1.0\n0\n0\n-1.0\n686000.5\n4930000.5\n",
+    )
+    .unwrap();
+    let map = dir.path().join("simple.omap");
+    let classes = dir.path().join("classes.png");
+    mauro()
+        .args(["net", "photo", "image-to-map"])
+        .arg(&run)
+        .arg(&photo)
+        .arg(&map)
+        .args(["--tile", "32", "--classes-image"])
+        .arg(&classes)
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("ortho.pgw"))
+        .stdout(predicates::str::contains("resampled to 100x70"));
+    let text = std::fs::read_to_string(&map).unwrap();
+    assert!(text.contains("name=\"water\""), "{text}");
+    assert!(text.contains("name=\"buildings\""), "{text}");
+    assert_eq!(image::open(&classes).unwrap().dimensions(), (50, 35));
+}
+
+#[test]
+fn image_to_map_refuses_a_folder_which_is_not_a_photo_run() {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let photo = dir.path().join("ortho.png");
+    RgbImage::new(8, 8).save(&photo).unwrap();
+    mauro()
+        .args(["net", "photo", "image-to-map"])
+        .arg(dir.path())
+        .arg(&photo)
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains("training.json"));
+    mauro()
+        .args(["net", "photo", "image-to-map"])
+        .arg(dir.path())
+        .arg(&photo)
+        .args(["--tile", "64", "--overlap", "64"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("--overlap"));
 }
 
 /// The same run through `mauro job run`, as a batch script starts one: it

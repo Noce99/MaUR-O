@@ -68,8 +68,8 @@ use burn::train::{
 use crate::net::data::Pass;
 use crate::net::monitor::{Gated, Monitor};
 use crate::net::photo::data::{
-    class_counts, class_weights, load_frames, split_by_place, Augment, LabelChoice, PhotoBatch,
-    PhotoBatcher, PhotoClasses, PhotoDataset, CLASSES_FILE,
+    class_counts, class_weights, load_frames, split_by_place, Augment, Frame, LabelChoice,
+    PhotoBatch, PhotoBatcher, PhotoClasses, PhotoDataset, CLASSES_FILE,
 };
 use crate::net::photo::resnet::{Backbone, REDUCTIONS};
 use crate::net::photo::unet::{PhotoUNet, PhotoUNetConfig, DEFAULT_FULL_CHANNELS};
@@ -172,6 +172,13 @@ pub struct PhotoTrainingConfig {
     /// [`train`] fills it in from the training half.
     #[config(default = "Vec::new()")]
     pub class_weights: Vec<f32>,
+    /// How much ground a pixel of the frames is, metres: the median over
+    /// the training half, which [`train`] fills in. A photo is resampled to
+    /// it before a trained network reads it (see
+    /// [`crate::net::photo::predict`]). `None` in a run from before it was
+    /// recorded.
+    #[config(default = "None")]
+    pub ground_resolution: Option<f64>,
 }
 
 impl PhotoTrainingConfig {
@@ -567,6 +574,21 @@ impl EarlyStoppingStrategy for EpochHook {
     }
 }
 
+/// The median of the metres a pixel of each frame is: its side over the
+/// `width` pixels every frame has.
+fn median_ground_resolution(frames: &[Frame], width: u32) -> Option<f64> {
+    let mut sizes: Vec<f64> = frames
+        .iter()
+        .map(|frame| frame.side_m / f64::from(width))
+        .filter(|size| size.is_finite() && *size > 0.0)
+        .collect();
+    if sizes.is_empty() {
+        return None;
+    }
+    sizes.sort_by(f64::total_cmp);
+    Some(sizes[sizes.len() / 2])
+}
+
 /// Trains a photo network on the dataset in `dataset`, writing the run into
 /// a folder of its own under `into`, and returning that folder.
 ///
@@ -678,6 +700,7 @@ pub fn train(
         }
     }
     config.classes = classes.len();
+    config.ground_resolution = median_ground_resolution(&split.train, width);
     config.class_weights = class_weights(&counts);
     config.class_weights.resize(classes.len(), 1.0);
 
