@@ -589,13 +589,21 @@ pub const REFERENCE_POINT_ANGLES: bool = true;
 /// it takes for the network to say how dense a picture is.
 pub const REFERENCE_SCALE_HEAD: bool = true;
 
+/// How many classes the registered photo network answers with: the five
+/// classes a CluMaIn photo dataset starts from (buildings, open land,
+/// private, water, paved) and the background. Like [`REFERENCE_CLASSES`],
+/// fixed so that a version is a statement about the code, not about a
+/// dataset.
+pub const REFERENCE_PHOTO_CLASSES: usize = 6;
+
 /// The networks the registry follows, in the order a listing shows them.
-pub const BLESSED: [&str; 2] = ["unet", "tree"];
+pub const BLESSED: [&str; 3] = ["unet", "tree", "resnet_unet"];
 
 /// The descriptor of the network called `name` as `mauro net train` builds it
 /// by default (the command line's own defaults, for [`REFERENCE_CLASSES`]),
 /// or `None` if there is no such network.
 pub fn blessed(name: &str) -> Option<NetDescriptor> {
+    use crate::net::photo::unet::PhotoUNetConfig;
     use crate::net::tree::TreeNetConfig;
     use crate::net::unet::UNetConfig;
     match name {
@@ -614,6 +622,8 @@ pub fn blessed(name: &str) -> Option<NetDescriptor> {
                 .with_control_points(8)
                 .describe(),
         ),
+        // ResNet-34, as `mauro net photo train` builds it by default.
+        "resnet_unet" => Some(PhotoUNetConfig::new(REFERENCE_PHOTO_CLASSES).describe()),
         _ => None,
     }
 }

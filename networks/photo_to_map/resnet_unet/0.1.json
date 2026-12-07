@@ -1,0 +1,5287 @@
+{
+  "schema_version": 1,
+  "scope": "photo_to_map",
+  "name": "resnet_unet",
+  "version": "0.1",
+  "config": {
+    "backbone": "resnet34",
+    "classes": 6,
+    "full_channels": 16
+  },
+  "root": {
+    "id": "photo_unet",
+    "kind": "model",
+    "label": "ResNet U-Net",
+    "summary": "reads an aerial photo, pixel by pixel, into the classes of a simplified map",
+    "param_count": 24373702,
+    "children": [
+      {
+        "id": "encoder",
+        "kind": "group",
+        "label": "ResNet encoder",
+        "summary": "ResNet-34 pretrained on ImageNet: a stem, then four stages of 3, 4, 6, 3 basic blocks",
+        "params": {
+          "backbone": "resnet34"
+        },
+        "param_count": 21301696,
+        "children": [
+          {
+            "id": "conv1",
+            "kind": "conv2d",
+            "label": "Conv 7×7",
+            "summary": "3→64 channels",
+            "params": {
+              "bias": false,
+              "in_channels": 3,
+              "kernel": 7,
+              "out_channels": 64,
+              "padding": 3,
+              "stride": 2
+            },
+            "param_count": 9408
+          },
+          {
+            "id": "bn1",
+            "kind": "batch_norm",
+            "label": "BatchNorm",
+            "params": {
+              "channels": 64
+            },
+            "param_count": 256
+          },
+          {
+            "id": "relu",
+            "kind": "relu",
+            "label": "ReLU",
+            "param_count": 0
+          },
+          {
+            "id": "maxpool",
+            "kind": "max_pool2d",
+            "label": "MaxPool 3×3",
+            "summary": "halves height and width",
+            "params": {
+              "kernel": 3,
+              "padding": 1,
+              "stride": 2
+            },
+            "param_count": 0
+          },
+          {
+            "id": "layer1",
+            "kind": "group",
+            "label": "Stage 1",
+            "summary": "3 basic blocks, 64 channels",
+            "params": {
+              "blocks": 3
+            },
+            "param_count": 222720,
+            "children": [
+              {
+                "id": "0",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 64→64",
+                "params": {
+                  "in_channels": 64,
+                  "out_channels": 64,
+                  "stride": 1
+                },
+                "param_count": 74240,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "64→64 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 64,
+                      "kernel": 3,
+                      "out_channels": 64,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 36864
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 64
+                    },
+                    "param_count": 256
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "64→64 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 64,
+                      "kernel": 3,
+                      "out_channels": 64,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 36864
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 64
+                    },
+                    "param_count": 256
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "1",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 64→64",
+                "params": {
+                  "in_channels": 64,
+                  "out_channels": 64,
+                  "stride": 1
+                },
+                "param_count": 74240,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "64→64 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 64,
+                      "kernel": 3,
+                      "out_channels": 64,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 36864
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 64
+                    },
+                    "param_count": 256
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "64→64 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 64,
+                      "kernel": 3,
+                      "out_channels": 64,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 36864
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 64
+                    },
+                    "param_count": 256
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "2",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 64→64",
+                "params": {
+                  "in_channels": 64,
+                  "out_channels": 64,
+                  "stride": 1
+                },
+                "param_count": 74240,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "64→64 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 64,
+                      "kernel": 3,
+                      "out_channels": 64,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 36864
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 64
+                    },
+                    "param_count": 256
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "64→64 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 64,
+                      "kernel": 3,
+                      "out_channels": 64,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 36864
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 64
+                    },
+                    "param_count": 256
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "from": "@in",
+                "to": "0",
+                "shape": [
+                  "B",
+                  64,
+                  "H/4",
+                  "W/4"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "0",
+                "to": "1",
+                "shape": [
+                  "B",
+                  64,
+                  "H/4",
+                  "W/4"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "1",
+                "to": "2",
+                "shape": [
+                  "B",
+                  64,
+                  "H/4",
+                  "W/4"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "2",
+                "to": "@out",
+                "shape": [
+                  "B",
+                  64,
+                  "H/4",
+                  "W/4"
+                ],
+                "dtype": "f32"
+              }
+            ]
+          },
+          {
+            "id": "layer2",
+            "kind": "group",
+            "label": "Stage 2",
+            "summary": "4 basic blocks, 128 channels",
+            "params": {
+              "blocks": 4
+            },
+            "param_count": 1118720,
+            "children": [
+              {
+                "id": "0",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 64→128, halving",
+                "params": {
+                  "in_channels": 64,
+                  "out_channels": 128,
+                  "stride": 2
+                },
+                "param_count": 230912,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "64→128 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 64,
+                      "kernel": 3,
+                      "out_channels": 128,
+                      "padding": 1,
+                      "stride": 2
+                    },
+                    "param_count": 73728
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 128
+                    },
+                    "param_count": 512
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "128→128 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 128,
+                      "kernel": 3,
+                      "out_channels": 128,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 147456
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 128
+                    },
+                    "param_count": 512
+                  },
+                  {
+                    "id": "downsample",
+                    "kind": "group",
+                    "label": "Downsample",
+                    "summary": "the shortcut made the block's shape: conv 1×1 and batch norm",
+                    "param_count": 8704,
+                    "children": [
+                      {
+                        "id": "conv",
+                        "kind": "conv2d",
+                        "label": "Conv 1×1",
+                        "summary": "64→128 channels",
+                        "params": {
+                          "bias": false,
+                          "in_channels": 64,
+                          "kernel": 1,
+                          "out_channels": 128,
+                          "padding": 0,
+                          "stride": 2
+                        },
+                        "param_count": 8192
+                      },
+                      {
+                        "id": "bn",
+                        "kind": "batch_norm",
+                        "label": "BatchNorm",
+                        "params": {
+                          "channels": 128
+                        },
+                        "param_count": 512
+                      }
+                    ],
+                    "edges": [
+                      {
+                        "from": "@in",
+                        "to": "conv",
+                        "shape": [
+                          "B",
+                          64,
+                          "H/4",
+                          "W/4"
+                        ],
+                        "dtype": "f32"
+                      },
+                      {
+                        "from": "conv",
+                        "to": "bn",
+                        "shape": [
+                          "B",
+                          128,
+                          "H/8",
+                          "W/8"
+                        ],
+                        "dtype": "f32"
+                      },
+                      {
+                        "from": "bn",
+                        "to": "@out",
+                        "shape": [
+                          "B",
+                          128,
+                          "H/8",
+                          "W/8"
+                        ],
+                        "dtype": "f32"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "downsample",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "downsample",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "1",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 128→128",
+                "params": {
+                  "in_channels": 128,
+                  "out_channels": 128,
+                  "stride": 1
+                },
+                "param_count": 295936,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "128→128 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 128,
+                      "kernel": 3,
+                      "out_channels": 128,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 147456
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 128
+                    },
+                    "param_count": 512
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "128→128 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 128,
+                      "kernel": 3,
+                      "out_channels": 128,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 147456
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 128
+                    },
+                    "param_count": 512
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "2",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 128→128",
+                "params": {
+                  "in_channels": 128,
+                  "out_channels": 128,
+                  "stride": 1
+                },
+                "param_count": 295936,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "128→128 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 128,
+                      "kernel": 3,
+                      "out_channels": 128,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 147456
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 128
+                    },
+                    "param_count": 512
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "128→128 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 128,
+                      "kernel": 3,
+                      "out_channels": 128,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 147456
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 128
+                    },
+                    "param_count": 512
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "3",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 128→128",
+                "params": {
+                  "in_channels": 128,
+                  "out_channels": 128,
+                  "stride": 1
+                },
+                "param_count": 295936,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "128→128 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 128,
+                      "kernel": 3,
+                      "out_channels": 128,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 147456
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 128
+                    },
+                    "param_count": 512
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "128→128 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 128,
+                      "kernel": 3,
+                      "out_channels": 128,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 147456
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 128
+                    },
+                    "param_count": 512
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "from": "@in",
+                "to": "0",
+                "shape": [
+                  "B",
+                  64,
+                  "H/4",
+                  "W/4"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "0",
+                "to": "1",
+                "shape": [
+                  "B",
+                  128,
+                  "H/8",
+                  "W/8"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "1",
+                "to": "2",
+                "shape": [
+                  "B",
+                  128,
+                  "H/8",
+                  "W/8"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "2",
+                "to": "3",
+                "shape": [
+                  "B",
+                  128,
+                  "H/8",
+                  "W/8"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "3",
+                "to": "@out",
+                "shape": [
+                  "B",
+                  128,
+                  "H/8",
+                  "W/8"
+                ],
+                "dtype": "f32"
+              }
+            ]
+          },
+          {
+            "id": "layer3",
+            "kind": "group",
+            "label": "Stage 3",
+            "summary": "6 basic blocks, 256 channels",
+            "params": {
+              "blocks": 6
+            },
+            "param_count": 6829056,
+            "children": [
+              {
+                "id": "0",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 128→256, halving",
+                "params": {
+                  "in_channels": 128,
+                  "out_channels": 256,
+                  "stride": 2
+                },
+                "param_count": 920576,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "128→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 128,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 2
+                    },
+                    "param_count": 294912
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "downsample",
+                    "kind": "group",
+                    "label": "Downsample",
+                    "summary": "the shortcut made the block's shape: conv 1×1 and batch norm",
+                    "param_count": 33792,
+                    "children": [
+                      {
+                        "id": "conv",
+                        "kind": "conv2d",
+                        "label": "Conv 1×1",
+                        "summary": "128→256 channels",
+                        "params": {
+                          "bias": false,
+                          "in_channels": 128,
+                          "kernel": 1,
+                          "out_channels": 256,
+                          "padding": 0,
+                          "stride": 2
+                        },
+                        "param_count": 32768
+                      },
+                      {
+                        "id": "bn",
+                        "kind": "batch_norm",
+                        "label": "BatchNorm",
+                        "params": {
+                          "channels": 256
+                        },
+                        "param_count": 1024
+                      }
+                    ],
+                    "edges": [
+                      {
+                        "from": "@in",
+                        "to": "conv",
+                        "shape": [
+                          "B",
+                          128,
+                          "H/8",
+                          "W/8"
+                        ],
+                        "dtype": "f32"
+                      },
+                      {
+                        "from": "conv",
+                        "to": "bn",
+                        "shape": [
+                          "B",
+                          256,
+                          "H/16",
+                          "W/16"
+                        ],
+                        "dtype": "f32"
+                      },
+                      {
+                        "from": "bn",
+                        "to": "@out",
+                        "shape": [
+                          "B",
+                          256,
+                          "H/16",
+                          "W/16"
+                        ],
+                        "dtype": "f32"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "downsample",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "downsample",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "1",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 256→256",
+                "params": {
+                  "in_channels": 256,
+                  "out_channels": 256,
+                  "stride": 1
+                },
+                "param_count": 1181696,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "2",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 256→256",
+                "params": {
+                  "in_channels": 256,
+                  "out_channels": 256,
+                  "stride": 1
+                },
+                "param_count": 1181696,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "3",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 256→256",
+                "params": {
+                  "in_channels": 256,
+                  "out_channels": 256,
+                  "stride": 1
+                },
+                "param_count": 1181696,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "4",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 256→256",
+                "params": {
+                  "in_channels": 256,
+                  "out_channels": 256,
+                  "stride": 1
+                },
+                "param_count": 1181696,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "5",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 256→256",
+                "params": {
+                  "in_channels": 256,
+                  "out_channels": 256,
+                  "stride": 1
+                },
+                "param_count": 1181696,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "from": "@in",
+                "to": "0",
+                "shape": [
+                  "B",
+                  128,
+                  "H/8",
+                  "W/8"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "0",
+                "to": "1",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "1",
+                "to": "2",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "2",
+                "to": "3",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "3",
+                "to": "4",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "4",
+                "to": "5",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "5",
+                "to": "@out",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              }
+            ]
+          },
+          {
+            "id": "layer4",
+            "kind": "group",
+            "label": "Stage 4",
+            "summary": "3 basic blocks, 512 channels",
+            "params": {
+              "blocks": 3
+            },
+            "param_count": 13121536,
+            "children": [
+              {
+                "id": "0",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 256→512, halving",
+                "params": {
+                  "in_channels": 256,
+                  "out_channels": 512,
+                  "stride": 2
+                },
+                "param_count": 3676160,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→512 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 512,
+                      "padding": 1,
+                      "stride": 2
+                    },
+                    "param_count": 1179648
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 512
+                    },
+                    "param_count": 2048
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "512→512 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 512,
+                      "kernel": 3,
+                      "out_channels": 512,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 2359296
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 512
+                    },
+                    "param_count": 2048
+                  },
+                  {
+                    "id": "downsample",
+                    "kind": "group",
+                    "label": "Downsample",
+                    "summary": "the shortcut made the block's shape: conv 1×1 and batch norm",
+                    "param_count": 133120,
+                    "children": [
+                      {
+                        "id": "conv",
+                        "kind": "conv2d",
+                        "label": "Conv 1×1",
+                        "summary": "256→512 channels",
+                        "params": {
+                          "bias": false,
+                          "in_channels": 256,
+                          "kernel": 1,
+                          "out_channels": 512,
+                          "padding": 0,
+                          "stride": 2
+                        },
+                        "param_count": 131072
+                      },
+                      {
+                        "id": "bn",
+                        "kind": "batch_norm",
+                        "label": "BatchNorm",
+                        "params": {
+                          "channels": 512
+                        },
+                        "param_count": 2048
+                      }
+                    ],
+                    "edges": [
+                      {
+                        "from": "@in",
+                        "to": "conv",
+                        "shape": [
+                          "B",
+                          256,
+                          "H/16",
+                          "W/16"
+                        ],
+                        "dtype": "f32"
+                      },
+                      {
+                        "from": "conv",
+                        "to": "bn",
+                        "shape": [
+                          "B",
+                          512,
+                          "H/32",
+                          "W/32"
+                        ],
+                        "dtype": "f32"
+                      },
+                      {
+                        "from": "bn",
+                        "to": "@out",
+                        "shape": [
+                          "B",
+                          512,
+                          "H/32",
+                          "W/32"
+                        ],
+                        "dtype": "f32"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "downsample",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "downsample",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "1",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 512→512",
+                "params": {
+                  "in_channels": 512,
+                  "out_channels": 512,
+                  "stride": 1
+                },
+                "param_count": 4722688,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "512→512 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 512,
+                      "kernel": 3,
+                      "out_channels": 512,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 2359296
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 512
+                    },
+                    "param_count": 2048
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "512→512 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 512,
+                      "kernel": 3,
+                      "out_channels": 512,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 2359296
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 512
+                    },
+                    "param_count": 2048
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              },
+              {
+                "id": "2",
+                "kind": "basic_block",
+                "label": "Basic block",
+                "summary": "2 × conv 3×3 with batch norm, and a shortcut, 512→512",
+                "params": {
+                  "in_channels": 512,
+                  "out_channels": 512,
+                  "stride": 1
+                },
+                "param_count": 4722688,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "512→512 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 512,
+                      "kernel": 3,
+                      "out_channels": 512,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 2359296
+                  },
+                  {
+                    "id": "bn1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 512
+                    },
+                    "param_count": 2048
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "512→512 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 512,
+                      "kernel": 3,
+                      "out_channels": 512,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 2359296
+                  },
+                  {
+                    "id": "bn2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 512
+                    },
+                    "param_count": 2048
+                  },
+                  {
+                    "id": "add",
+                    "kind": "add",
+                    "label": "Add",
+                    "summary": "the block's answer and the shortcut, summed",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "bn1",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "bn2",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "bn2",
+                    "to": "add:x",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "@in",
+                    "to": "add:shortcut",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "add",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/32",
+                      "W/32"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "from": "@in",
+                "to": "0",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "0",
+                "to": "1",
+                "shape": [
+                  "B",
+                  512,
+                  "H/32",
+                  "W/32"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "1",
+                "to": "2",
+                "shape": [
+                  "B",
+                  512,
+                  "H/32",
+                  "W/32"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "2",
+                "to": "@out",
+                "shape": [
+                  "B",
+                  512,
+                  "H/32",
+                  "W/32"
+                ],
+                "dtype": "f32"
+              }
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "@in",
+            "to": "conv1",
+            "shape": [
+              "B",
+              3,
+              "H",
+              "W"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "conv1",
+            "to": "bn1",
+            "shape": [
+              "B",
+              64,
+              "H/2",
+              "W/2"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "bn1",
+            "to": "relu",
+            "shape": [
+              "B",
+              64,
+              "H/2",
+              "W/2"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "relu",
+            "to": "maxpool",
+            "shape": [
+              "B",
+              64,
+              "H/2",
+              "W/2"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "relu",
+            "to": "@out:stem",
+            "shape": [
+              "B",
+              64,
+              "H/2",
+              "W/2"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "maxpool",
+            "to": "layer1",
+            "shape": [
+              "B",
+              64,
+              "H/4",
+              "W/4"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "layer1",
+            "to": "@out:stage1",
+            "shape": [
+              "B",
+              64,
+              "H/4",
+              "W/4"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "layer1",
+            "to": "layer2",
+            "shape": [
+              "B",
+              64,
+              "H/4",
+              "W/4"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "layer2",
+            "to": "@out:stage2",
+            "shape": [
+              "B",
+              128,
+              "H/8",
+              "W/8"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "layer2",
+            "to": "layer3",
+            "shape": [
+              "B",
+              128,
+              "H/8",
+              "W/8"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "layer3",
+            "to": "@out:stage3",
+            "shape": [
+              "B",
+              256,
+              "H/16",
+              "W/16"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "layer3",
+            "to": "layer4",
+            "shape": [
+              "B",
+              256,
+              "H/16",
+              "W/16"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "layer4",
+            "to": "@out:stage4",
+            "shape": [
+              "B",
+              512,
+              "H/32",
+              "W/32"
+            ],
+            "dtype": "f32"
+          }
+        ]
+      },
+      {
+        "id": "full",
+        "kind": "double_conv",
+        "label": "Double conv",
+        "summary": "the full resolution branch: what the encoder's stem halves away",
+        "params": {
+          "in_channels": 3,
+          "out_channels": 16
+        },
+        "param_count": 2864,
+        "children": [
+          {
+            "id": "conv1",
+            "kind": "conv2d",
+            "label": "Conv 3×3",
+            "summary": "3→16 channels",
+            "params": {
+              "bias": false,
+              "in_channels": 3,
+              "kernel": 3,
+              "out_channels": 16,
+              "padding": 1,
+              "stride": 1
+            },
+            "param_count": 432
+          },
+          {
+            "id": "norm1",
+            "kind": "batch_norm",
+            "label": "BatchNorm",
+            "params": {
+              "channels": 16
+            },
+            "param_count": 64
+          },
+          {
+            "id": "relu1",
+            "kind": "relu",
+            "label": "ReLU",
+            "param_count": 0
+          },
+          {
+            "id": "conv2",
+            "kind": "conv2d",
+            "label": "Conv 3×3",
+            "summary": "16→16 channels",
+            "params": {
+              "bias": false,
+              "in_channels": 16,
+              "kernel": 3,
+              "out_channels": 16,
+              "padding": 1,
+              "stride": 1
+            },
+            "param_count": 2304
+          },
+          {
+            "id": "norm2",
+            "kind": "batch_norm",
+            "label": "BatchNorm",
+            "params": {
+              "channels": 16
+            },
+            "param_count": 64
+          },
+          {
+            "id": "relu2",
+            "kind": "relu",
+            "label": "ReLU",
+            "param_count": 0
+          }
+        ],
+        "edges": [
+          {
+            "from": "@in",
+            "to": "conv1",
+            "shape": [
+              "B",
+              3,
+              "H",
+              "W"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "conv1",
+            "to": "norm1",
+            "shape": [
+              "B",
+              16,
+              "H",
+              "W"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "norm1",
+            "to": "relu1",
+            "shape": [
+              "B",
+              16,
+              "H",
+              "W"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "relu1",
+            "to": "conv2",
+            "shape": [
+              "B",
+              16,
+              "H",
+              "W"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "conv2",
+            "to": "norm2",
+            "shape": [
+              "B",
+              16,
+              "H",
+              "W"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "norm2",
+            "to": "relu2",
+            "shape": [
+              "B",
+              16,
+              "H",
+              "W"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "relu2",
+            "to": "@out",
+            "shape": [
+              "B",
+              16,
+              "H",
+              "W"
+            ],
+            "dtype": "f32"
+          }
+        ]
+      },
+      {
+        "id": "decoder",
+        "kind": "group",
+        "label": "Decoder",
+        "summary": "5 × (double the picture, join the encoder's stage at that size, convolve)",
+        "params": {
+          "levels": 5
+        },
+        "param_count": 3069040,
+        "children": [
+          {
+            "id": "up0",
+            "kind": "up_block",
+            "label": "Up block",
+            "summary": "double the picture, join the skip connection, convolve",
+            "params": {
+              "in_channels": 512,
+              "out_channels": 256
+            },
+            "param_count": 2296064,
+            "children": [
+              {
+                "id": "upsample",
+                "kind": "conv_transpose2d",
+                "label": "ConvTranspose 2×2",
+                "summary": "doubles height and width, 512→256",
+                "params": {
+                  "in_channels": 512,
+                  "kernel": 2,
+                  "out_channels": 256,
+                  "stride": 2
+                },
+                "param_count": 524544
+              },
+              {
+                "id": "concat",
+                "kind": "concat",
+                "label": "Concat",
+                "summary": "skip connection beside the doubled picture",
+                "params": {
+                  "axis": 1
+                },
+                "param_count": 0
+              },
+              {
+                "id": "conv",
+                "kind": "double_conv",
+                "label": "Double conv",
+                "summary": "2 × (conv 3×3, batch norm, ReLU), 512→256",
+                "params": {
+                  "in_channels": 512,
+                  "out_channels": 256
+                },
+                "param_count": 1771520,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "512→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 512,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 1179648
+                  },
+                  {
+                    "id": "norm1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→256 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 256,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 589824
+                  },
+                  {
+                    "id": "norm2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 256
+                    },
+                    "param_count": 1024
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      512,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "norm1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "norm1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "norm2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "norm2",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/16",
+                      "W/16"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "from": "@in:x",
+                "to": "upsample",
+                "shape": [
+                  "B",
+                  512,
+                  "H/32",
+                  "W/32"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "upsample",
+                "to": "concat:x",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "@in:skip",
+                "to": "concat:skip",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "concat",
+                "to": "conv",
+                "shape": [
+                  "B",
+                  512,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "conv",
+                "to": "@out",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              }
+            ]
+          },
+          {
+            "id": "up1",
+            "kind": "up_block",
+            "label": "Up block",
+            "summary": "double the picture, join the skip connection, convolve",
+            "params": {
+              "in_channels": 256,
+              "out_channels": 128
+            },
+            "param_count": 574592,
+            "children": [
+              {
+                "id": "upsample",
+                "kind": "conv_transpose2d",
+                "label": "ConvTranspose 2×2",
+                "summary": "doubles height and width, 256→128",
+                "params": {
+                  "in_channels": 256,
+                  "kernel": 2,
+                  "out_channels": 128,
+                  "stride": 2
+                },
+                "param_count": 131200
+              },
+              {
+                "id": "concat",
+                "kind": "concat",
+                "label": "Concat",
+                "summary": "skip connection beside the doubled picture",
+                "params": {
+                  "axis": 1
+                },
+                "param_count": 0
+              },
+              {
+                "id": "conv",
+                "kind": "double_conv",
+                "label": "Double conv",
+                "summary": "2 × (conv 3×3, batch norm, ReLU), 256→128",
+                "params": {
+                  "in_channels": 256,
+                  "out_channels": 128
+                },
+                "param_count": 443392,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "256→128 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 256,
+                      "kernel": 3,
+                      "out_channels": 128,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 294912
+                  },
+                  {
+                    "id": "norm1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 128
+                    },
+                    "param_count": 512
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "128→128 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 128,
+                      "kernel": 3,
+                      "out_channels": 128,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 147456
+                  },
+                  {
+                    "id": "norm2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 128
+                    },
+                    "param_count": 512
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      256,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "norm1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "norm1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "norm2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "norm2",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/8",
+                      "W/8"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "from": "@in:x",
+                "to": "upsample",
+                "shape": [
+                  "B",
+                  256,
+                  "H/16",
+                  "W/16"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "upsample",
+                "to": "concat:x",
+                "shape": [
+                  "B",
+                  128,
+                  "H/8",
+                  "W/8"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "@in:skip",
+                "to": "concat:skip",
+                "shape": [
+                  "B",
+                  128,
+                  "H/8",
+                  "W/8"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "concat",
+                "to": "conv",
+                "shape": [
+                  "B",
+                  256,
+                  "H/8",
+                  "W/8"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "conv",
+                "to": "@out",
+                "shape": [
+                  "B",
+                  128,
+                  "H/8",
+                  "W/8"
+                ],
+                "dtype": "f32"
+              }
+            ]
+          },
+          {
+            "id": "up2",
+            "kind": "up_block",
+            "label": "Up block",
+            "summary": "double the picture, join the skip connection, convolve",
+            "params": {
+              "in_channels": 128,
+              "out_channels": 64
+            },
+            "param_count": 143936,
+            "children": [
+              {
+                "id": "upsample",
+                "kind": "conv_transpose2d",
+                "label": "ConvTranspose 2×2",
+                "summary": "doubles height and width, 128→64",
+                "params": {
+                  "in_channels": 128,
+                  "kernel": 2,
+                  "out_channels": 64,
+                  "stride": 2
+                },
+                "param_count": 32832
+              },
+              {
+                "id": "concat",
+                "kind": "concat",
+                "label": "Concat",
+                "summary": "skip connection beside the doubled picture",
+                "params": {
+                  "axis": 1
+                },
+                "param_count": 0
+              },
+              {
+                "id": "conv",
+                "kind": "double_conv",
+                "label": "Double conv",
+                "summary": "2 × (conv 3×3, batch norm, ReLU), 128→64",
+                "params": {
+                  "in_channels": 128,
+                  "out_channels": 64
+                },
+                "param_count": 111104,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "128→64 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 128,
+                      "kernel": 3,
+                      "out_channels": 64,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 73728
+                  },
+                  {
+                    "id": "norm1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 64
+                    },
+                    "param_count": 256
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "64→64 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 64,
+                      "kernel": 3,
+                      "out_channels": 64,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 36864
+                  },
+                  {
+                    "id": "norm2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 64
+                    },
+                    "param_count": 256
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      128,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "norm1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "norm1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "norm2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "norm2",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      64,
+                      "H/4",
+                      "W/4"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "from": "@in:x",
+                "to": "upsample",
+                "shape": [
+                  "B",
+                  128,
+                  "H/8",
+                  "W/8"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "upsample",
+                "to": "concat:x",
+                "shape": [
+                  "B",
+                  64,
+                  "H/4",
+                  "W/4"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "@in:skip",
+                "to": "concat:skip",
+                "shape": [
+                  "B",
+                  64,
+                  "H/4",
+                  "W/4"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "concat",
+                "to": "conv",
+                "shape": [
+                  "B",
+                  128,
+                  "H/4",
+                  "W/4"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "conv",
+                "to": "@out",
+                "shape": [
+                  "B",
+                  64,
+                  "H/4",
+                  "W/4"
+                ],
+                "dtype": "f32"
+              }
+            ]
+          },
+          {
+            "id": "up3",
+            "kind": "up_block",
+            "label": "Up block",
+            "summary": "double the picture, join the skip connection, convolve",
+            "params": {
+              "in_channels": 64,
+              "out_channels": 32
+            },
+            "param_count": 45344,
+            "children": [
+              {
+                "id": "upsample",
+                "kind": "conv_transpose2d",
+                "label": "ConvTranspose 2×2",
+                "summary": "doubles height and width, 64→32",
+                "params": {
+                  "in_channels": 64,
+                  "kernel": 2,
+                  "out_channels": 32,
+                  "stride": 2
+                },
+                "param_count": 8224
+              },
+              {
+                "id": "concat",
+                "kind": "concat",
+                "label": "Concat",
+                "summary": "skip connection beside the doubled picture",
+                "params": {
+                  "axis": 1
+                },
+                "param_count": 0
+              },
+              {
+                "id": "conv",
+                "kind": "double_conv",
+                "label": "Double conv",
+                "summary": "2 × (conv 3×3, batch norm, ReLU), 96→32",
+                "params": {
+                  "in_channels": 96,
+                  "out_channels": 32
+                },
+                "param_count": 37120,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "96→32 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 96,
+                      "kernel": 3,
+                      "out_channels": 32,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 27648
+                  },
+                  {
+                    "id": "norm1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 32
+                    },
+                    "param_count": 128
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "32→32 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 32,
+                      "kernel": 3,
+                      "out_channels": 32,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 9216
+                  },
+                  {
+                    "id": "norm2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 32
+                    },
+                    "param_count": 128
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      96,
+                      "H/2",
+                      "W/2"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "norm1",
+                    "shape": [
+                      "B",
+                      32,
+                      "H/2",
+                      "W/2"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "norm1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      32,
+                      "H/2",
+                      "W/2"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      32,
+                      "H/2",
+                      "W/2"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "norm2",
+                    "shape": [
+                      "B",
+                      32,
+                      "H/2",
+                      "W/2"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "norm2",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      32,
+                      "H/2",
+                      "W/2"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      32,
+                      "H/2",
+                      "W/2"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "from": "@in:x",
+                "to": "upsample",
+                "shape": [
+                  "B",
+                  64,
+                  "H/4",
+                  "W/4"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "upsample",
+                "to": "concat:x",
+                "shape": [
+                  "B",
+                  32,
+                  "H/2",
+                  "W/2"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "@in:skip",
+                "to": "concat:skip",
+                "shape": [
+                  "B",
+                  64,
+                  "H/2",
+                  "W/2"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "concat",
+                "to": "conv",
+                "shape": [
+                  "B",
+                  96,
+                  "H/2",
+                  "W/2"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "conv",
+                "to": "@out",
+                "shape": [
+                  "B",
+                  32,
+                  "H/2",
+                  "W/2"
+                ],
+                "dtype": "f32"
+              }
+            ]
+          },
+          {
+            "id": "up4",
+            "kind": "up_block",
+            "label": "Up block",
+            "summary": "double the picture, join the skip connection, convolve",
+            "params": {
+              "in_channels": 32,
+              "out_channels": 16
+            },
+            "param_count": 9104,
+            "children": [
+              {
+                "id": "upsample",
+                "kind": "conv_transpose2d",
+                "label": "ConvTranspose 2×2",
+                "summary": "doubles height and width, 32→16",
+                "params": {
+                  "in_channels": 32,
+                  "kernel": 2,
+                  "out_channels": 16,
+                  "stride": 2
+                },
+                "param_count": 2064
+              },
+              {
+                "id": "concat",
+                "kind": "concat",
+                "label": "Concat",
+                "summary": "skip connection beside the doubled picture",
+                "params": {
+                  "axis": 1
+                },
+                "param_count": 0
+              },
+              {
+                "id": "conv",
+                "kind": "double_conv",
+                "label": "Double conv",
+                "summary": "2 × (conv 3×3, batch norm, ReLU), 32→16",
+                "params": {
+                  "in_channels": 32,
+                  "out_channels": 16
+                },
+                "param_count": 7040,
+                "children": [
+                  {
+                    "id": "conv1",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "32→16 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 32,
+                      "kernel": 3,
+                      "out_channels": 16,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 4608
+                  },
+                  {
+                    "id": "norm1",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 16
+                    },
+                    "param_count": 64
+                  },
+                  {
+                    "id": "relu1",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  },
+                  {
+                    "id": "conv2",
+                    "kind": "conv2d",
+                    "label": "Conv 3×3",
+                    "summary": "16→16 channels",
+                    "params": {
+                      "bias": false,
+                      "in_channels": 16,
+                      "kernel": 3,
+                      "out_channels": 16,
+                      "padding": 1,
+                      "stride": 1
+                    },
+                    "param_count": 2304
+                  },
+                  {
+                    "id": "norm2",
+                    "kind": "batch_norm",
+                    "label": "BatchNorm",
+                    "params": {
+                      "channels": 16
+                    },
+                    "param_count": 64
+                  },
+                  {
+                    "id": "relu2",
+                    "kind": "relu",
+                    "label": "ReLU",
+                    "param_count": 0
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "@in",
+                    "to": "conv1",
+                    "shape": [
+                      "B",
+                      32,
+                      "H",
+                      "W"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv1",
+                    "to": "norm1",
+                    "shape": [
+                      "B",
+                      16,
+                      "H",
+                      "W"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "norm1",
+                    "to": "relu1",
+                    "shape": [
+                      "B",
+                      16,
+                      "H",
+                      "W"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu1",
+                    "to": "conv2",
+                    "shape": [
+                      "B",
+                      16,
+                      "H",
+                      "W"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "conv2",
+                    "to": "norm2",
+                    "shape": [
+                      "B",
+                      16,
+                      "H",
+                      "W"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "norm2",
+                    "to": "relu2",
+                    "shape": [
+                      "B",
+                      16,
+                      "H",
+                      "W"
+                    ],
+                    "dtype": "f32"
+                  },
+                  {
+                    "from": "relu2",
+                    "to": "@out",
+                    "shape": [
+                      "B",
+                      16,
+                      "H",
+                      "W"
+                    ],
+                    "dtype": "f32"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "from": "@in:x",
+                "to": "upsample",
+                "shape": [
+                  "B",
+                  32,
+                  "H/2",
+                  "W/2"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "upsample",
+                "to": "concat:x",
+                "shape": [
+                  "B",
+                  16,
+                  "H",
+                  "W"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "@in:skip",
+                "to": "concat:skip",
+                "shape": [
+                  "B",
+                  16,
+                  "H",
+                  "W"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "concat",
+                "to": "conv",
+                "shape": [
+                  "B",
+                  32,
+                  "H",
+                  "W"
+                ],
+                "dtype": "f32"
+              },
+              {
+                "from": "conv",
+                "to": "@out",
+                "shape": [
+                  "B",
+                  16,
+                  "H",
+                  "W"
+                ],
+                "dtype": "f32"
+              }
+            ]
+          }
+        ],
+        "edges": [
+          {
+            "from": "@in:skip3",
+            "to": "up0:skip",
+            "shape": [
+              "B",
+              256,
+              "H/16",
+              "W/16"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "@in:x",
+            "to": "up0:x",
+            "shape": [
+              "B",
+              512,
+              "H/32",
+              "W/32"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "@in:skip2",
+            "to": "up1:skip",
+            "shape": [
+              "B",
+              128,
+              "H/8",
+              "W/8"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "up0",
+            "to": "up1:x",
+            "shape": [
+              "B",
+              256,
+              "H/16",
+              "W/16"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "@in:skip1",
+            "to": "up2:skip",
+            "shape": [
+              "B",
+              64,
+              "H/4",
+              "W/4"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "up1",
+            "to": "up2:x",
+            "shape": [
+              "B",
+              128,
+              "H/8",
+              "W/8"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "@in:skip0",
+            "to": "up3:skip",
+            "shape": [
+              "B",
+              64,
+              "H/2",
+              "W/2"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "up2",
+            "to": "up3:x",
+            "shape": [
+              "B",
+              64,
+              "H/4",
+              "W/4"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "@in:full",
+            "to": "up4:skip",
+            "shape": [
+              "B",
+              16,
+              "H",
+              "W"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "up3",
+            "to": "up4:x",
+            "shape": [
+              "B",
+              32,
+              "H/2",
+              "W/2"
+            ],
+            "dtype": "f32"
+          },
+          {
+            "from": "up4",
+            "to": "@out",
+            "shape": [
+              "B",
+              16,
+              "H",
+              "W"
+            ],
+            "dtype": "f32"
+          }
+        ]
+      },
+      {
+        "id": "head",
+        "kind": "conv2d",
+        "label": "Conv 1×1",
+        "summary": "6 class logits, the background's first",
+        "params": {
+          "bias": true,
+          "in_channels": 16,
+          "kernel": 1,
+          "out_channels": 6,
+          "padding": 0,
+          "stride": 1
+        },
+        "param_count": 102
+      }
+    ],
+    "edges": [
+      {
+        "from": "@in",
+        "to": "encoder",
+        "shape": [
+          "B",
+          3,
+          "H",
+          "W"
+        ],
+        "dtype": "f32"
+      },
+      {
+        "from": "@in",
+        "to": "full",
+        "shape": [
+          "B",
+          3,
+          "H",
+          "W"
+        ],
+        "dtype": "f32"
+      },
+      {
+        "from": "encoder:stage4",
+        "to": "decoder:x",
+        "shape": [
+          "B",
+          512,
+          "H/32",
+          "W/32"
+        ],
+        "dtype": "f32"
+      },
+      {
+        "from": "encoder:stage3",
+        "to": "decoder:skip3",
+        "shape": [
+          "B",
+          256,
+          "H/16",
+          "W/16"
+        ],
+        "dtype": "f32"
+      },
+      {
+        "from": "encoder:stage2",
+        "to": "decoder:skip2",
+        "shape": [
+          "B",
+          128,
+          "H/8",
+          "W/8"
+        ],
+        "dtype": "f32"
+      },
+      {
+        "from": "encoder:stage1",
+        "to": "decoder:skip1",
+        "shape": [
+          "B",
+          64,
+          "H/4",
+          "W/4"
+        ],
+        "dtype": "f32"
+      },
+      {
+        "from": "encoder:stem",
+        "to": "decoder:skip0",
+        "shape": [
+          "B",
+          64,
+          "H/2",
+          "W/2"
+        ],
+        "dtype": "f32"
+      },
+      {
+        "from": "full",
+        "to": "decoder:full",
+        "shape": [
+          "B",
+          16,
+          "H",
+          "W"
+        ],
+        "dtype": "f32"
+      },
+      {
+        "from": "decoder",
+        "to": "head",
+        "shape": [
+          "B",
+          16,
+          "H",
+          "W"
+        ],
+        "dtype": "f32"
+      },
+      {
+        "from": "head",
+        "to": "@out",
+        "shape": [
+          "B",
+          6,
+          "H",
+          "W"
+        ],
+        "dtype": "f32"
+      }
+    ]
+  },
+  "meta": {
+    "generated_at": "2026-12-07T15:37:49Z",
+    "git_commit": "7bc4e74-dirty"
+  }
+}

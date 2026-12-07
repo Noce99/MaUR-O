@@ -1,13 +1,14 @@
 //! Writes down what the networks are, as versions in a folder.
 //!
 //! ```text
-//! mauro net describe [OPTIONS] [unet|tree|all]
+//! mauro net describe [OPTIONS] [unet|tree|resnet-unet|all]
 //! ```
 //!
 //! A network's architecture is declared once, beside its `forward`
 //! ([`maur_o::net::describe`]), and this is what turns that declaration into a
 //! history. The descriptors live in a folder, `networks/` by default, one file
-//! per version (`networks/image_to_omap/tree/0.2.json`) and an `index.json`
+//! per version (`networks/image_to_omap/tree/0.2.json`,
+//! `networks/photo_to_map/resnet_unet/0.1.json`) and an `index.json`
 //! over them ([`maur_o::net::registry`]). A viewer reads the folder; nothing
 //! else does.
 //!
@@ -18,9 +19,11 @@
 //! `0.2`, … — and the old ones are left as they were. `--bump-major` makes it
 //! `1.0`, `2.0`, … instead, for a rewrite.
 //!
-//! The networks are described as `mauro net train` builds them by default, for
-//! the symbol set of the sample datasets
-//! ([`maur_o::net::describe::REFERENCE_CLASSES`]); that is what makes a
+//! The networks are described as `mauro net train` and `mauro net photo
+//! train` build them by default, for the symbol set of the sample datasets
+//! ([`maur_o::net::describe::REFERENCE_CLASSES`]) and the classes a photo
+//! dataset starts from
+//! ([`maur_o::net::describe::REFERENCE_PHOTO_CLASSES`]); that is what makes a
 //! version a statement about the code and not about one run's options.
 //!
 //! `--check` writes nothing and says whether the folder is up to date: that
@@ -50,6 +53,8 @@ enum Which {
     Unet,
     /// The tree of curves.
     Tree,
+    /// The photo network: a U-Net on a ResNet.
+    ResnetUnet,
 }
 
 #[derive(Parser)]
@@ -57,8 +62,8 @@ enum Which {
     name = "describe",
     version,
     about = "Writes the architecture of the networks into a folder of versioned descriptors.\n\n\
-             The descriptor is built from the code, as `net train` builds the network by \
-             default; if it differs from the latest version of that network the next version is \
+             The descriptor is built from the code, as `net train` and `net photo train` build \
+             the network by default; if it differs from the latest version of that network the next version is \
              written, and if not nothing is. --check says whether the folder is up to date \
              without writing anything, and fails if it is not."
 )]
@@ -118,6 +123,7 @@ fn chosen(which: Which) -> Vec<NetDescriptor> {
         Which::All => BLESSED.to_vec(),
         Which::Unet => vec!["unet"],
         Which::Tree => vec!["tree"],
+        Which::ResnetUnet => vec!["resnet_unet"],
     };
     names
         .into_iter()
@@ -153,7 +159,8 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
         if args.model == Which::All {
             return Err((
                 ExitCode::from(1),
-                "Error: --stdout prints one network: name it (unet or tree).".to_string(),
+                "Error: --stdout prints one network: name it (unet, tree or resnet-unet)."
+                    .to_string(),
             ));
         }
         for descriptor in chosen(args.model) {
@@ -177,7 +184,7 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
                     println!(
                         "{name}: the code no longer builds version {version}. Run \
                          `mauro net describe {}` and commit {}.",
-                        descriptor.name,
+                        descriptor.name.replace('_', "-"),
                         args.networks_dir.display()
                     );
                 }
@@ -185,7 +192,7 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
                     stale = true;
                     println!(
                         "{name}: no version yet. Run `mauro net describe {}` and commit {}.",
-                        descriptor.name,
+                        descriptor.name.replace('_', "-"),
                         args.networks_dir.display()
                     );
                 }

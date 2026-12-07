@@ -18,7 +18,10 @@ and adds it to the map as a template. `mauro net` is the machine-learning side:
 it generates a dataset of random maps with pixel labels, trains a U-Net (`burn`)
 to read a rendered map back into its opaque area symbols, and turns what it
 reads into a map again (`src/net/`, `vectorize.rs`; the backend is a Cargo
-feature, `flex` by default, `wgpu` or `cuda` for a GPU). All of these are
+feature, `flex` by default, `wgpu` or `cuda` for a GPU). `mauro net photo
+train` trains its second network, which reads aerial *photos* into the
+classes of a simplified map (`src/net/photo/`: a U-Net on a ResNet
+pretrained on ImageNet). All of these are
 subcommands of the one binary, `mauro`.
 
 This crate is consumed by the o-mnia web app from a vendored copy (via
@@ -65,6 +68,7 @@ Cargo workspace — one crate, one binary (`mauro`) with a subcommand per tool.
 | `mauro net train` | Train a network on such a dataset: a U-Net (`--model unet`, the default) or a tree of curves (`--model tree`, `src/net/tree.rs`, `tree_training.rs`). `--dashboard` for burn's live terminal dashboard (U-Net only); the TUI's job screen replaces it. |
 | `mauro net image-to-map` | Read a picture of a map back into a map with a trained run, and score it by drawing it again. The picture's density comes from `--resolution`, `--dpi`, the scale head or `classes.json`, and a picture outside the densities the run was trained over is resampled to the nearer end of them before it is read. |
 | `mauro net show-batches` | Draw the batches a run would be trained on, from the tensors, to check the labels. |
+| `mauro net photo train` | Train the photo network (`src/net/photo/`) on a dataset of aerial photos and their classes (CluMaIn's frame folders: `foto.jpg`, `classi[-<id>].png`, `metadata.json`, and `classes.json`), split into training and validation **by place**; `--backbone-weights` is a ResNet-18/34 `.safetensors` of ImageNet weights. |
 | `mauro net describe` | Write each network's architecture (`net/describe.rs`) into the versioned `networks/` folder; `--check` is the CI/hook gate. |
 
 `src/bin/mauro/main.rs` is only the dispatcher (the clap `Cli`, one module per
@@ -220,6 +224,23 @@ native-only dependency, so o-mnia's wasm build never sees it). Its
 integration tests (`tests/add_orthophoto.rs`) cover only the offline exit
 paths, so CI never depends on anyone's server.
 
+### Photos → simplified map (`mauro net photo train`)
+
+`src/net/photo/` is a second, self-contained network sharing only the
+task-neutral parts of `src/net/` (`blocks.rs` — `DoubleConv`, `UpBlock`,
+which `unet.rs` re-exports — `describe.rs`, `registry.rs`, `monitor.rs`, and
+the run-folder helpers of `training.rs`). `data.rs` reads the frame folders,
+splits by place (`split_by_place`: squares of ground, frames crossing a
+border dropped), weights classes by median frequency and augments the photos
+(colour, blur, mirror; never rotation, the frames come rotated);
+`resnet.rs` is torchvision's ResNet-18/34 with torchvision's module names, so
+`load_pretrained` reads published `.safetensors` weights by name (only
+`downsample.0/1` is remapped); `unet.rs` is the decoder on it plus a full
+resolution branch; `training.rs` is the weighted cross-entropy, per-class and
+mean IoU metrics, and the run, with the encoder in its own learning-rate group
+(`ModuleLrScheduler::with_group`). Label value 255 is ignored, 0 is the
+background.
+
 ### Benchmark support modules
 
 `archive_info.rs` (reads an archive's `info.txt` back), `progress.rs`
@@ -230,6 +251,8 @@ paths, so CI never depends on anyone's server.
 A network's architecture is *declared* beside its `forward` (`UNetConfig::describe`,
 `TreeNetConfig::describe`, built with `net/describe.rs`'s `Node`/`edge` builder)
 and registered as a versioned JSON in `networks/<scope>/<net>/<version>.json`
+(`image_to_omap/unet`, `image_to_omap/tree`, `photo_to_map/resnet_unet` —
+`PhotoUNetConfig::describe`, which nests `resnet::describe`)
 by `mauro net describe` (`net/registry.rs`); the o-mnia-independent MauNeVi
 visualizer reads that folder and nothing else. **Changing a network's layers,
 widths or tensor shapes means updating its `describe` and running

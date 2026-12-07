@@ -34,6 +34,7 @@ mod net_dataset;
 mod net_describe;
 mod net_grid_to_map;
 mod net_image_to_map;
+mod net_photo_train;
 mod net_show_batches;
 mod net_train;
 mod ortho;
@@ -85,6 +86,14 @@ enum NetCmd {
     Train(net_train::Args),
     ImageToMap(net_image_to_map::Args),
     ShowBatches(net_show_batches::Args),
+    /// Trains a network to read aerial photos into a simplified map.
+    #[command(subcommand)]
+    Photo(NetPhotoCmd),
+}
+
+#[derive(Subcommand)]
+enum NetPhotoCmd {
+    Train(net_photo_train::Args),
 }
 
 #[derive(Subcommand)]
@@ -133,5 +142,6 @@ fn main() -> ExitCode {
         Cmd::Net(NetCmd::Train(args)) => net_train::main(args),
         Cmd::Net(NetCmd::ImageToMap(args)) => net_image_to_map::main(args),
         Cmd::Net(NetCmd::ShowBatches(args)) => net_show_batches::main(args),
+        Cmd::Net(NetCmd::Photo(NetPhotoCmd::Train(args))) => net_photo_train::main(args),
     }
 }

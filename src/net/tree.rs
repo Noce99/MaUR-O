@@ -63,8 +63,8 @@ use burn::tensor::{Device, Int, Tensor, TensorData};
 
 use serde_json::Value;
 
+use crate::net::blocks::{describe_double_conv, DoubleConv, DoubleConvConfig};
 use crate::net::describe::{layer, NetDescriptor, Node};
-use crate::net::unet::{describe_double_conv, DoubleConv, DoubleConvConfig};
 
 /// Halvings of the encoder, as in the U-Net: the picture's side must divide
 /// by `2^LEVELS`.

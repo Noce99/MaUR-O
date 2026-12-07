@@ -18,6 +18,12 @@
 //!             only a run with a points layer writes it
 //! scale_error the same, for how far out the network was about how dense its
 //!             crops were (in %); only a run with a scale head writes it
+//! mean_iou    the same, for the mean over the classes of their IoU (in %);
+//!             only a run which reports it (the photo network's) writes it
+//! class_iou   one line per class per step, `t|v <epoch> <iteration> <IoU>
+//!             <pixels> <class name>`: the IoU of one class (in %), weighted
+//!             by the pixels of its union, which a step without the class
+//!             has none of and does not write
 //! control     what the watcher asks for: `run`, `pause` or `stop`
 //! ```
 //!
@@ -72,6 +78,16 @@ pub const POINT_F1_FILE: &str = "point_f1";
 /// file's own line format. Only a run whose network has a scale head makes
 /// it.
 pub const SCALE_ERROR_FILE: &str = "scale_error";
+/// The file the run's mean IoUs (in %) are appended to, in the losses
+/// file's own line format. Only a run which reports a mean IoU makes it.
+pub const MEAN_IOU_FILE: &str = "mean_iou";
+/// The file the IoU of every class (in %) is appended to, a line per class
+/// and step (see [`ClassIouPoint`]). Only a run which reports an IoU per
+/// class makes it.
+pub const CLASS_IOU_FILE: &str = "class_iou";
+/// The prefix of the name of a metric which is one class's IoU, the class's
+/// name after it.
+pub const CLASS_IOU_PREFIX: &str = "IoU ";
 /// The file the watcher asks things of the run in.
 pub const CONTROL_FILE: &str = "control";
 
@@ -368,6 +384,43 @@ impl LossPoint {
     }
 }
 
+/// One line of the class IoU file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassIouPoint {
+    /// Whether it is a validation step rather than a training one.
+    pub validation: bool,
+    /// The epoch it was taken in.
+    pub epoch: usize,
+    /// The step it was taken at, over the whole run.
+    pub iteration: usize,
+    /// The class's IoU over the step, in %.
+    pub iou: f64,
+    /// How many pixels the class's union had in the step: the IoU's weight.
+    pub pixels: usize,
+    /// The class's name.
+    pub class: String,
+}
+
+impl ClassIouPoint {
+    /// Reads one line of the class IoU file.
+    pub fn parse(line: &str) -> Option<ClassIouPoint> {
+        let mut parts = line.splitn(6, ' ');
+        let validation = match parts.next()? {
+            "t" => false,
+            "v" => true,
+            _ => return None,
+        };
+        Some(ClassIouPoint {
+            validation,
+            epoch: parts.next()?.parse().ok()?,
+            iteration: parts.next()?.parse().ok()?,
+            iou: parts.next()?.parse().ok()?,
+            pixels: parts.next()?.parse().ok()?,
+            class: parts.next().filter(|name| !name.is_empty())?.to_string(),
+        })
+    }
+}
+
 /// The run's side of the job folder.
 #[derive(Clone)]
 pub struct Monitor {
@@ -537,6 +590,8 @@ impl Monitor {
             line_ious: None,
             point_f1s: None,
             scale_errors: None,
+            mean_ious: None,
+            class_ious: None,
             dir: self.dir.clone(),
             validating: false,
             steps: 0,
@@ -545,6 +600,8 @@ impl Monitor {
             line_iou_id: None,
             point_f1_id: None,
             scale_error_id: None,
+            mean_iou_id: None,
+            class_iou_ids: Vec::new(),
         }
     }
 
@@ -623,6 +680,10 @@ pub struct MonitorRenderer {
     point_f1s: Option<fs::File>,
     /// The same, for a run with a scale head.
     scale_errors: Option<fs::File>,
+    /// The same, for a run which reports a mean IoU.
+    mean_ious: Option<fs::File>,
+    /// The same, for a run which reports an IoU per class.
+    class_ious: Option<fs::File>,
     /// Where the job folder is, for opening those files.
     dir: PathBuf,
     validating: bool,
@@ -639,6 +700,10 @@ pub struct MonitorRenderer {
     point_f1_id: Option<MetricId>,
     /// Which metric is the scale error, where there is one.
     scale_error_id: Option<MetricId>,
+    /// Which metric is the mean IoU, where there is one.
+    mean_iou_id: Option<MetricId>,
+    /// Which metrics are the IoUs of single classes, and of which class.
+    class_iou_ids: Vec<(MetricId, String)>,
 }
 
 impl MonitorRenderer {
@@ -648,6 +713,7 @@ impl MonitorRenderer {
         };
         // The epoch's own mean comes through as a final entry; the chart has
         // a point per step and that one would be a second at the same place.
+        let value_entry = value.clone();
         let value = match value {
             NumericEntry::Final(_) => return,
             value => value.current(),
@@ -684,6 +750,40 @@ impl MonitorRenderer {
             let status = self.status.lock().unwrap();
             if let Some(file) = &mut self.scale_errors {
                 writeln!(file, "{kind} {} {} {value}", status.epoch, status.iteration).ok();
+            }
+            return;
+        }
+        if self.mean_iou_id.as_ref() == Some(&entry.metric_id) {
+            let kind = if self.validating { 'v' } else { 't' };
+            let status = self.status.lock().unwrap();
+            if let Some(file) = &mut self.mean_ious {
+                writeln!(file, "{kind} {} {} {value}", status.epoch, status.iteration).ok();
+            }
+            return;
+        }
+        if let Some((_, class)) = self
+            .class_iou_ids
+            .iter()
+            .find(|(id, _)| *id == entry.metric_id)
+        {
+            // A class's IoU over a step is weighted by its union's pixels,
+            // which a step without the class has none of.
+            let pixels = match value_entry {
+                NumericEntry::Aggregated { count, .. } => count,
+                _ => 1,
+            };
+            if pixels == 0 {
+                return;
+            }
+            let kind = if self.validating { 'v' } else { 't' };
+            let status = self.status.lock().unwrap();
+            if let Some(file) = &mut self.class_ious {
+                writeln!(
+                    file,
+                    "{kind} {} {} {value} {pixels} {class}",
+                    status.epoch, status.iteration
+                )
+                .ok();
             }
             return;
         }
@@ -804,6 +904,24 @@ impl MetricsRenderer for MonitorRenderer {
                 .append(true)
                 .open(self.dir.join(SCALE_ERROR_FILE))
                 .ok();
+        } else if definition.name.as_str() == "Mean IoU" {
+            self.mean_iou_id = Some(definition.metric_id);
+            self.mean_ious = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.dir.join(MEAN_IOU_FILE))
+                .ok();
+        } else if let Some(class) = definition.name.strip_prefix(CLASS_IOU_PREFIX) {
+            if self.class_ious.is_none() {
+                self.class_ious = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(self.dir.join(CLASS_IOU_FILE))
+                    .ok();
+            }
+            // A name is one line's end, so a line break cannot be in it.
+            let class = class.replace(['\n', '\r'], " ");
+            self.class_iou_ids.push((definition.metric_id, class));
         }
     }
 }
@@ -860,6 +978,16 @@ mod tests {
         assert_eq!(Control::read(dir.path()), Control::Run);
         Control::Pause.send(dir.path()).unwrap();
         assert_eq!(Control::read(dir.path()), Control::Pause);
+    }
+
+    #[test]
+    fn a_class_iou_line_keeps_a_name_with_spaces() {
+        let point = ClassIouPoint::parse("v 3 120 41.5 2048 open land").unwrap();
+        assert!(point.validation && point.epoch == 3 && point.iteration == 120);
+        assert_eq!((point.iou, point.pixels), (41.5, 2048));
+        assert_eq!(point.class, "open land");
+        assert_eq!(ClassIouPoint::parse("v 3 120 41.5 2048"), None);
+        assert_eq!(ClassIouPoint::parse("v 3 120 41.5 2048 "), None);
     }
 
     #[test]

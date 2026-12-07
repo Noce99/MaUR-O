@@ -152,6 +152,7 @@ comment:
 | `bin/mauro/net_dataset.rs` | `mauro net dataset`: generates a dataset of random maps with their images and labels. |
 | `bin/mauro/net_grid_to_map.rs` | `mauro net grid-to-map`: turns a label grid back into a map. |
 | `bin/mauro/net_train.rs` | `mauro net train`: trains the U-Net, or with `--model tree` the tree network (`net/tree.rs`, `net/tree_training.rs`). |
+| `bin/mauro/net_photo_train.rs` | `mauro net photo train`: trains the photo network, a U-Net on a pretrained ResNet (`net/photo/`), on a dataset of aerial photos and their classes. |
 | `bin/mauro/net_image_to_map.rs` | `mauro net image-to-map`: reads a picture back into a map. |
 | `bin/mauro/net_show_batches.rs` | `mauro net show-batches`: draws the batches a run is trained on. |
 | `bin/mauro/net_describe.rs` | `mauro net describe`: writes the networks' architectures (`net/describe.rs`) into the versioned `networks/` folder (`net/registry.rs`), or with `--check` says whether it is up to date. |

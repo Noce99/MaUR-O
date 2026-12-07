@@ -35,6 +35,10 @@
 //!   a versioned JSON — blocks, the shape of every tensor between them, the
 //!   weights each holds — for a viewer to read, and `mauro net describe` keeps
 //!   the history (`networks/`) up to date;
+//! * [`blocks`] are the blocks the U-Nets here are built of, shared between
+//!   them: the double convolution, and the decoder's step back up;
+//! * [`photo`] is a network for another question: an aerial photo, read into
+//!   the classes of a simplified map, by a U-Net on a pretrained ResNet;
 //! * [`image_valid`] is that put to work while a run is still going: every
 //!   epoch reads a few of the dataset's pictures back into maps and draws
 //!   them beside the originals, so that a run shows its work rather than only
@@ -48,10 +52,12 @@
 //! any GPU with a Vulkan, Metal or DX12 driver; `--features cuda` for an
 //! NVIDIA one. The `train` binary is built against whichever is on.
 
+pub mod blocks;
 pub mod data;
 pub mod describe;
 pub mod image_valid;
 pub mod monitor;
+pub mod photo;
 pub mod predict;
 pub mod registry;
 pub mod training;

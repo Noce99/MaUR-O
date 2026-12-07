@@ -163,6 +163,9 @@
 //! `mauro net image-to-map` tools are built on, and the backend it is built against —
 //! pure Rust by default, `--features wgpu` or `--features cuda` otherwise —
 //! is a Cargo feature, since burn takes its backend as a type parameter.
+//! [`net::photo`] is its other network, which reads aerial photos rather than
+//! drawings: a U-Net on a ResNet pretrained on ImageNet, answering a class of
+//! a simplified map for every pixel, behind `mauro net photo train`.
 
 // Every public item carries a doc comment; this keeps it that way.
 #![warn(missing_docs)]

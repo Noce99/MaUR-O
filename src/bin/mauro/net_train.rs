@@ -548,7 +548,7 @@ pub fn main(args: Args) -> ExitCode {
 /// say — has reported nothing to whoever is watching it, which would see a
 /// job gone silent rather than one which failed: it is told so here. A run
 /// which got as far as reporting has said how it ended itself.
-fn report_refusal(message: &str) {
+pub(crate) fn report_refusal(message: &str) {
     let Some(dir) = std::env::var_os(maur_o::net::monitor::JOB_DIR_ENV) else {
         return;
     };
@@ -609,4 +609,4 @@ mod backend {
 }
 
 pub use backend::ON_GPU;
-use backend::{device, BACKEND};
+pub(crate) use backend::{device, BACKEND};

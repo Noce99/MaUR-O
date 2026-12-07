@@ -64,6 +64,7 @@ together.
   - [New crops every epoch, and early stopping](#new-crops-every-epoch-and-early-stopping)
   - [`mauro net show-batches`](#mauro-net-show-batches)
   - [`mauro net describe`](#mauro-net-describe)
+- [Reading aerial photos: `mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train)
 - [Using it as a library](#using-it-as-a-library)
 - [Development](#development)
 - [Implementation Details](#implementation-details)
@@ -108,6 +109,7 @@ tool:
 | [`mauro net grid-to-map`](#mauro-net-grid-to-map) | Turns a grid of per-pixel classes back into a map. |
 | [`mauro net image-to-map`](#mauro-net-image-to-map) | Reads a map back from its image with the trained net. |
 | `mauro net train` | Trains the net: see [Reading a map back](#reading-a-map-back-the-net-module). |
+| [`mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train) | Trains a network to read aerial photos into a simplified map. |
 | [`mauro net show-batches`](#mauro-net-show-batches) | Shows the batches the net is trained on. |
 | [`mauro net describe`](#mauro-net-describe) | Writes the networks' architectures into a folder of versioned descriptors. |
 
@@ -1630,7 +1632,7 @@ does, so a declaration cannot drift from the network it describes.
 
 ```bash
 cargo run --release -- net describe            # every network
-cargo run --release -- net describe tree       # one
+cargo run --release -- net describe tree       # one (unet, tree or resnet-unet)
 cargo run --release -- net describe --check    # write nothing: is the folder up to date?
 cargo run --release -- net describe tree --stdout
 ```
@@ -1639,13 +1641,15 @@ The descriptors are kept in `networks/`, tracked in git:
 
 ```text
 networks/
-  index.json                     every network and its versions
-  image_to_omap/tree/0.1.json    one file per version
+  index.json                           every network and its versions
+  image_to_omap/tree/0.1.json          one file per version
   image_to_omap/unet/0.1.json
+  photo_to_map/resnet_unet/0.1.json    the photo network
 ```
 
 A network is described as `mauro net train` builds it by default, for the
-eleven classes of the sample symbol set. **If the architecture is the same as
+eleven classes of the sample symbol set, and the photo network as `mauro net
+photo train` builds it by default (ResNet-34), for six classes. **If the architecture is the same as
 the latest version's, nothing is written; if it differs, the next version is**
 (`0.1`, `0.2`, …, or `1.0` with `--bump-major`) and the older ones stay as
 they were. Sameness is a hash of the architecture alone, so a version is not
@@ -1660,6 +1664,93 @@ with the change. The folder is what a viewer reads: it has no other copy.
 Exit codes: 0 success (with `--check`, everything is up to date), 1 usage
 error, 2 the folder could not be read or written, 3 `--check` found it out of
 date or altered.
+
+## Reading aerial photos: `mauro net photo train`
+
+The `net` module's other network reads a *photo* instead of a drawing: an
+aerial photo of the ground, read pixel by pixel into the few classes of a
+simplified map — buildings, water, paved ground, open land, … — or none of
+them (the background). It lives in [`net::photo`](src/net/photo/mod.rs) and
+is a U-Net whose encoder is a ResNet (34 layers by default, or 18) trained on
+ImageNet, so it starts out knowing what edges and textures are; the decoder
+is the U-Net's own, joined to each stage of the encoder, with a small full
+resolution branch beside it for what the encoder's first two halvings lose
+(footpaths and streams are a few pixels wide at half a metre a pixel).
+
+The dataset is a folder of frames, a folder each, as CluMaIn's dataset job
+writes them:
+
+```text
+photos/
+  classes.json            what each class is: {"index": 1, "name": "buildings", "color": "#808080"}, …
+  00001/
+    foto.jpg              the photo
+    classi.png            one byte a pixel: 0 the background, 1… the classes, 255 a pixel to ignore
+    metadata.json         where the frame is: center.utm.{easting,northing,epsg}, side_m
+  00002/
+  …
+```
+
+A frame may keep the classes of several sets of classes side by side as
+`classi-<id>.png`: `--labels <id>` picks one (and is needed only when there
+is more than one). A folder with no `classes.json` takes one with
+`--classes <file>`, or numbers its classes. A folder still being written is
+read as far as it is finished.
+
+```bash
+# The ImageNet weights the encoder starts from, once.
+curl -L -o resnet34.safetensors \
+    https://huggingface.co/timm/resnet34.a1_in1k/resolve/main/model.safetensors
+
+cargo run --release --features cuda -- net photo train \
+    --backbone-weights resnet34.safetensors photos trainings
+```
+
+Any ResNet-18 or ResNet-34 `.safetensors` in torchvision's naming loads
+(timm's `resnet34.a1_in1k`, `resnet34.tv_in1k`, `resnet18.a1_in1k`, …); a
+file of the wrong depth is refused, naming what is missing. Without
+`--backbone-weights` the encoder starts from random weights, which trains
+and reads photos far worse.
+
+**The split is by place.** The frames of a dataset are drawn at random over
+the same ground and overlap, so a random half of them would validate on
+ground the run trained on. The ground is cut into squares of `--split-block`
+metres (2000 by default), whole squares go to validation until it holds
+`--valid-share` of the frames (15%), and a frame whose ground reaches into a
+square of the other half is left out of both. The run says how many squares,
+frames and left-out frames that came to; `--seed` picks the squares.
+
+**The loss** is a cross-entropy with each class weighted by median frequency
+balancing over the training half (a class as common as the median weighs 1,
+one ten times rarer 10, clamped to [0.1, 10]), the pixels to ignore weighing
+nothing. Every epoch reports the loss, the pixel accuracy, the **mean IoU**
+and the **IoU of every class** (`IoU buildings`, …), each over the whole
+epoch, for both halves.
+
+**The learning rates:** the decoder's peaks at `--learning-rate`, the
+encoder's at `--encoder-lr-share` of it (a tenth), both warmed up and
+annealed down a cosine, with AdamW and `--weight-decay`.
+
+**The training photos are varied** so the network does not learn one camera
+and one day: brightness, contrast and saturation by up to `--color-jitter`
+either way, a Gaussian blur with a chance of `--blur-chance`, and a mirror
+image half the time (`--no-flip` to stop it). The frames are not turned again:
+they were made at random angles. `--crop <pixels>` trains on random squares
+of the frames instead of whole ones (a multiple of 32); validation is always
+on whole frames.
+
+A run folder is laid out as `mauro net train`'s is: `training.json` (with the
+class weights the run used), `architecture.txt`, `classes.json`,
+`checkpoint/`, `train/` and `valid/` with every epoch's metrics,
+`experiment.log`, and `best.bpk`, the epoch with the lowest validation loss.
+The run stops early after `--patience` epochs without a lower one. In the
+terminal interface it runs detached and is watched from the home screen's
+jobs panel, like `mauro net train`; Tab in the job's screen goes from the
+loss to the accuracy, the mean IoU, and the IoU of every class at every
+validation, a line each.
+
+Exit codes: 0 success, 1 usage error, 2 the run could not be started or
+could not finish.
 
 ## Using it as a library
 

@@ -215,7 +215,7 @@ pub const DEFAULT_PATIENCE: usize = 10;
 /// scale: an ordinary step is well under it and is left exactly as it was,
 /// and only the rare step which would have moved the weights out from under
 /// the batch normalization is cut down to it.
-const GRADIENT_NORM: f32 = 1.0;
+pub(crate) const GRADIENT_NORM: f32 = 1.0;
 
 /// How many maps the class balance is counted over before a run starts.
 ///
@@ -515,8 +515,8 @@ fn scalar(tensor: &Tensor<1>) -> Result<f64, TensorReadError> {
 
 /// What [`PixelAccuracyMetric`] is fed.
 pub struct PixelInput {
-    correct: Tensor<1>,
-    pixels: Tensor<1>,
+    pub(crate) correct: Tensor<1>,
+    pub(crate) pixels: Tensor<1>,
 }
 
 /// The share of pixels given the right symbol.
@@ -1632,7 +1632,7 @@ pub const KEPT_CHECKPOINTS: usize = 5;
 /// going, since training normalizes by the batch it is holding and the model
 /// in memory is `f32` throughout; what breaks is every use of the file
 /// afterwards. See the module documentation of [`crate::net::predict`].
-const BEST_WEIGHTS: &str = "best";
+pub(crate) const BEST_WEIGHTS: &str = "best";
 
 /// What burn's once-an-epoch hook does for a U-Net run. burn has one slot for
 /// it — [`SupervisedTraining::early_stopping`] — and three things want it:
@@ -1854,7 +1854,7 @@ pub(crate) fn run_directory(into: &Path, model: &str) -> Result<PathBuf, String>
 /// epochs of a run list in the order they happened rather than in the order
 /// their names sort — `epoch-10` comes before `epoch-2` everywhere a name is
 /// sorted as text, which is a file browser, a shell glob and `ls` alike.
-fn number_epochs(directory: &Path, width: usize) -> Result<(), String> {
+pub(crate) fn number_epochs(directory: &Path, width: usize) -> Result<(), String> {
     let read = |e| format!("cannot read {}: {e}", directory.display());
     for entry in std::fs::read_dir(directory).map_err(read)? {
         let entry = entry.map_err(read)?;
@@ -1887,7 +1887,7 @@ fn number_epochs(directory: &Path, width: usize) -> Result<(), String> {
 /// the run on from there. Written flat they are three files among every other
 /// epoch's, and reading one epoch's state off a folder of thirty is arithmetic
 /// on file names.
-fn group_checkpoints(directory: &Path, width: usize) -> Result<(), String> {
+pub(crate) fn group_checkpoints(directory: &Path, width: usize) -> Result<(), String> {
     let read = |e| format!("cannot read {}: {e}", directory.display());
     for entry in std::fs::read_dir(directory).map_err(read)? {
         let entry = entry.map_err(read)?;
@@ -1935,7 +1935,7 @@ fn group_checkpoints(directory: &Path, width: usize) -> Result<(), String> {
 ///
 /// Must be called before the epoch folders are renumbered — burn reads its own
 /// `epoch-N` names back.
-fn best_epoch(run: &Path) -> Option<usize> {
+pub(crate) fn best_epoch(run: &Path) -> Option<usize> {
     let summary = LearnerSummary::new(run, &[BEST_METRIC]).ok()?;
     let loss = summary
         .metrics
@@ -2442,7 +2442,7 @@ pub fn train(
 /// pass over every kernel it compiles. Warnings and errors from either are
 /// kept, as is everything else (the early-stopping and autotune lines
 /// among them).
-struct QuietFileLogger(PathBuf);
+pub(crate) struct QuietFileLogger(pub(crate) PathBuf);
 
 /// Whether `info` and below from `module` stays out of `experiment.log`:
 /// the per-step lines of burn's epoch loops, `pliron`'s IR dumps, and, as

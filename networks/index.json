@@ -56,6 +56,19 @@
           "git_commit": "4f667f2-dirty"
         }
       ]
+    },
+    {
+      "scope": "photo_to_map",
+      "name": "resnet_unet",
+      "latest": "0.1",
+      "versions": [
+        {
+          "version": "0.1",
+          "hash": "88abcf52e5a5b27a",
+          "generated_at": "2026-12-07T15:37:49Z",
+          "git_commit": "7bc4e74-dirty"
+        }
+      ]
     }
   ]
 }

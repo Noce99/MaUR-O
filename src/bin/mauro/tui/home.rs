@@ -17,8 +17,8 @@ use super::jobs::{self, Health, Job, KINDS};
 use super::screens::{
     benchmark_create::BenchmarkCreate, benchmark_run::BenchmarkRun, dem::Dem, dem_eval::DemEval,
     net_dataset::NetDataset, net_describe::NetDescribe, net_grid_to_map::NetGridToMap,
-    net_image_to_map::NetImageToMap, net_show_batches::NetShowBatches, net_train::NetTrain,
-    ortho::Ortho, osm::Osm, render::Render,
+    net_image_to_map::NetImageToMap, net_photo_train::NetPhotoTrain,
+    net_show_batches::NetShowBatches, net_train::NetTrain, ortho::Ortho, osm::Osm, render::Render,
 };
 use super::Action;
 use maur_o::net::monitor::State;
@@ -34,7 +34,7 @@ struct Entry {
 }
 
 /// The tools in the order the list shows them.
-const TOOLS: [Entry; 13] = [
+const TOOLS: [Entry; 14] = [
     Entry {
         command: "render",
         about: "Render a map to an image (PNG, JPEG, TIFF, BMP) or to SVG",
@@ -84,6 +84,11 @@ const TOOLS: [Entry; 13] = [
         command: "net train",
         about: "Train a network to read a rendered map",
         open: || Box::new(NetTrain::new()),
+    },
+    Entry {
+        command: "net photo train",
+        about: "Train a network to read aerial photos into a simplified map",
+        open: || Box::new(NetPhotoTrain::new()),
     },
     Entry {
         command: "net image-to-map",

@@ -106,6 +106,24 @@ temperature_start = 0.08
 temperature_end = 0.012
 dataset = "dataset/map_to_omap_datasets/almost_issprom_10000"
 
+[net.photo.train]
+trainings = "trainings"
+gpu = 1
+backbone = "resnet34"
+full_channels = 16
+epochs = 30
+batch_size = 8
+learning_rate = 0.0005
+encoder_lr_share = 0.1
+weight_decay = 0.0001
+split_block = 2000
+valid_share = 0.15
+color_jitter = 0.2
+blur_chance = 0.3
+patience = 8
+workers = 4
+seed = 0
+
 [net.image-to-map]
 same_angle = 0.05
 line_threshold = 0.5

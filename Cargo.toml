@@ -65,7 +65,9 @@ geo-svg = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-burn = { version = "0.22", default-features = false, features = ["std", "train", "autodiff", "tui"] }
+# `safetensors` reads the ImageNet weights the photo network's encoder starts
+# from (`net::photo::resnet::load_pretrained`).
+burn = { version = "0.22", default-features = false, features = ["std", "train", "autodiff", "tui", "safetensors"] }
 # What `experiment.log` is written with (`net::training::QuietFileLogger`):
 # burn's own file logger less its line per training step. Already in the
 # build through burn's `train`, at these versions.

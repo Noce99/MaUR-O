@@ -37,8 +37,8 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 use maur_o::net::monitor::{
-    Control, LossPoint, State, Status, ACCURACY_FILE, LINE_IOU_FILE, LOSSES_FILE, POINT_F1_FILE,
-    SCALE_ERROR_FILE,
+    ClassIouPoint, Control, LossPoint, State, Status, ACCURACY_FILE, CLASS_IOU_FILE, LINE_IOU_FILE,
+    LOSSES_FILE, MEAN_IOU_FILE, POINT_F1_FILE, SCALE_ERROR_FILE,
 };
 
 use super::form::{CHANGED_COLOR, DEFAULT_COLOR};
@@ -60,7 +60,39 @@ enum View {
     /// How far out the network was about the density: only a run with a
     /// scale head.
     ScaleError,
+    /// The mean over the classes of their IoU: only a run which reports it.
+    MeanIou,
+    /// The IoU of every class, a line each, at every validation: only a run
+    /// which reports them.
+    ClassIou,
 }
+
+/// The views in the order Tab goes through them.
+const VIEWS: [View; 7] = [
+    View::Loss,
+    View::Accuracy,
+    View::MeanIou,
+    View::ClassIou,
+    View::LineIou,
+    View::PointF1,
+    View::ScaleError,
+];
+
+/// The colours of the classes' lines, taken in turn.
+const CLASS_COLORS: [Color; 12] = [
+    Color::Cyan,
+    Color::Yellow,
+    Color::Green,
+    Color::Magenta,
+    Color::Red,
+    Color::Blue,
+    Color::LightCyan,
+    Color::LightYellow,
+    Color::LightGreen,
+    Color::LightMagenta,
+    Color::LightRed,
+    Color::LightBlue,
+];
 
 impl View {
     /// What the chart is titled, and what it says there is none of yet.
@@ -71,6 +103,8 @@ impl View {
             View::LineIou => "Line IoU (% of the lines found)",
             View::PointF1 => "Point F1 (% of the point symbols found, and found right)",
             View::ScaleError => "Scale error (% out about how dense the picture is)",
+            View::MeanIou => "Mean IoU (% of each class found, averaged over the classes)",
+            View::ClassIou => "IoU by class (% of each class found, at every validation)",
         }
     }
 
@@ -81,6 +115,8 @@ impl View {
             View::LineIou => "line IoU",
             View::PointF1 => "point F1",
             View::ScaleError => "scale error",
+            View::MeanIou => "mean IoU",
+            View::ClassIou => "IoU by class",
         }
     }
 }
@@ -112,6 +148,14 @@ pub struct Watch {
     scale_points: Vec<LossPoint>,
     scale_offset: u64,
     scale_partial: String,
+    /// The mean IoU file's points, where the run reports one.
+    mean_iou_points: Vec<LossPoint>,
+    mean_iou_offset: u64,
+    mean_iou_partial: String,
+    /// The class IoU file's points, where the run reports them.
+    class_iou_points: Vec<ClassIouPoint>,
+    class_iou_offset: u64,
+    class_iou_partial: String,
     /// What the chart shows (Tab).
     view: View,
     /// `s` pressed once, and waiting to be pressed again.
@@ -149,6 +193,12 @@ impl Watch {
             scale_points: Vec::new(),
             scale_offset: 0,
             scale_partial: String::new(),
+            mean_iou_points: Vec::new(),
+            mean_iou_offset: 0,
+            mean_iou_partial: String::new(),
+            class_iou_points: Vec::new(),
+            class_iou_offset: 0,
+            class_iou_partial: String::new(),
             view: View::Loss,
             confirming: false,
             message: None,
@@ -198,9 +248,23 @@ impl Watch {
             &mut self.scale_partial,
             &mut self.scale_points,
         );
+        read_points(
+            &self.job.dir.join(MEAN_IOU_FILE),
+            &mut self.mean_iou_offset,
+            &mut self.mean_iou_partial,
+            &mut self.mean_iou_points,
+        );
+        read_lines(
+            &self.job.dir.join(CLASS_IOU_FILE),
+            &mut self.class_iou_offset,
+            &mut self.class_iou_partial,
+            &mut self.class_iou_points,
+            ClassIouPoint::parse,
+        );
     }
 
-    /// The numbers behind a view.
+    /// The numbers behind a view: none for the IoU by class, whose numbers
+    /// are [`Watch::class_series`].
     fn points_of(&self, view: View) -> &[LossPoint] {
         match view {
             View::Loss => &self.points,
@@ -208,22 +272,59 @@ impl Watch {
             View::LineIou => &self.line_points,
             View::PointF1 => &self.point_f1_points,
             View::ScaleError => &self.scale_points,
+            View::MeanIou => &self.mean_iou_points,
+            View::ClassIou => &[],
         }
     }
 
     /// The views the run has anything for, in the order Tab goes through
     /// them: the loss always, the others once their first number is in.
     fn views(&self) -> Vec<View> {
-        [
-            View::Loss,
-            View::Accuracy,
-            View::LineIou,
-            View::PointF1,
-            View::ScaleError,
-        ]
-        .into_iter()
-        .filter(|&v| v == View::Loss || !self.points_of(v).is_empty())
-        .collect()
+        VIEWS
+            .into_iter()
+            .filter(|&v| match v {
+                View::Loss => true,
+                View::ClassIou => !self.class_iou_points.is_empty(),
+                v => !self.points_of(v).is_empty(),
+            })
+            .collect()
+    }
+
+    /// Every class's IoU at the end of every validation, in the order the
+    /// classes first came: the validation's steps weighted by the pixels of
+    /// the class's union, which is the class's IoU over the whole pass. The
+    /// points are at the step the epoch ended on, as the loss's are.
+    fn class_series(&self) -> Vec<(String, Vec<(f64, f64)>)> {
+        let mut classes: Vec<String> = Vec::new();
+        for point in &self.class_iou_points {
+            if !classes.contains(&point.class) {
+                classes.push(point.class.clone());
+            }
+        }
+        classes
+            .into_iter()
+            .map(|class| {
+                let mut line: Vec<(f64, f64)> = Vec::new();
+                let of_class: Vec<&ClassIouPoint> = self
+                    .class_iou_points
+                    .iter()
+                    .filter(|p| p.validation && p.class == class)
+                    .collect();
+                let epochs = of_class.iter().map(|p| p.epoch).max().unwrap_or(0);
+                for epoch in 1..=epochs {
+                    let (mut sum, mut pixels, mut at) = (0.0, 0usize, 0usize);
+                    for p in of_class.iter().filter(|p| p.epoch == epoch) {
+                        sum += p.iou * p.pixels as f64;
+                        pixels += p.pixels;
+                        at = at.max(p.iteration);
+                    }
+                    if pixels > 0 {
+                        line.push((at as f64, sum / pixels as f64));
+                    }
+                }
+                (class, line)
+            })
+            .collect()
     }
 
     /// The view after the current one.
@@ -455,6 +556,7 @@ impl Watch {
             };
             for view in [
                 View::Accuracy,
+                View::MeanIou,
                 View::LineIou,
                 View::PointF1,
                 View::ScaleError,
@@ -468,6 +570,19 @@ impl Watch {
                         last(points, true)
                     )));
                 }
+            }
+            let latest: Vec<String> = self
+                .class_series()
+                .into_iter()
+                .filter_map(|(class, line)| {
+                    line.last().map(|&(_, iou)| format!("{class} {iou:.1}%"))
+                })
+                .collect();
+            if !latest.is_empty() {
+                lines.push(Line::from(format!(
+                    "IoU by class (valid): {}",
+                    latest.join(" · ")
+                )));
             }
             if let Some(message) = &status.message {
                 lines.push(Line::styled(message.clone(), Style::new().fg(Color::Red)));
@@ -555,6 +670,10 @@ impl Watch {
     }
 
     fn draw_loss(&self, frame: &mut Frame, area: Rect) {
+        if self.view == View::ClassIou {
+            self.draw_class_iou(frame, area);
+            return;
+        }
         let (name, points) = (self.view.name(), self.points_of(self.view));
         let block = Block::bordered().title(format!(" {name} · Tab switches "));
         let inner = block.inner(area);
@@ -637,6 +756,63 @@ impl Watch {
                 Axis::default()
                     .bounds([low, high])
                     .labels([format!("{low:.3}"), format!("{high:.3}")]),
+            );
+        frame.render_widget(chart, area);
+    }
+
+    /// The IoU of every class at every validation, a coloured line each,
+    /// named in the legend.
+    fn draw_class_iou(&self, frame: &mut Frame, area: Rect) {
+        let block = Block::bordered().title(format!(" {} · Tab switches ", self.view.name()));
+        let classes = self.class_series();
+        if classes.iter().all(|(_, line)| line.is_empty()) {
+            frame.render_widget(
+                Paragraph::new(
+                    "No IoU by class yet: it has a point per class at the end of every \
+                     validation.",
+                )
+                .dim()
+                .block(block),
+                area,
+            );
+            return;
+        }
+        let values = classes.iter().flat_map(|(_, line)| line.iter());
+        let low = values.clone().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let high = values
+            .clone()
+            .map(|p| p.1)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let pad = ((high - low) * 0.05).max(0.5);
+        let (low, high) = ((low - pad).max(0.0), (high + pad).min(100.0));
+        let last = values.map(|p| p.0).fold(1.0, f64::max);
+        let datasets: Vec<Dataset> = classes
+            .iter()
+            .zip(CLASS_COLORS.iter().cycle())
+            .map(|((class, line), &color)| {
+                Dataset::default()
+                    .name(class.clone())
+                    .marker(Marker::Braille)
+                    .graph_type(GraphType::Line)
+                    .style(Style::new().fg(color))
+                    .data(line)
+            })
+            .collect();
+        let chart = Chart::new(datasets)
+            .block(block)
+            // The legend is the point of the chart, so it is shown however
+            // much of it it takes.
+            .hidden_legend_constraints((Constraint::Percentage(100), Constraint::Percentage(100)))
+            .x_axis(
+                Axis::default()
+                    .title("step")
+                    .bounds([0.0, last])
+                    .labels(["0".to_string(), format!("{last:.0}")]),
+            )
+            .y_axis(
+                Axis::default()
+                    .bounds([low, high])
+                    .labels([format!("{low:.1}%"), format!("{high:.1}%")]),
             );
         frame.render_widget(chart, area);
     }
@@ -763,7 +939,6 @@ struct Series {
     epoch_ends: Vec<f64>,
 }
 
-/// A bar `fraction` full, with the percentage written in the middle.
 /// Reads what `path` gained since `offset` into `points`, whole lines only
 /// (the job may be midway through writing one).
 fn read_points(
@@ -771,6 +946,17 @@ fn read_points(
     offset: &mut u64,
     partial: &mut String,
     points: &mut Vec<LossPoint>,
+) {
+    read_lines(path, offset, partial, points, LossPoint::parse);
+}
+
+/// [`read_points`] for a file of any kind of line, read by `parse`.
+fn read_lines<T>(
+    path: &std::path::Path,
+    offset: &mut u64,
+    partial: &mut String,
+    points: &mut Vec<T>,
+    parse: fn(&str) -> Option<T>,
 ) {
     let Ok(mut file) = File::open(path) else {
         return;
@@ -786,10 +972,11 @@ fn read_points(
     partial.push_str(&text);
     if let Some(end) = partial.rfind('\n') {
         let whole: String = partial.drain(..=end).collect();
-        points.extend(whole.lines().filter_map(LossPoint::parse));
+        points.extend(whole.lines().filter_map(parse));
     }
 }
 
+/// A bar `fraction` full, with the percentage written in the middle.
 fn bar(fraction: f64, block: Block<'_>, color: Color) -> Gauge<'_> {
     Gauge::default()
         .block(block)
@@ -1085,5 +1272,73 @@ mod tests {
             text.contains("line IoU: train 2.50% · valid 3.50%"),
             "{text}"
         );
+    }
+
+    /// A photo run charts its mean IoU, and its IoU by class with a line
+    /// per class: each validation's steps weighted by the class's pixels.
+    #[test]
+    fn a_photo_run_charts_its_mean_iou_and_every_class() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = Status {
+            state: State::Running,
+            epoch: 2,
+            epochs: 4,
+            ..Status::default()
+        };
+        std::fs::write(dir.path().join("status"), status.to_text()).unwrap();
+        std::fs::write(dir.path().join(MEAN_IOU_FILE), "t 1 1 20.0\nv 1 2 30.0\n").unwrap();
+        std::fs::write(
+            dir.path().join(CLASS_IOU_FILE),
+            "t 1 1 10.0 50 open land\n\
+             v 1 2 40.0 100 open land\n\
+             v 1 2 10.0 300 open land\n\
+             v 1 2 60.0 10 water\n\
+             v 2 4 50.0 10 open land\n",
+        )
+        .unwrap();
+        let mut watch = Watch::new(job_in(dir.path()));
+        watch.gpu = Probe::fixed(Default::default());
+        assert_eq!(
+            watch.views(),
+            [View::Loss, View::MeanIou, View::ClassIou],
+            "no accuracy written, so none offered"
+        );
+        assert_eq!(
+            watch.class_series(),
+            [
+                ("open land".to_string(), vec![(2.0, 17.5), (4.0, 50.0)]),
+                ("water".to_string(), vec![(2.0, 60.0)]),
+            ]
+        );
+
+        watch.view = View::ClassIou;
+        let text = rows(&mut watch, 140, 40).join("\n");
+        assert!(text.contains("IoU by class"), "{text}");
+        assert!(
+            text.contains("open land") && text.contains("water"),
+            "{text}"
+        );
+        assert!(
+            text.contains("mean IoU: train 20.00% · valid 30.00%"),
+            "{text}"
+        );
+        // The panel's line is wrapped where it is too long for it.
+        assert!(text.contains("IoU by class (valid):"), "{text}");
+        assert!(text.contains("open land 50.0%"), "{text}");
+        assert!(text.contains("water 60.0%"), "{text}");
+    }
+
+    /// Before its first validation a photo run has no IoU by class to draw,
+    /// and says so.
+    #[test]
+    fn the_iou_by_class_waits_for_a_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CLASS_IOU_FILE), "t 1 1 10.0 50 water\n").unwrap();
+        let mut watch = Watch::new(job_in(dir.path()));
+        watch.gpu = Probe::fixed(Default::default());
+        assert!(watch.views().contains(&View::ClassIou));
+        watch.view = View::ClassIou;
+        let text = rows(&mut watch, 140, 40).join("\n");
+        assert!(text.contains("No IoU by class yet"), "{text}");
     }
 }
