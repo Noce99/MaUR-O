@@ -39,7 +39,7 @@ impl RunLook {
     fn of(run: &std::path::Path) -> Result<RunLook, String> {
         let text = std::fs::read_to_string(run.join("training.json"))
             .map_err(|_| "No training.json: not a run folder.".to_string())?;
-        let config: PhotoTrainingConfig = serde_json::from_str(&text)
+        let config = PhotoTrainingConfig::from_json(&text)
             .map_err(|_| "Not a run of the photo network (net photo train).".to_string())?;
         let classes_file = run.join(CLASSES_FILE);
         let classes = if classes_file.is_file() {

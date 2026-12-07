@@ -72,7 +72,9 @@ use crate::net::photo::data::{
     PhotoBatch, PhotoBatcher, PhotoClasses, PhotoDataset, CLASSES_FILE,
 };
 use crate::net::photo::resnet::{Backbone, REDUCTIONS};
-use crate::net::photo::unet::{PhotoUNet, PhotoUNetConfig, DEFAULT_FULL_CHANNELS};
+use crate::net::photo::unet::{
+    PhotoUNet, PhotoUNetConfig, DECODER_CHANNELS, DEFAULT_FULL_CHANNELS, FIRST_DECODER_CHANNELS,
+};
 use crate::net::predict::save_weights;
 use crate::net::training::{
     best_epoch, group_checkpoints, number_epochs, run_directory, PixelAccuracyMetric, PixelInput,
@@ -118,6 +120,15 @@ pub struct PhotoTrainingConfig {
     /// The width of the full resolution branch.
     #[config(default = "DEFAULT_FULL_CHANNELS")]
     pub full_channels: usize,
+    /// The widths of the decoder's five steps, deepest first. A run from
+    /// before they were recorded had [`FIRST_DECODER_CHANNELS`] — see
+    /// [`PhotoTrainingConfig::from_json`].
+    #[config(default = "DECODER_CHANNELS")]
+    pub decoder_channels: [usize; 5],
+    /// Whether pyramid pooling sits between the encoder and the decoder; a
+    /// run from before it was recorded had none.
+    #[config(default = true)]
+    pub pyramid: bool,
     /// Which file of a frame holds its classes — see [`LabelChoice`]: the
     /// id of `classi-<id>.png`, or `None` for whichever there is.
     #[config(default = "None")]
@@ -187,6 +198,26 @@ impl PhotoTrainingConfig {
         PhotoUNetConfig::new(self.classes)
             .with_backbone(self.backbone)
             .with_full_channels(self.full_channels)
+            .with_decoder_channels(self.decoder_channels)
+            .with_pyramid(self.pyramid)
+    }
+
+    /// A run's `training.json`, read back. A run written before the decoder
+    /// was widened and given its pyramid pooling names neither, and was
+    /// built as [`FIRST_DECODER_CHANNELS`] without one: that is what it is
+    /// read as, rather than as today's defaults, so its weights still load.
+    pub fn from_json(text: &str) -> Result<PhotoTrainingConfig, serde_json::Error> {
+        let mut value: serde_json::Value = serde_json::from_str(text)?;
+        if let Some(fields) = value.as_object_mut() {
+            if !fields.contains_key("pyramid") && !fields.contains_key("decoder_channels") {
+                fields.insert("pyramid".to_string(), false.into());
+                fields.insert(
+                    "decoder_channels".to_string(),
+                    FIRST_DECODER_CHANNELS.to_vec().into(),
+                );
+            }
+        }
+        serde_json::from_value(value)
     }
 
     /// What is done to the training photos.
@@ -899,6 +930,33 @@ mod tests {
         let mean = MeanIouMetric::mean(&[5.0, 0.0, 2.0], &[10.0, 0.0, 8.0]);
         assert!((mean - 100.0 * (0.5 + 0.25) / 2.0).abs() < 1e-9);
         assert_eq!(MeanIouMetric::mean(&[0.0], &[0.0]), 0.0);
+    }
+
+    /// A run from before the decoder was widened reads back as the network
+    /// it trained, and a run of today's as itself.
+    #[test]
+    fn an_old_run_reads_as_the_network_it_trained() {
+        // A `training.json` as such a run wrote it: today's fields but the
+        // two which came after it.
+        let mut old = serde_json::to_value(
+            PhotoTrainingConfig::new()
+                .with_classes(7)
+                .with_full_channels(16),
+        )
+        .unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.remove("pyramid");
+        fields.remove("decoder_channels");
+        let config = PhotoTrainingConfig::from_json(&old.to_string()).unwrap();
+        assert!(!config.pyramid);
+        assert_eq!(config.decoder_channels, FIRST_DECODER_CHANNELS);
+        assert_eq!(config.full_channels, 16);
+
+        let new = PhotoTrainingConfig::new().with_classes(7);
+        let config = PhotoTrainingConfig::from_json(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert!(config.pyramid);
+        assert_eq!(config.decoder_channels, DECODER_CHANNELS);
+        assert_eq!(config.full_channels, DEFAULT_FULL_CHANNELS);
     }
 
     /// A step's counts are what the pixels say: the right ones, and each

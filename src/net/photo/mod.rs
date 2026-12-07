@@ -36,6 +36,7 @@
 
 pub mod data;
 pub mod predict;
+pub mod pyramid;
 pub mod resnet;
 pub mod training;
 pub mod unet;

@@ -17,9 +17,16 @@
 //! decoder joins as its skip connection, the way the stem's output is joined
 //! by the step before it.
 //!
+//! Between the encoder's deepest stage and the decoder sits a **pyramid
+//! pooling** block ([`crate::net::photo::pyramid`]), which lays what the
+//! whole frame, its halves, thirds and sixths look like beside every pixel
+//! of the stage: the classes hardest to tell apart (open land and private
+//! ground, kinds of vegetation) are told apart by their surroundings.
+//!
 //! ```text
 //!   photo ─┬─ stem (H/2) ─ stage1 (H/4) ─ stage2 (H/8) ─ stage3 (H/16) ─ stage4 (H/32)
 //!          │     │            │             │              │               │
+//!          │     │            │             │              │            pyramid
 //!          │     │            │             │              └── up0 ◄───────┘
 //!          │     │            │             └───────────────── up1
 //!          │     │            └─────────────────────────────── up2
@@ -53,6 +60,7 @@ use crate::net::blocks::{
     UpBlockConfig,
 };
 use crate::net::describe::{halved, layer, NetDescriptor, Node};
+use crate::net::photo::pyramid::{PyramidPooling, PyramidPoolingConfig};
 use crate::net::photo::resnet::{
     self, load_pretrained, Backbone, ResNet, ResNetConfig, REDUCTIONS, STAGE_CHANNELS,
     STEM_CHANNELS,
@@ -60,13 +68,17 @@ use crate::net::photo::resnet::{
 
 /// The widths of the decoder's five steps, deepest first: from the bottom
 /// (a thirty-second of the photo) to full size. Halving at every step, as
-/// the encoder doubles, and down to sixteen at full size, where there are
-/// the most pixels and least is left to decide.
-pub const DECODER_CHANNELS: [usize; 5] = [256, 128, 64, 32, 16];
+/// the encoder doubles, and down to thirty-two at full size, where there
+/// are the most pixels and least is left to decide.
+pub const DECODER_CHANNELS: [usize; 5] = [512, 256, 128, 64, 32];
+
+/// The widths the decoder had before they were doubled, and no pyramid
+/// pooling: what a run whose `training.json` names neither was built as.
+pub const FIRST_DECODER_CHANNELS: [usize; 5] = [256, 128, 64, 32, 16];
 
 /// The default width of the full resolution branch: as wide as the last
 /// step of the decoder, which is what [`UpBlock`] joins it to.
-pub const DEFAULT_FULL_CHANNELS: usize = 16;
+pub const DEFAULT_FULL_CHANNELS: usize = 32;
 
 /// The scope the network is registered under (see [`crate::net::registry`]).
 pub const SCOPE: &str = "photo_to_map";
@@ -86,9 +98,25 @@ pub struct PhotoUNetConfig {
     /// The width of the full resolution branch.
     #[config(default = "DEFAULT_FULL_CHANNELS")]
     pub full_channels: usize,
+    /// The widths of the decoder's five steps, deepest first.
+    #[config(default = "DECODER_CHANNELS")]
+    pub decoder_channels: [usize; 5],
+    /// Whether pyramid pooling sits between the encoder and the decoder.
+    #[config(default = true)]
+    pub pyramid: bool,
 }
 
 impl PhotoUNetConfig {
+    /// The width of the decoder's last step, which the head reads.
+    fn last_channels(&self) -> usize {
+        self.decoder_channels[4]
+    }
+
+    /// The pyramid pooling on the encoder's deepest stage.
+    fn pyramid_config(&self) -> PyramidPoolingConfig {
+        PyramidPoolingConfig::new(STAGE_CHANNELS[3])
+    }
+
     /// What each step of the decoder takes from below, joins, and makes:
     /// `(in, skip, out)`, deepest first.
     fn steps(&self) -> [(usize, usize, usize); 5] {
@@ -101,7 +129,7 @@ impl PhotoUNetConfig {
         ];
         let mut from = STAGE_CHANNELS[3];
         let mut steps = [(0, 0, 0); 5];
-        for (step, (&skip, &to)) in skips.iter().zip(DECODER_CHANNELS.iter()).enumerate() {
+        for (step, (&skip, &to)) in skips.iter().zip(self.decoder_channels.iter()).enumerate() {
             steps[step] = (from, skip, to);
             from = to;
         }
@@ -112,6 +140,7 @@ impl PhotoUNetConfig {
     pub fn init(&self, device: &Device) -> PhotoUNet {
         PhotoUNet {
             encoder: ResNetConfig::new(self.backbone).init(device),
+            pyramid: self.pyramid.then(|| self.pyramid_config().init(device)),
             full: DoubleConvConfig::new(3, self.full_channels).init(device),
             up: self
                 .steps()
@@ -122,7 +151,7 @@ impl PhotoUNetConfig {
                         .init(device)
                 })
                 .collect(),
-            head: Conv2dConfig::new([DECODER_CHANNELS[4], self.classes], [1, 1]).init(device),
+            head: Conv2dConfig::new([self.last_channels(), self.classes], [1, 1]).init(device),
             classes: self.classes,
         }
     }
@@ -183,7 +212,7 @@ impl PhotoUNetConfig {
                 )
             };
         }
-        decoder = decoder.edge("up4", "@out", &refs(&shape(DECODER_CHANNELS[4], 0)));
+        decoder = decoder.edge("up4", "@out", &refs(&shape(self.last_channels(), 0)));
 
         let mut root = Node::new("photo_unet", "model", "ResNet U-Net")
             .summary("reads an aerial photo, pixel by pixel, into the classes of a simplified map")
@@ -194,17 +223,22 @@ impl PhotoUNetConfig {
             )
             .child(decoder)
             .child(
-                layer::conv2d("head", DECODER_CHANNELS[4], self.classes, 1, true).summary(
+                layer::conv2d("head", self.last_channels(), self.classes, 1, true).summary(
                     &format!("{} class logits, the background's first", self.classes),
                 ),
             )
             .edge("@in", "encoder", &refs(&shape(3, 0)))
-            .edge("@in", "full", &refs(&shape(3, 0)))
-            .edge(
-                "encoder:stage4",
-                "decoder:x",
-                &refs(&shape(STAGE_CHANNELS[3], REDUCTIONS)),
-            );
+            .edge("@in", "full", &refs(&shape(3, 0)));
+        let deepest_shape = shape(STAGE_CHANNELS[3], REDUCTIONS);
+        let deepest = refs(&deepest_shape);
+        root = if self.pyramid {
+            let (h, w) = (halved("H", REDUCTIONS), halved("W", REDUCTIONS));
+            root.child(self.pyramid_config().describe("pyramid", &h, &w))
+                .edge("encoder:stage4", "pyramid", &deepest)
+                .edge("pyramid", "decoder:x", &deepest)
+        } else {
+            root.edge("encoder:stage4", "decoder:x", &deepest)
+        };
         for (stage, port) in [(3usize, "skip3"), (2, "skip2"), (1, "skip1")] {
             root = root.edge(
                 &format!("encoder:stage{stage}"),
@@ -219,13 +253,18 @@ impl PhotoUNetConfig {
                 &refs(&shape(STEM_CHANNELS, 1)),
             )
             .edge("full", "decoder:full", &refs(&shape(self.full_channels, 0)))
-            .edge("decoder", "head", &refs(&shape(DECODER_CHANNELS[4], 0)))
+            .edge("decoder", "head", &refs(&shape(self.last_channels(), 0)))
             .edge("head", "@out", &refs(&shape(self.classes, 0)));
 
         let mut config = BTreeMap::new();
         config.insert("classes".to_string(), Value::from(self.classes));
         config.insert("backbone".to_string(), Value::from(self.backbone.name()));
         config.insert("full_channels".to_string(), Value::from(self.full_channels));
+        config.insert(
+            "decoder_channels".to_string(),
+            Value::from(self.decoder_channels.to_vec()),
+        );
+        config.insert("pyramid".to_string(), Value::from(self.pyramid));
         NetDescriptor::new(SCOPE, NAME, config, root)
     }
 }
@@ -235,6 +274,8 @@ impl PhotoUNetConfig {
 pub struct PhotoUNet {
     /// The pretrained encoder.
     pub(crate) encoder: ResNet,
+    /// The pyramid pooling on its deepest stage, where there is one.
+    pyramid: Option<PyramidPooling>,
     /// The full resolution branch.
     full: DoubleConv,
     /// The decoder, deepest first.
@@ -298,6 +339,10 @@ impl PhotoUNet {
             ("skip0", features.stem),
             ("full", full),
         ];
+        let stage4 = match &self.pyramid {
+            Some(pyramid) => pyramid.forward_tapped(stage4, "photo_unet/pyramid", tap),
+            None => stage4,
+        };
         tap("photo_unet/decoder@in:x", &stage4.dims());
         let mut x = stage4;
         for (step, (block, (port, skip))) in self.up.iter().zip(skips).enumerate() {
@@ -333,8 +378,17 @@ mod tests {
     #[test]
     fn the_descriptor_matches_the_forward_pass() {
         let device = Device::flex();
-        for backbone in [Backbone::ResNet18, Backbone::ResNet34] {
-            let config = PhotoUNetConfig::new(6).with_backbone(backbone);
+        let shapes = [
+            (Backbone::ResNet18, DECODER_CHANNELS, true),
+            (Backbone::ResNet34, DECODER_CHANNELS, true),
+            (Backbone::ResNet18, FIRST_DECODER_CHANNELS, false),
+        ];
+        for (backbone, decoder_channels, pyramid) in shapes {
+            let config = PhotoUNetConfig::new(6)
+                .with_backbone(backbone)
+                .with_decoder_channels(decoder_channels)
+                .with_pyramid(pyramid)
+                .with_full_channels(decoder_channels[4]);
             let net = config.init(&device);
             let descriptor = config.describe();
 

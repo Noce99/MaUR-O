@@ -1710,7 +1710,10 @@ is a U-Net whose encoder is a ResNet (34 layers by default, or 18) trained on
 ImageNet, so it starts out knowing what edges and textures are; the decoder
 is the U-Net's own, joined to each stage of the encoder, with a small full
 resolution branch beside it for what the encoder's first two halvings lose
-(footpaths and streams are a few pixels wide at half a metre a pixel).
+(footpaths and streams are a few pixels wide at half a metre a pixel). Between
+the two, PSPNet's pyramid pooling lays what the whole frame, its halves,
+thirds and sixths look like beside every pixel of the deepest stage, since
+open land and private ground are told apart by what is around them.
 
 The dataset is a folder of frames, a folder each, as CluMaIn's dataset job
 writes them:

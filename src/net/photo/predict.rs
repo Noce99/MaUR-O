@@ -60,7 +60,7 @@ pub fn load(
             configuration.display(),
         )
     })?;
-    let config: PhotoTrainingConfig = serde_json::from_str(&text).map_err(|e| {
+    let config = PhotoTrainingConfig::from_json(&text).map_err(|e| {
         format!(
             "cannot read {}: {e}\nIs it a run of the photo network? A run of `mauro net train` \
              is read with `mauro net image-to-map`.",
