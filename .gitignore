@@ -37,3 +37,6 @@ human_test_map/
 
 # Slurm job output.
 sbatch/logs/
+
+# Pretrained backbone weights (downloaded, too large for git).
+*.safetensors
