@@ -16,6 +16,15 @@ says which maps have a course printed on them. It is used twice later on:
 A course it misses leaves a map dirty, and a clean map it flags only costs time, so its
 threshold leans towards finding every course.
 
+## Status
+
+| Piece | Where | State |
+|---|---|---|
+| Dataset reader | `src/net/overprint/data.rs` | done |
+| Course renderer | `src/overprint.rs` (on `course::layout`), `src/net/overprint/synthetic.rs` | done; the looks still to be tuned by eye |
+| `mauro net overprint show` | `src/bin/mauro/net_overprint_show.rs`, its TUI screen | done |
+| The network, training, evaluation | | not started |
+
 ## The pieces
 
 | Piece | What it does |

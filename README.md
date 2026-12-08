@@ -67,6 +67,8 @@ together.
   - [`mauro net describe`](#mauro-net-describe)
 - [Reading aerial photos: `mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train)
   - [A photo into a simplified map: `mauro net photo image-to-map`](#a-photo-into-a-simplified-map-mauro-net-photo-image-to-map)
+- [Finding printed courses: `mauro net overprint`](#finding-printed-courses-mauro-net-overprint)
+  - [`mauro net overprint show`](#mauro-net-overprint-show)
 - [Using it as a library](#using-it-as-a-library)
 - [Development](#development)
 - [Implementation Details](#implementation-details)
@@ -114,6 +116,7 @@ tool:
 | [`mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train) | Trains a network to read aerial photos into a simplified map. |
 | [`mauro net photo image-to-map`](#a-photo-into-a-simplified-map-mauro-net-photo-image-to-map) | Reads an aerial photo into a simplified map with a trained photo run. |
 | [`mauro net show-batches`](#mauro-net-show-batches) | Shows the batches the net is trained on. |
+| [`mauro net overprint show`](#mauro-net-overprint-show) | Draws courses onto clean maps of the overprint dataset, as the overprint network is trained on them. |
 | [`mauro net web`](#mauro-net-web) | Serves a page to try trained runs on: a map beside what a run reads of it. |
 | [`mauro net describe`](#mauro-net-describe) | Writes the networks' architectures into a folder of versioned descriptors. |
 | [`mauro job run`](#mauro-job-run-watching-a-training-started-elsewhere) | Runs a training as a job the terminal interface can watch, from a batch script say. |
@@ -1871,6 +1874,50 @@ the photo; it is not georeferenced. `--weights` picks a checkpoint instead
 of `best.bpk`, and `--gpu` the GPU, as for training.
 
 Exit codes: 0 success, 1 usage error, 2 the map could not be made.
+
+## Finding printed courses: `mauro net overprint`
+
+A third network, still being built (the plan is
+[mds/Overprint.md](mds/Overprint.md)): given a picture of a map, is a course
+printed on it? It is trained on OrMaI's overprint dataset, about a thousand
+maps answered by hand (`course` or `clean`) and split into train, val and
+test by the ground they show. Unpack `overprint-v1.zip` into a folder of its
+own:
+
+```bash
+mkdir dataset/overprint-v1 && cd dataset/overprint-v1 && unzip ../overprint-v1.zip
+```
+
+There are too few maps with a course to learn from, so the clean ones also
+get a course drawn onto them (`src/overprint.rs`): the map's own where it has
+one (a course really run there, `own/<key>.json`), a library course put
+anywhere otherwise, each time in a new look. Circles of 3.5 to 9 mm, lines
+of 0.15 to 0.8 mm, magenta to violet or now and then black, faded or bright,
+printed over the map or multiplied into it, numbers in any font, sometimes a
+control description table, hatched forbidden areas or words; then a little
+blur, a print off register, a halftone screen or JPEG. Everything is sized in
+mm of paper and drawn at the image's own pixels per mm. The map itself is
+left as it was outside what is drawn, and a mask says where that is.
+
+### `mauro net overprint show`
+
+```bash
+mauro net overprint show [OPTIONS] <dataset> [into]
+mauro net overprint show dataset/overprint-v1 overprint_samples -n 32 --course library
+```
+
+Draws `--count` samples (16) onto clean maps of `--split` (train), picked at
+random, and writes each map with its course (`000_<key>.png`), the mask of
+what was drawn (`000_<key>_mask.png`, white where the course is, however
+faint it was printed), and `samples.json`: the map, the course, its pixels
+per mm and the whole look of every sample. `--course own` or `library` takes
+the course from one place only (`any`, the default, is what training does:
+the map's own three times in four where it has one). `--key` draws onto the
+maps named instead, whatever their split and answer. The same `--seed` (0)
+draws the same samples.
+
+Exit codes: 0 success, 1 usage error, 2 the dataset could not be read, or a
+sample drawn or written.
 
 ## Using it as a library
 

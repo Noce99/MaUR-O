@@ -37,6 +37,7 @@
 //!   the history (`networks/`) up to date;
 //! * [`blocks`] are the blocks the U-Nets here are built of, shared between
 //!   them: the double convolution, and the decoder's step back up;
+//! * [`overprint`] is a third: is a course printed on this map?
 //! * [`photo`] is a network for another question: an aerial photo, read into
 //!   the classes of a simplified map, by a U-Net on a pretrained ResNet;
 //! * [`image_valid`] is that put to work while a run is still going: every
@@ -57,6 +58,7 @@ pub mod data;
 pub mod describe;
 pub mod image_valid;
 pub mod monitor;
+pub mod overprint;
 pub mod photo;
 pub mod predict;
 pub mod registry;

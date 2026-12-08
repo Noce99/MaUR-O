@@ -15,6 +15,7 @@
 //! mauro net show-batches draw the batches a run would be trained on
 //! mauro net photo train  train a network to read aerial photos into a simplified map
 //! mauro net photo image-to-map  read an aerial photo into a simplified map
+//! mauro net overprint show  draw courses onto clean maps, as the overprint network trains on them
 //! mauro net describe     write the networks' architectures into versioned descriptors
 //! mauro net web          serve a page to try trained runs on, a map beside what they read of it
 //! mauro job run          run a training in the foreground as a job the interface watches
@@ -41,6 +42,7 @@ mod net_dataset;
 mod net_describe;
 mod net_grid_to_map;
 mod net_image_to_map;
+mod net_overprint_show;
 mod net_photo_image_to_map;
 mod net_photo_train;
 mod net_show_batches;
@@ -107,6 +109,14 @@ enum NetCmd {
     /// Trains a network to read aerial photos into a simplified map, and reads them with it.
     #[command(subcommand)]
     Photo(NetPhotoCmd),
+    /// Finds courses printed on maps: draws them onto clean maps to train on.
+    #[command(subcommand)]
+    Overprint(NetOverprintCmd),
+}
+
+#[derive(Subcommand)]
+enum NetOverprintCmd {
+    Show(net_overprint_show::Args),
 }
 
 #[derive(Subcommand)]
@@ -166,6 +176,7 @@ fn main() -> ExitCode {
         Cmd::Net(NetCmd::Photo(NetPhotoCmd::ImageToMap(args))) => {
             net_photo_image_to_map::main(args)
         }
+        Cmd::Net(NetCmd::Overprint(NetOverprintCmd::Show(args))) => net_overprint_show::main(args),
         Cmd::Job(JobCmd::Run(args)) => job_run::main(args),
     }
 }

@@ -24,7 +24,9 @@
 //! is drawn to? And [`dem`] shades a model of the ground, so that terrain
 //! can be seen at all, while [`dem_geo_tiff_evaluator`] scores a predicted
 //! one against a ground truth. [`course`] lays a course out over a map: where the
-//! circles, the lines between them and the numbers beside them go. And
+//! circles, the lines between them and the numbers beside them go;
+//! [`overprint`] draws one onto a picture of a map, in a different look each
+//! time, for a network to learn to find courses on. And
 //! [`svg`] writes the same drawing the renderer makes out as vector paths
 //! rather than pixels. [`stats`] counts what a map holds — its objects, the
 //! symbols it uses, how far its lines run and how much ground it covers —
@@ -210,6 +212,7 @@ pub mod osm_convert;
 pub mod osm_download;
 pub mod osm_orienteering;
 pub mod osm_style;
+pub mod overprint;
 pub mod path_builder;
 pub mod point_truth;
 pub mod point_vector;

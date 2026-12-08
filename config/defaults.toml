@@ -124,6 +124,14 @@ patience = 8
 workers = 4
 seed = 0
 
+[net.overprint.show]
+dataset = "dataset/overprint-v1"
+into = "overprint_samples"
+count = 16
+split = "train"
+course = "any"
+seed = 0
+
 [net.photo.image-to-map]
 scale = 10000
 tile = 512

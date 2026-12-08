@@ -105,6 +105,7 @@ one file per step; read that document first.
 | File | Contents |
 | --- | --- |
 | `course.rs` | Lays a course over a map: start triangle, control circles, connecting lines, numbers. |
+| `overprint.rs` | Draws a course onto a picture of a map in a random look (sizes, colour, opacity, blend, fonts, description table, forbidden areas, print effects), with a mask of what it drew: the overprint network's synthetic positives. |
 | `runnability.rs` | Turns a map into a grid of running speeds. |
 | `route.rs` | Searches a runnability grid for the fastest route between two points. |
 | `snap.rs` | What a control can be placed on: the point features near a spot, and what the feature there is called. |
@@ -155,6 +156,7 @@ comment:
 | `bin/mauro/net_grid_to_map.rs` | `mauro net grid-to-map`: turns a label grid back into a map. |
 | `bin/mauro/net_train.rs` | `mauro net train`: trains the U-Net, or with `--model tree` the tree network (`net/tree.rs`, `net/tree_training.rs`). |
 | `bin/mauro/net_photo_train.rs` | `mauro net photo train`: trains the photo network, a U-Net on a pretrained ResNet (`net/photo/`), on a dataset of aerial photos and their classes. |
+| `bin/mauro/net_overprint_show.rs` | `mauro net overprint show`: draws courses onto clean maps of OrMaI's overprint dataset (`net/overprint/`), writing each map, its mask and the look. |
 | `bin/mauro/net_photo_image_to_map.rs` | `mauro net photo image-to-map`: reads an aerial photo with a trained photo run (`net/photo/predict.rs`, tiled) and writes a simplified map, one area symbol per class. |
 | `bin/mauro/net_image_to_map.rs` | `mauro net image-to-map`: reads a picture back into a map. |
 | `bin/mauro/net_show_batches.rs` | `mauro net show-batches`: draws the batches a run is trained on. |

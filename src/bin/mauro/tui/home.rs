@@ -16,9 +16,10 @@ use super::form::Tool;
 use super::screens::{
     benchmark_create::BenchmarkCreate, benchmark_run::BenchmarkRun, dem::Dem, dem_eval::DemEval,
     net_dataset::NetDataset, net_describe::NetDescribe, net_grid_to_map::NetGridToMap,
-    net_image_to_map::NetImageToMap, net_photo_image_to_map::NetPhotoImageToMap,
-    net_photo_train::NetPhotoTrain, net_show_batches::NetShowBatches, net_train::NetTrain,
-    net_web::NetWeb, ortho::Ortho, osm::Osm, render::Render,
+    net_image_to_map::NetImageToMap, net_overprint_show::NetOverprintShow,
+    net_photo_image_to_map::NetPhotoImageToMap, net_photo_train::NetPhotoTrain,
+    net_show_batches::NetShowBatches, net_train::NetTrain, net_web::NetWeb, ortho::Ortho, osm::Osm,
+    render::Render,
 };
 use super::Action;
 use crate::jobs::{self, Health, Job, KINDS};
@@ -35,7 +36,7 @@ struct Entry {
 }
 
 /// The tools in the order the list shows them.
-const TOOLS: [Entry; 16] = [
+const TOOLS: [Entry; 17] = [
     Entry {
         command: "render",
         about: "Render a map to an image (PNG, JPEG, TIFF, BMP) or to SVG",
@@ -105,6 +106,11 @@ const TOOLS: [Entry; 16] = [
         command: "net web",
         about: "Serve a page to try trained runs on: a map beside what they read of it",
         open: || Box::new(NetWeb::new()),
+    },
+    Entry {
+        command: "net overprint show",
+        about: "Draw courses onto clean maps, as the overprint network is trained on them",
+        open: || Box::new(NetOverprintShow::new()),
     },
     Entry {
         command: "net show-batches",

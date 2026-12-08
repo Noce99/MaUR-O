@@ -348,6 +348,63 @@ fn shape_line(
     (width, glyphs)
 }
 
+/// The outline of one line of text set in `family` with an em of `em` mm,
+/// for a caller drawing words of its own rather than a map's text objects (a
+/// control number, say).
+///
+/// The path is in mm, the baseline along y = 0 from x = 0, y pointing down.
+/// `family` is resolved as a map's font family is — through fontconfig, then
+/// as a generic name — and falls back to any sans serif face. Returns `None`
+/// for empty text, a non-positive size, or where no face could be found.
+pub fn line_outline(text: &str, family: &str, bold: bool, italic: bool, em: f64) -> Option<Path> {
+    if text.is_empty() || em <= 0.0 {
+        return None;
+    }
+    let db = font_db();
+    let resolved = fontconfig_family_for(family, bold, italic);
+    let mut families = Vec::with_capacity(3);
+    if let Some(name) = &resolved {
+        families.push(Family::Name(name));
+    }
+    families.push(family_for(family));
+    families.push(Family::SansSerif);
+    let query = Query {
+        families: &families,
+        weight: if bold { Weight::BOLD } else { Weight::NORMAL },
+        style: if italic { Style::Italic } else { Style::Normal },
+        stretch: Stretch::Normal,
+    };
+    let font_id = db.query(&query)?;
+    db.with_face_data(font_id, |data, face_index| {
+        let face = rustybuzz::Face::from_slice(data, face_index)?;
+        let units_per_em = face.units_per_em() as f64;
+        if units_per_em <= 0.0 {
+            return None;
+        }
+        // `shape_line` measures in internal units; the outlines go straight
+        // to mm.
+        let to_mm = em / INTERNAL_FONT_SIZE;
+        let (_, glyphs) = shape_line(&face, text, true, 0.0);
+        let mut path = Path::new();
+        let mut pen_x = 0.0;
+        for (glyph_id, advance) in glyphs {
+            let mut builder = GlyphOutlineBuilder {
+                path: Path::new(),
+                scale: em / units_per_em,
+                origin: Point::new(pen_x, 0.0),
+                current: Point::ZERO,
+            };
+            face.outline_glyph(
+                rustybuzz::ttf_parser::GlyphId(glyph_id as u16),
+                &mut builder,
+            );
+            path.add_path(&builder.path);
+            pen_x += advance * to_mm;
+        }
+        Some(path)
+    })?
+}
+
 struct TextLayout {
     /// In `INTERNAL_FONT_SIZE` units, anchored at the object's origin.
     text_path: Path,
