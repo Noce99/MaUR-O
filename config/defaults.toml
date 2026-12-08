@@ -132,6 +132,14 @@ split = "train"
 course = "any"
 seed = 0
 
+[net.terrain.show]
+dataset = "dataset/mask-v1"
+into = "terrain_samples"
+count = 16
+split = "train"
+long_side = 1024
+seed = 0
+
 [net.overprint.train]
 dataset = "dataset/overprint-v1"
 trainings = "trainings"

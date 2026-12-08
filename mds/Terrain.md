@@ -1,0 +1,100 @@
+# Terrain: where is a map's terrain?
+
+A fourth family of networks in `mauro net`, beside `image_to_omap`, `photo_to_map` and
+`overprint`. Given a picture of a map, it says which pixels are the map's terrain. It is step 2
+of the plan kept in OrMaI:
+[RGB_ORIENTEERING_DATASET_CREATION.md](https://github.com/Noce99/OrMaI/blob/main/RGB_ORIENTEERING_DATASET_CREATION.md).
+Started on 2026-12-08.
+
+**Terrain** is everything the map draws of the ground: white forest, magnetic north lines and
+a course printed on it are included.
+
+**Not terrain:**
+
+- the paper's margins and its edge;
+- titles, legends, scale bars, logos, sponsors and north arrows;
+- the control description table, and any box printed over the map;
+- the scanner's background, or the table under a photographed sheet.
+
+A sheet with two maps, or with an inset, has two pieces of terrain, and the gap between them
+is not terrain. Something printed over the terrain is a hole in it, however small.
+
+## Status
+
+| Piece | Where | State |
+|---|---|---|
+| Dataset reader | `src/net/terrain/data.rs` | done |
+| Augmentation | `src/net/terrain/augment.rs` | done; the chances still to be tuned by eye |
+| `mauro net terrain show` | `src/bin/mauro/net_terrain_show.rs`, its TUI screen | done |
+| The network | | to do: a U-Net at about 1024 px on the long side, one output |
+| `mauro net terrain train` | | to do |
+| Evaluation | | to do: IoU, and the share of the border within 1 mm of paper of the drawn one |
+
+## The dataset: OrMaI's `mask-v<N>.zip`
+
+Made on the server with `ormai dataset mask`, copied with `scp`, unpacked into a folder of its
+own:
+
+```bash
+scp server:/srv/media/ormai/datasets/mask-v1.zip dataset/
+mkdir dataset/mask-v1 && cd dataset/mask-v1 && unzip ../mask-v1.zip
+```
+
+| File | What |
+|---|---|
+| `manifest.json` | version, date, OrMaI's commit, `dpi` (150), the counts per split, the definition of terrain, a description of every file |
+| `labels.csv` | one map per line: `key`, `answer` (step 1's course or clean), `split`, `group`, `sha256`, `livelox_id`, `dir`, `scale`, `px_per_m`, `orig_width`, `orig_height`, `width`, `height`, `px_per_mm`, `resize`, `terrain` (the mask's share), `ms` (time spent drawing it) |
+| `images/<key>.png` | the map, the same image as in `overprint-v1.zip` (150 dpi of paper where the scale is known) |
+| `masks/<key>.png` | 8-bit grey, the image's size: 255 terrain, 0 not; each pixel decided at its centre |
+| `shapes/<key>.json` | the mask as it was drawn, in the image's pixels: `base` (`all` or `none`), then `ops` in order, each a polygon (filled even-odd) that adds terrain or cuts it away |
+
+**Splits.** Each map keeps the split it had in the overprint dataset (frozen in OrMaI's
+`labels.db`). The first 50 masks drawn are of the test split: they are the **fixed test set**,
+never trained on, never proposed by a network. `mask-v1` (2026-12-08) holds 40 masks, all of
+them test. No training is possible until the masks of the training split come.
+
+## Augmentation
+
+A few hundred masks are too few to learn from as they are. Every time a training map is read,
+it is changed by a random `Recipe` (`augment.rs`), and the mask is changed with it. Validation
+and test maps are only resized (`Recipe::plain`).
+
+Every step keeps the rule above. A box pasted over the terrain is a hole in the mask. A course
+drawn onto the terrain is not. Pieces of other maps (*donors*) come from the training split only.
+
+| Step | Chance | What |
+|---|---|---|
+| New sheet | 0.25 | The terrain's box is cut out and laid on fresh paper (white to yellowish). The margins are 2–8 mm (in 30% of cases) or 8–45 mm. In 30% of new sheets a second map is laid beside it or under it, 3–25 mm apart. 1–5 pieces of other maps' margins are put in the margins. |
+| Boxes over the terrain | 0.4 | 1–3 pieces of other maps' margins (titles, legends, logos: 12–70 mm wide, with some ink and no terrain) are pasted onto the terrain. Half of them get a dark frame. Each is a hole in the mask. |
+| A course | 0.35 | 5–20 controls on the terrain, drawn in a random `overprint::Look` without its description table. The mask does not change. |
+| A description table | 0.2 | Drawn by the same renderer, on white (70%) or straight onto the map. Its box is not terrain. |
+| Quarter turns, mirror | 0.5, 0.3 | All eight orientations of the square. |
+| Tilt | 0.3 | Up to ±8° (a scan, a photo). The canvas grows, and what shows around the sheet is the background: white, grey or near black. That background is not terrain. |
+| Crop | 0.35 | 55–100% of each side is kept. A crop without margins is all terrain, as some maps are. |
+| Size | always | The long side is 0.8–1.25 times `--long-side` (1024). |
+| Print | each on its own | Brightness ±0.1 (0.6), contrast 0.8–1.2 (0.6), gamma 0.8–1.25 (0.4), saturation 0.6–1.25 (0.4), grey (0.05), hue ±8° (0.25), yellowed paper (0.25), a shadow across the sheet (0.15), blur σ 0.3–1.2 px (0.25), noise σ 2–8 (0.25), JPEG 35–90 (0.3). |
+
+The hue moves little on purpose. The standard's colours are what tell a map from the paper
+around it.
+
+Everything before the last resize is done at the map's own size, brought down to at most
+twice `--long-side` first. Lengths are in mm of paper, at each image's `px_per_mm` (4 to 6 px
+per mm, picked at random, where the scale is unknown). A donor is brought to the map's paper
+resolution before a piece is taken from it.
+
+**Left out on purpose:**
+
+- Elastic warps: nothing in the collection looks like that.
+- Mixup: its blended labels mean nothing here.
+- Made-up corridor maps: whether the blank around a corridor is terrain is not settled even by
+  hand.
+
+## `mauro net terrain show`
+
+```bash
+mauro net terrain show dataset/mask-v1 terrain_samples --split test -n 24
+```
+
+It writes each sample, its mask, the two drawn over each other (red where there is no
+terrain) and `samples.json`, which holds every sample's recipe and donors. `--plain` only
+resizes. On a laptop's CPU a sample takes about 0.9 s at a long side of 1024.

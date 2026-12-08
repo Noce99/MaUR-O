@@ -18,8 +18,9 @@ use super::screens::{
     net_dataset::NetDataset, net_describe::NetDescribe, net_grid_to_map::NetGridToMap,
     net_image_to_map::NetImageToMap, net_overprint_show::NetOverprintShow,
     net_overprint_train::NetOverprintTrain, net_photo_image_to_map::NetPhotoImageToMap,
-    net_photo_train::NetPhotoTrain, net_show_batches::NetShowBatches, net_train::NetTrain,
-    net_web::NetWeb, ortho::Ortho, osm::Osm, render::Render,
+    net_photo_train::NetPhotoTrain, net_show_batches::NetShowBatches,
+    net_terrain_show::NetTerrainShow, net_train::NetTrain, net_web::NetWeb, ortho::Ortho, osm::Osm,
+    render::Render,
 };
 use super::Action;
 use crate::jobs::{self, Health, Job, KINDS};
@@ -36,7 +37,7 @@ struct Entry {
 }
 
 /// The tools in the order the list shows them.
-const TOOLS: [Entry; 18] = [
+const TOOLS: [Entry; 19] = [
     Entry {
         command: "render",
         about: "Render a map to an image (PNG, JPEG, TIFF, BMP) or to SVG",
@@ -116,6 +117,11 @@ const TOOLS: [Entry; 18] = [
         command: "net overprint show",
         about: "Draw courses onto clean maps, as the overprint network is trained on them",
         open: || Box::new(NetOverprintShow::new()),
+    },
+    Entry {
+        command: "net terrain show",
+        about: "Draw terrain mask samples, as the terrain network is trained on them",
+        open: || Box::new(NetTerrainShow::new()),
     },
     Entry {
         command: "net show-batches",

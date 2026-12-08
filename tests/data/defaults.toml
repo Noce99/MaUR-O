@@ -120,6 +120,13 @@ split = "train"
 course = "any"
 seed = 0
 
+[net.terrain.show]
+into = "terrain_samples"
+count = 16
+split = "train"
+long_side = 1024
+seed = 0
+
 [net.overprint.train]
 trainings = "trainings"
 gpu = 0

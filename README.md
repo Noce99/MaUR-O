@@ -70,6 +70,8 @@ together.
 - [Finding printed courses: `mauro net overprint`](#finding-printed-courses-mauro-net-overprint)
   - [`mauro net overprint show`](#mauro-net-overprint-show)
   - [`mauro net overprint train`](#mauro-net-overprint-train)
+- [Finding the terrain: `mauro net terrain`](#finding-the-terrain-mauro-net-terrain)
+  - [`mauro net terrain show`](#mauro-net-terrain-show)
 - [Using it as a library](#using-it-as-a-library)
 - [Development](#development)
 - [Implementation Details](#implementation-details)
@@ -119,6 +121,7 @@ tool:
 | [`mauro net show-batches`](#mauro-net-show-batches) | Shows the batches the net is trained on. |
 | [`mauro net overprint show`](#mauro-net-overprint-show) | Draws courses onto clean maps of the overprint dataset, as the overprint network is trained on them. |
 | [`mauro net overprint train`](#mauro-net-overprint-train) | Trains a network to say whether a course is printed on a map, and scores it. |
+| [`mauro net terrain show`](#mauro-net-terrain-show) | Draws samples of the terrain mask dataset, changed as the terrain network is trained on them. |
 | [`mauro net web`](#mauro-net-web) | Serves a page to try trained runs on: a map beside what a run reads of it. |
 | [`mauro net describe`](#mauro-net-describe) | Writes the networks' architectures into a folder of versioned descriptors. |
 | [`mauro job run`](#mauro-job-run-watching-a-training-started-elsewhere) | Runs a training as a job the terminal interface can watch, from a batch script say. |
@@ -1970,6 +1973,55 @@ run`.
 
 Exit codes: 0 success, 1 usage error, 2 the run could not be started or
 could not finish.
+
+## Finding the terrain: `mauro net terrain`
+
+A fourth network, still being built (the plan is [mds/Terrain.md](mds/Terrain.md)). Given a
+picture of a map, it says which pixels are the map's terrain. Margins, titles, legends,
+logos and the control description table are not terrain; a course printed on the map is. It
+is trained on OrMaI's terrain mask dataset: masks drawn by hand, each map's image at 150 dpi
+of paper with its mask beside it. Unpack `mask-v1.zip` into a folder of its own:
+
+```bash
+mkdir dataset/mask-v1 && cd dataset/mask-v1 && unzip ../mask-v1.zip
+```
+
+There are only a few hundred masks, so every training map is changed each time it is read
+(`src/net/terrain/augment.rs`), with its mask changed to match:
+
+- it may be laid on a new sheet, with new margins, sometimes beside a second map;
+- pieces of other maps' margins may be pasted over its terrain, and each becomes a hole in the
+  mask;
+- a course may be drawn on (still terrain) or a control description table (not terrain);
+- it may be turned, mirrored, tilted against a background, or cropped;
+- it is brought to the size the network reads;
+- finally it is printed and scanned again: brightness, contrast, a little hue, yellowed paper,
+  a shadow, grey, blur, noise, JPEG.
+
+### `mauro net terrain show`
+
+```bash
+mauro net terrain show [OPTIONS] <dataset> [into]
+mauro net terrain show dataset/mask-v1 terrain_samples --split test -n 24
+```
+
+Draws `--count` samples (16) of maps of `--split` (train), picked at random, each changed by a
+random recipe, at a long side of 0.8 to 1.25 times `--long-side` (1024). Pieces of other maps
+come from the same split. `--plain` only resizes, to exactly `--long-side`, as a validation or
+test map is read. `--key` draws the maps named instead, and takes pieces from them.
+
+It writes, for each sample:
+
+- the sample (`000_<key>.png`);
+- its mask (`000_<key>_mask.png`, white where there is terrain);
+- the two drawn over each other (`000_<key>_overlay.png`, red where there is no terrain);
+- its entry in `samples.json`: the map, its size and pixels per mm, its share of terrain, the
+  maps pieces came from, and the whole recipe.
+
+The same `--seed` (0) draws the same samples.
+
+Exit codes: 0 success, 1 usage error, 2 the dataset could not be read, or a sample made or
+written.
 
 ## Using it as a library
 

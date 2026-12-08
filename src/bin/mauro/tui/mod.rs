@@ -239,6 +239,7 @@ mod tests {
             "mauro net photo image-to-map",
             "mauro net web",
             "mauro net overprint show",
+            "mauro net terrain show",
             "mauro net show-batches",
             "mauro net describe",
         ];

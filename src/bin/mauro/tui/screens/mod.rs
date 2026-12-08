@@ -15,6 +15,7 @@ pub mod net_overprint_train;
 pub mod net_photo_image_to_map;
 pub mod net_photo_train;
 pub mod net_show_batches;
+pub mod net_terrain_show;
 pub mod net_train;
 pub mod net_web;
 pub mod ortho;

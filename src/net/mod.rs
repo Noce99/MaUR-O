@@ -38,6 +38,9 @@
 //! * [`blocks`] are the blocks the U-Nets here are built of, shared between
 //!   them: the double convolution, and the decoder's step back up;
 //! * [`overprint`] is a third: is a course printed on this map?
+//! * [`terrain`] is a fourth: where is this map's terrain, without its
+//!   margins, title, legend and description table? Its samples so far: the
+//!   masks drawn by hand, changed together with their maps;
 //! * [`photo`] is a network for another question: an aerial photo, read into
 //!   the classes of a simplified map, by a U-Net on a pretrained ResNet;
 //! * [`image_valid`] is that put to work while a run is still going: every
@@ -62,6 +65,7 @@ pub mod overprint;
 pub mod photo;
 pub mod predict;
 pub mod registry;
+pub mod terrain;
 pub mod training;
 pub mod tree;
 pub mod tree_training;

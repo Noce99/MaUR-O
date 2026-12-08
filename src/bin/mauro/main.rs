@@ -17,6 +17,7 @@
 //! mauro net photo image-to-map  read an aerial photo into a simplified map
 //! mauro net overprint show  draw courses onto clean maps, as the overprint network trains on them
 //! mauro net overprint train  train a network to say whether a course is printed on a map
+//! mauro net terrain show  draw terrain mask samples, as the terrain network trains on them
 //! mauro net describe     write the networks' architectures into versioned descriptors
 //! mauro net web          serve a page to try trained runs on, a map beside what they read of it
 //! mauro job run          run a training in the foreground as a job the interface watches
@@ -48,6 +49,7 @@ mod net_overprint_train;
 mod net_photo_image_to_map;
 mod net_photo_train;
 mod net_show_batches;
+mod net_terrain_show;
 mod net_train;
 mod net_web;
 mod ortho;
@@ -114,6 +116,14 @@ enum NetCmd {
     /// Finds courses printed on maps: draws them onto clean maps, and trains a network on them.
     #[command(subcommand)]
     Overprint(NetOverprintCmd),
+    /// Finds where a map's terrain is: samples of the masks drawn by hand.
+    #[command(subcommand)]
+    Terrain(NetTerrainCmd),
+}
+
+#[derive(Subcommand)]
+enum NetTerrainCmd {
+    Show(net_terrain_show::Args),
 }
 
 #[derive(Subcommand)]
@@ -180,6 +190,7 @@ fn main() -> ExitCode {
             net_photo_image_to_map::main(args)
         }
         Cmd::Net(NetCmd::Overprint(NetOverprintCmd::Show(args))) => net_overprint_show::main(args),
+        Cmd::Net(NetCmd::Terrain(NetTerrainCmd::Show(args))) => net_terrain_show::main(args),
         Cmd::Net(NetCmd::Overprint(NetOverprintCmd::Train(args))) => {
             net_overprint_train::main(args)
         }
