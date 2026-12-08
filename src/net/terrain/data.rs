@@ -12,9 +12,11 @@
 //!
 //! Every mask was drawn by hand on OrMaI's `/label/mask`. *Terrain* is all
 //! that the map draws of the ground (white forest, north lines and a printed
-//! course included); not terrain are the paper's margins, titles, legends,
-//! logos, north arrows, the control description table, any box printed over
-//! the map, and whatever lies around the sheet. The maps keep the split they
+//! course included), and whatever is printed straight onto it, the map
+//! showing around it; not terrain are the paper's margins, titles, legends,
+//! logos, north arrows and the control description table where they have a
+//! background of their own, any box printed over the map, and whatever lies
+//! around the sheet. The maps keep the split they
 //! had in the overprint dataset ([`crate::net::overprint::data`]); the test
 //! maps are the fixed test set of masks, never trained on.
 //!

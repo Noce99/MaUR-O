@@ -1,6 +1,7 @@
 //! A network which says where a map's terrain is: what the map draws of the
-//! ground, without its margins, title, legend, logos or the control
-//! description table. The plan is `mds/Terrain.md`.
+//! ground, without its margins, nor the title, legend, logos or control
+//! description table where they have a background of their own (printed
+//! straight onto the map, they are terrain). The plan is `mds/Terrain.md`.
 //!
 //! It is trained on OrMaI's terrain mask dataset ([`data`]): masks drawn by
 //! hand, a few dozen to a few hundred, too few to learn from as they are, so

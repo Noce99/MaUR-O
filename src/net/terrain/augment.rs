@@ -4,9 +4,10 @@
 //! A [`Recipe`] says what is done to a sample; [`Recipe::random`] picks one,
 //! [`augment`] carries it out. Everything a recipe does keeps the rule the
 //! masks were drawn by (`mds/Terrain.md`): what the map draws of the ground
-//! is terrain, the course printed on it included; margins, titles, legends,
-//! logos, the control description table and any box printed over the map
-//! are not.
+//! is terrain, and so is whatever is printed straight onto it (the course,
+//! control numbers, a title written over the forest); margins, and titles,
+//! legends, logos and the control description table on a background of
+//! their own, are not, nor is any box printed over the map.
 //!
 //! In the order they are done:
 //!
@@ -19,8 +20,8 @@
 //!    printed over a map is.
 //! 3. **A course** drawn onto the terrain by [`crate::overprint`]: the mask
 //!    does not change, since a printed course is terrain.
-//! 4. **A control description table** drawn by the same renderer, on white or
-//!    straight onto the map: not terrain.
+//! 4. **A control description table** drawn by the same renderer: on white,
+//!    a hole in the mask; straight onto the map, terrain, as a course is.
 //! 5. **Geometry**: quarter turns and a mirror, a slight tilt (a scan, a
 //!    photo) with the background showing around the sheet, a crop (a map
 //!    without margins is all terrain, as some are).
@@ -285,8 +286,8 @@ pub struct Recipe {
     pub boxes: usize,
     /// Whether a course is drawn onto the terrain.
     pub course: bool,
-    /// Whether a control description table is drawn: on white (`true`) or
-    /// straight onto the map.
+    /// Whether a control description table is drawn: on white (`true`, a
+    /// hole in the mask) or straight onto the map (terrain).
     pub description_table: Option<bool>,
     /// Quarter turns clockwise, 0 to 3.
     pub quarter_turns: u8,
@@ -722,8 +723,9 @@ fn draw_course(s: &mut Sample, random: &mut Random) {
     s.image = drawn.image;
 }
 
-/// A control description table, on white paper or straight onto the map:
-/// its box is not terrain.
+/// A control description table, on white paper (its box a hole in the
+/// mask) or straight onto the map (the map shows through it: terrain, the
+/// mask unchanged).
 fn draw_description_table(s: &mut Sample, white: bool, random: &mut Random) {
     let mut controls = course_controls(s, random);
     if controls.is_empty() {
@@ -738,6 +740,10 @@ fn draw_description_table(s: &mut Sample, white: bool, random: &mut Random) {
     look.words = 0;
     look.description_table = true;
     let drawn = draw_named(&s.image, &controls, "", s.px_per_mm, &look, random);
+    if !white {
+        s.image = drawn.image;
+        return;
+    }
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
     for (x, y, p) in drawn.mask.enumerate_pixels() {
         if p.0[0] > 0 {
@@ -753,7 +759,7 @@ fn draw_description_table(s: &mut Sample, white: bool, random: &mut Random) {
     let paper = Rgb([255, 255, 255]);
     for y in y0..=y1 {
         for x in x0..=x1 {
-            if white && drawn.mask.get_pixel(x, y).0[0] < 128 {
+            if drawn.mask.get_pixel(x, y).0[0] < 128 {
                 s.image.put_pixel(x, y, paper);
             } else {
                 s.image.put_pixel(x, y, *drawn.image.get_pixel(x, y));
@@ -1044,6 +1050,23 @@ mod tests {
             let mut t = sheet();
             paste_over_terrain(&mut t, &sheet(), &mut random);
             holed |= t.terrain_share() < before;
+        }
+        assert!(holed);
+    }
+
+    #[test]
+    fn a_description_table_on_white_is_a_hole_and_one_straight_on_the_map_is_not() {
+        let mut random = Random::from_seed(7);
+        let before = sheet().terrain_share();
+        let mut holed = false;
+        for _ in 0..10 {
+            let mut straight = sheet();
+            draw_description_table(&mut straight, false, &mut random);
+            assert_eq!(straight.terrain_share(), before);
+            assert_ne!(straight.image, sheet().image);
+            let mut white = sheet();
+            draw_description_table(&mut white, true, &mut random);
+            holed |= white.terrain_share() < before;
         }
         assert!(holed);
     }

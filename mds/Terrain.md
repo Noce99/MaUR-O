@@ -12,12 +12,22 @@ a course printed on it are included.
 **Not terrain:**
 
 - the paper's margins and its edge;
-- titles, legends, scale bars, logos, sponsors and north arrows;
-- the control description table, and any box printed over the map;
+- titles, legends, scale bars, logos, sponsors and north arrows, in the margins or on a
+  background of their own;
+- the control description table on a background of its own, and any box printed over the map;
 - the scanner's background, or the table under a photographed sheet.
 
 A sheet with two maps, or with an inset, has two pieces of terrain, and the gap between them
-is not terrain. Something printed over the terrain is a hole in it, however small.
+is not terrain.
+
+**What is printed over the map** is decided by what is behind it:
+
+- with a background of its own (white paper, a coloured box, anything that is not map), it is
+  a hole in the terrain, however small;
+- printed straight onto the map, the map showing around it and between its strokes, it is
+  terrain: control numbers and codes, the course, a title or a date written over the forest,
+  a description table drawn without a background. Behind it there is map, so it is map; a later
+  step, the one that cleans the map, takes it away, not this one.
 
 ## Status
 
@@ -42,7 +52,7 @@ mkdir dataset/mask-v1 && cd dataset/mask-v1 && unzip ../mask-v1.zip
 
 | File | What |
 |---|---|
-| `manifest.json` | version, date, OrMaI's commit, `dpi` (150), the counts per split, the definition of terrain, a description of every file |
+| `manifest.json` | version, date, OrMaI's commit, `dpi` (150), the counts per split, the definition of terrain (in `mask-v1` still the older wording, "something printed over the terrain is a hole in it": the rule above is the one the masks follow), a description of every file |
 | `labels.csv` | one map per line: `key`, `answer` (step 1's course or clean), `split`, `group`, `sha256`, `livelox_id`, `dir`, `scale`, `px_per_m`, `orig_width`, `orig_height`, `width`, `height`, `px_per_mm`, `resize`, `terrain` (the mask's share), `ms` (time spent drawing it) |
 | `images/<key>.png` | the map, the same image as in `overprint-v1.zip` (150 dpi of paper where the scale is known) |
 | `masks/<key>.png` | 8-bit grey, the image's size: 255 terrain, 0 not; each pixel decided at its centre |
@@ -67,7 +77,7 @@ drawn onto the terrain is not. Pieces of other maps (*donors*) come from the tra
 | New sheet | 0.25 | The terrain's box is cut out and laid on fresh paper (white to yellowish). The margins are 2–8 mm (in 30% of cases) or 8–45 mm. In 30% of new sheets a second map is laid beside it or under it, 3–25 mm apart. 1–5 pieces of other maps' margins are put in the margins. |
 | Boxes over the terrain | 0.4 | 1–3 pieces of other maps' margins (titles, legends, logos: 12–70 mm wide, with some ink and no terrain) are pasted onto the terrain. Half of them get a dark frame. Each is a hole in the mask. |
 | A course | 0.35 | 5–20 controls on the terrain, drawn in a random `overprint::Look` without its description table. The mask does not change. |
-| A description table | 0.2 | Drawn by the same renderer, on white (70%) or straight onto the map. Its box is not terrain. |
+| A description table | 0.2 | Drawn by the same renderer. On white (70%), its box is a hole in the mask; straight onto the map, the mask does not change. |
 | Quarter turns, mirror | 0.5, 0.3 | All eight orientations of the square. |
 | Tilt | 0.3 | Up to ±8° (a scan, a photo). The canvas grows, and what shows around the sheet is the background: white, grey or near black. That background is not terrain. |
 | Crop | 0.35 | 55–100% of each side is kept. A crop without margins is all terrain, as some maps are. |
