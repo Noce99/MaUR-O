@@ -63,6 +63,7 @@ together.
   - [Weight decay](#weight-decay)
   - [New crops every epoch, and early stopping](#new-crops-every-epoch-and-early-stopping)
   - [`mauro net show-batches`](#mauro-net-show-batches)
+  - [`mauro net web`](#mauro-net-web)
   - [`mauro net describe`](#mauro-net-describe)
 - [Reading aerial photos: `mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train)
   - [A photo into a simplified map: `mauro net photo image-to-map`](#a-photo-into-a-simplified-map-mauro-net-photo-image-to-map)
@@ -113,6 +114,7 @@ tool:
 | [`mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train) | Trains a network to read aerial photos into a simplified map. |
 | [`mauro net photo image-to-map`](#a-photo-into-a-simplified-map-mauro-net-photo-image-to-map) | Reads an aerial photo into a simplified map with a trained photo run. |
 | [`mauro net show-batches`](#mauro-net-show-batches) | Shows the batches the net is trained on. |
+| [`mauro net web`](#mauro-net-web) | Serves a page to try trained runs on: a map beside what a run reads of it. |
 | [`mauro net describe`](#mauro-net-describe) | Writes the networks' architectures into a folder of versioned descriptors. |
 | [`mauro job run`](#mauro-job-run-watching-a-training-started-elsewhere) | Runs a training as a job the terminal interface can watch, from a batch script say. |
 
@@ -1649,6 +1651,41 @@ both tables. A convolution pads with nought and a U-Net of four levels does it
 eighteen times over, so a band around every crop is answered for partly out of
 padding rather than out of picture; leaving it out is what separates that from
 a class the network cannot tell apart anywhere.
+
+### `mauro net web`
+
+A page to try the runs on, in a browser. It serves a page split down the
+middle: **Import map…** loads an `.omap`, `.xmap` or `.ocd` from the
+browser's machine and draws it on the left; **Inference** draws that map as
+pixels at the run's density, reads the picture with
+[`mauro net image-to-map`](#mauro-net-image-to-map) (run as a child process,
+its options at their defaults), and draws the map it wrote on the right,
+ready to download. Both halves are vector drawings: drag to pan, wheel to
+zoom. With **Link views** on (the default) a move on either half is the same
+move on the other, so the same ground is always side by side.
+
+```bash
+mauro net web --runs trainings --bind 0.0.0.0 --port 8080
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--runs <DIR>` | The folder of run folders (default `trainings`). Every folder in it with a `best.bpk` (or a tree run's `tree.json`) and a `classes.json` can be picked on the page, newest first, labelled with its last validated epoch's pixel accuracy, line IoU and point F1. |
+| `--bind <ADDRESS>` | The address to listen on (default `0.0.0.0`: every interface, so any machine on the network or VPN can open it; `127.0.0.1` for this machine alone). |
+| `-p, --port <PORT>` | The port (default `8080`). |
+
+The **Density** box is how many pixels to a millimetre of paper the map is
+drawn at for the network: the run's own dataset density to start with, the
+range it was trained over beside it. A density outside that range is
+resampled to its nearer end before the network reads it, as
+`image-to-map` does. The log under the right half is `image-to-map`'s own
+output, score included.
+
+There is one imported map and one reading at a time, shared by every browser
+that opens the page, and no access control: whoever reaches the address can
+use it. It serves until it is stopped (Ctrl+C, or cancel on the terminal
+interface's job screen). Exit codes: 0 success, 1 usage error, 2 the server
+could not be started.
 
 ### `mauro net describe`
 

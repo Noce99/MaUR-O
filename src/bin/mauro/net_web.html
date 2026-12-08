@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mauro net web</title>
+<style>
+  :root {
+    --bg: #f4f4f2; --panel: #ffffff; --ink: #1d1d1b; --dim: #6b6b66;
+    --line: #d6d6d0; --accent: #1f6feb; --bad: #c62828; --good: #2e7d32;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  body { display: flex; flex-direction: column; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+    padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  header h1 { font-size: 15px; margin: 0 6px 0 0; font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); }
+  select, input[type=number] { font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: var(--ink); }
+  select { max-width: 340px; }
+  input[type=number] { width: 80px; }
+  button, .button {
+    font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 4px;
+    background: #fff; color: var(--ink); cursor: pointer; text-decoration: none;
+  }
+  button:hover:not(:disabled), .button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .button[aria-disabled=true] { opacity: .45; pointer-events: none; }
+  #status { margin-left: auto; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
+  #status.bad { color: var(--bad); }
+  main { flex: 1; display: flex; min-height: 0; }
+  .half { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .half + .half { border-left: 2px solid var(--ink); }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 4px 10px; border-bottom: 1px solid var(--line); background: var(--panel); color: var(--dim); min-height: 30px; }
+  .bar b { color: var(--ink); font-weight: 600; }
+  .bar .right { margin-left: auto; display: flex; gap: 6px; }
+  .bar button { padding: 1px 8px; }
+  .view { flex: 1; position: relative; overflow: hidden; background: #fff; cursor: grab; touch-action: none; }
+  .view.dragging { cursor: grabbing; }
+  .view svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); text-align: center; padding: 20px; pointer-events: none; }
+  #log {
+    height: 150px; overflow: auto; margin: 0; padding: 6px 10px; border-top: 1px solid var(--line);
+    background: #1d1d1b; color: #e8e8e2; font: 12px/1.35 ui-monospace, monospace; white-space: pre-wrap;
+  }
+  #log.hidden { display: none; }
+  .metrics { color: var(--dim); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>mauro net web</h1>
+  <button id="import">Import map…</button>
+  <input id="file" type="file" accept=".omap,.xmap,.ocd" hidden>
+  <label>Run <select id="run"></select></label>
+  <label title="Pixels to a millimeter of paper the map is drawn at for the network">Density
+    <input id="density" type="number" step="0.5" min="0.5"> px/mm</label>
+  <span id="range" class="metrics"></span>
+  <button id="infer" class="primary" disabled>Inference</button>
+  <button id="cancel" hidden>Cancel</button>
+  <label><input id="link" type="checkbox" checked> Link views</label>
+  <span id="status"></span>
+</header>
+<main>
+  <section class="half">
+    <div class="bar"><span id="inName">No map</span>
+      <span class="right"><button data-fit="0" title="Fit the map in the view">Fit</button></span></div>
+    <div class="view" id="v0"><div class="empty">Import an .omap, .xmap or .ocd map</div></div>
+  </section>
+  <section class="half">
+    <div class="bar"><span id="outName">Network output</span>
+      <span class="right">
+        <button data-fit="1" title="Fit the map in the view">Fit</button>
+        <button id="logToggle">Log</button>
+        <a id="download" class="button" aria-disabled="true" href="api/output.omap">Download .omap</a>
+      </span></div>
+    <div class="view" id="v1"><div class="empty">Pick a run and press Inference</div></div>
+    <pre id="log" class="hidden"></pre>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let runs = [];
+let generation = -1;
+let polling = null;
+
+// Each half's drawing: its extent in mm ([left, top, width, height]) and its
+// view, the mm at the centre of the half and the screen pixels to a mm.
+// Linked, a move on one is the same move on the other: the two extents are
+// the same ground the same size, so a view is kept as the centre's place
+// within the extent, and the zoom, which mean the same on both.
+const panes = [0, 1].map((i) => ({ el: $("v" + i), svg: null, extent: null }));
+const views = [null, null];
+
+function size(pane) { return [pane.el.clientWidth || 1, pane.el.clientHeight || 1]; }
+
+function fitView(pane) {
+  const [w, h] = size(pane), e = pane.extent;
+  return { u: 0.5, v: 0.5, zoom: 0.96 * Math.min(w / e[2], h / e[3]) };
+}
+
+function apply(i) {
+  const pane = panes[i], view = views[i];
+  if (!pane.svg || !pane.extent || !view) return;
+  const [w, h] = size(pane), e = pane.extent;
+  const vw = w / view.zoom, vh = h / view.zoom;
+  const cx = e[0] + view.u * e[2], cy = e[1] + view.v * e[3];
+  pane.svg.setAttribute("viewBox", `${cx - vw / 2} ${cy - vh / 2} ${vw} ${vh}`);
+}
+
+function setView(i, view) {
+  if ($("link").checked) { views[0] = { ...view }; views[1] = { ...view }; apply(0); apply(1); }
+  else { views[i] = view; apply(i); }
+}
+
+let frame = null;
+function schedule(i, view) {
+  if (frame) cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(() => { frame = null; setView(i, view); });
+}
+
+function show(i, text, extent) {
+  const pane = panes[i];
+  pane.el.querySelector("svg")?.remove();
+  pane.el.querySelector(".empty")?.remove();
+  // Both halves are in one document, and the renderer names its clip paths
+  // c0, c1, … in each: one half's ids are made its own.
+  text = text.replace(/id="c(\d+)"/g, `id="h${i}c$1"`).replace(/url\(#c(\d+)\)/g, `url(#h${i}c$1)`);
+  const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+  const svg = document.importNode(doc.documentElement, true);
+  svg.removeAttribute("width"); svg.removeAttribute("height");
+  svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  pane.el.appendChild(svg);
+  pane.svg = svg; pane.extent = extent;
+  const other = views[1 - i];
+  if (!views[i]) views[i] = ($("link").checked && other) ? { ...other } : fitView(pane);
+  if ($("link").checked && other) views[i] = { ...other };
+  apply(i);
+}
+
+function clear(i, message) {
+  const pane = panes[i];
+  pane.el.querySelector("svg")?.remove();
+  pane.el.querySelector(".empty")?.remove();
+  pane.svg = null; pane.extent = null;
+  const div = document.createElement("div");
+  div.className = "empty"; div.textContent = message;
+  pane.el.appendChild(div);
+}
+
+// Pan with the mouse (or a finger), zoom with the wheel about the pointer.
+panes.forEach((pane, i) => {
+  let drag = null;
+  pane.el.addEventListener("pointerdown", (ev) => {
+    if (!pane.extent || ev.button !== 0) return;
+    drag = { x: ev.clientX, y: ev.clientY, view: { ...views[i] } };
+    pane.el.setPointerCapture(ev.pointerId);
+    pane.el.classList.add("dragging");
+  });
+  pane.el.addEventListener("pointermove", (ev) => {
+    if (!drag) return;
+    const e = pane.extent, z = drag.view.zoom;
+    schedule(i, {
+      zoom: z,
+      u: drag.view.u - (ev.clientX - drag.x) / z / e[2],
+      v: drag.view.v - (ev.clientY - drag.y) / z / e[3],
+    });
+  });
+  const end = () => { drag = null; pane.el.classList.remove("dragging"); };
+  pane.el.addEventListener("pointerup", end);
+  pane.el.addEventListener("pointercancel", end);
+  pane.el.addEventListener("wheel", (ev) => {
+    if (!pane.extent) return;
+    ev.preventDefault();
+    const view = views[i], e = pane.extent, [w, h] = size(pane);
+    const rect = pane.el.getBoundingClientRect();
+    const px = ev.clientX - rect.left - w / 2, py = ev.clientY - rect.top - h / 2;
+    const step = ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaY;
+    const zoom = Math.min(Math.max(view.zoom * Math.exp(-step * 0.0015), 0.01), 2000);
+    // The mm under the pointer stays under it.
+    const u = view.u + px / e[2] * (1 / view.zoom - 1 / zoom);
+    const v = view.v + py / e[3] * (1 / view.zoom - 1 / zoom);
+    setView(i, { u, v, zoom });
+  }, { passive: false });
+});
+
+document.querySelectorAll("[data-fit]").forEach((b) => b.addEventListener("click", () => {
+  const i = +b.dataset.fit;
+  if (panes[i].extent) setView(i, fitView(panes[i]));
+}));
+$("link").addEventListener("change", () => {
+  if ($("link").checked && views[0]) { views[1] = { ...views[0] }; apply(1); }
+});
+window.addEventListener("resize", () => { apply(0); apply(1); });
+
+function setStatus(text, bad) { $("status").textContent = text; $("status").classList.toggle("bad", !!bad); }
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const type = response.headers.get("Content-Type") || "";
+  const body = type.includes("json") ? await response.json() : await response.text();
+  if (!response.ok) throw new Error(body.error || body || response.statusText);
+  return body;
+}
+
+function fmt(x) { return Number.isInteger(x) ? String(x) : x.toFixed(2); }
+
+function runLabel(run) {
+  const keep = ["Pixel accuracy", "Line IoU", "Point F1"];
+  const m = run.metrics.filter(([k]) => keep.includes(k)).map(([k, v]) => `${k.split(" ").map(w => w[0]).join("")} ${v.toFixed(1)}`);
+  return `${run.name}${run.kind === "tree" ? " (tree)" : ""}${m.length ? " · " + m.join(" ") : ""}`;
+}
+
+function pickRun() {
+  const run = runs.find((r) => r.name === $("run").value);
+  if (!run) { $("range").textContent = ""; return; }
+  $("density").value = fmt(run.px_per_mm);
+  const r = run.px_per_mm_range;
+  const parts = [r ? `trained ${fmt(r[0])}–${fmt(r[1])} px/mm` : `trained at ${fmt(run.px_per_mm)} px/mm`];
+  parts.push(`${run.classes} areas, ${run.lines} lines, ${run.points} points`);
+  if (run.epoch != null) parts.push(`epoch ${run.epoch}`);
+  $("range").textContent = parts.join(" · ");
+  $("run").title = run.metrics.map(([k, v]) => `${k}: ${v.toFixed(3)}`).join("\n");
+}
+
+async function loadRuns() {
+  runs = await api("api/runs");
+  const select = $("run"), was = select.value;
+  select.innerHTML = "";
+  for (const run of runs) {
+    const option = document.createElement("option");
+    option.value = run.name; option.textContent = runLabel(run);
+    select.appendChild(option);
+  }
+  if (runs.some((r) => r.name === was)) select.value = was;
+  if (!runs.length) setStatus("no runs under the runs folder", true);
+  pickRun();
+}
+
+async function refresh() {
+  let s;
+  try { s = await api("api/status"); } catch (e) { setStatus("server unreachable", true); return; }
+  const running = s.phase === "running";
+  $("infer").disabled = !s.input || running || !runs.length;
+  $("cancel").hidden = !running;
+  $("download").setAttribute("aria-disabled", s.output ? "false" : "true");
+  const log = $("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = s.log.join("\n");
+  if (atEnd) log.scrollTop = log.scrollHeight;
+  if (running) {
+    setStatus(`reading with ${s.run}… ${Math.round(s.elapsed || 0)} s`);
+    log.classList.remove("hidden");
+  } else if (s.phase === "failed") setStatus(s.log[s.log.length - 1] || "failed", true);
+  else if (s.phase === "cancelled") setStatus("cancelled");
+  else if (s.phase === "done") setStatus(`read with ${s.run} in ${Math.round(s.elapsed || 0)} s`);
+  else setStatus(s.input ? "ready" : "");
+
+  if (s.generation !== generation) {
+    generation = s.generation;
+    if (s.input) {
+      const i = s.input;
+      $("inName").innerHTML = "";
+      const b = document.createElement("b"); b.textContent = i.name;
+      $("inName").append(b, ` · 1:${i.scale} · ${i.objects} objects` + (i.warnings.length ? ` · ${i.warnings.length} warnings` : ""));
+      $("inName").title = i.warnings.join("\n");
+      if (!panes[0].svg || panes[0].name !== i.name + i.objects + i.extent) {
+        views[0] = null; if (!s.output) views[1] = null;
+        show(0, await api("api/input.svg"), i.extent);
+        panes[0].name = i.name + i.objects + i.extent;
+      }
+    } else clear(0, "Import an .omap, .xmap or .ocd map");
+    if (s.output) {
+      $("outName").innerHTML = "";
+      const b = document.createElement("b"); b.textContent = s.run;
+      $("outName").append(b);
+      show(1, await api("api/output.svg"), s.output.extent);
+    } else {
+      $("outName").textContent = "Network output";
+      clear(1, running ? "Reading…" : (s.input ? "Pick a run and press Inference" : "Import a map first"));
+    }
+  }
+  clearTimeout(polling);
+  polling = setTimeout(refresh, running ? 700 : 3000);
+}
+
+$("run").addEventListener("change", pickRun);
+$("import").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", async () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  setStatus(`importing ${file.name}…`);
+  try {
+    await api("api/import?name=" + encodeURIComponent(file.name), { method: "POST", body: file });
+    views[0] = views[1] = null;
+  } catch (e) { setStatus(e.message, true); }
+  $("file").value = "";
+  refresh();
+});
+$("infer").addEventListener("click", async () => {
+  try {
+    await api("api/infer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ run: $("run").value, px_per_mm: parseFloat($("density").value) || null }),
+    });
+  } catch (e) { setStatus(e.message, true); return; }
+  refresh();
+});
+$("cancel").addEventListener("click", async () => { await api("api/cancel", { method: "POST" }); refresh(); });
+$("logToggle").addEventListener("click", () => $("log").classList.toggle("hidden"));
+
+loadRuns().catch((e) => setStatus(e.message, true)).then(refresh);
+</script>
+</body>
+</html>

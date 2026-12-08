@@ -236,6 +236,7 @@ mod tests {
             "mauro net photo train",
             "mauro net image-to-map",
             "mauro net photo image-to-map",
+            "mauro net web",
             "mauro net show-batches",
             "mauro net describe",
         ];

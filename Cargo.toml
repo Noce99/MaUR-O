@@ -96,6 +96,9 @@ fontconfig = { version = "0.11", features = ["dlopen"] }
 # the wasm build o-mnia makes of this crate is kept clear of it.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = "3"
+# The HTTP server `mauro net web` serves its test page with: blocking, a
+# thread per request, nothing else. Native-only like ureq.
+tiny_http = "0.12"
 # The terminal user interface a bare `mauro` opens. Native-only like ureq:
 # the library never uses it, and o-mnia's wasm build never sees it.
 # crossterm comes with it, re-exported as ratatui::crossterm.

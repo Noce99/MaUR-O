@@ -126,6 +126,11 @@ min_line = 6
 point_threshold = 0.3
 outline_cover = 0.6
 
+[net.web]
+runs = "trainings"
+bind = "0.0.0.0"
+port = 8080
+
 [net.show-batches]
 into = "batches"
 batches = 2
