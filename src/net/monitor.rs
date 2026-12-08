@@ -11,7 +11,9 @@
 //!             whole (written to a sibling and renamed) twice a second
 //! losses      one line per step: `t|v <epoch> <iteration> <loss>`,
 //!             `t` for a training step and `v` for a validation one
-//! accuracy    the same, one line per step, for the share of pixels right (in %)
+//! accuracy    the same, one line per step, for the share right (in %): of
+//!             the pixels for the map networks, of the maps for the overprint
+//!             one
 //! line_iou    the same, for how much of the lines the run found (in %); only
 //!             a run with a lines layer writes it
 //! point_f1    the same, for how well the run found the point symbols (in %);
@@ -69,6 +71,11 @@ pub const LOSSES_FILE: &str = "losses";
 /// The file the run's pixel accuracies (in %) are appended to, in the
 /// losses file's own line format.
 pub const ACCURACY_FILE: &str = "accuracy";
+
+/// The names the accuracy goes by, written to [`ACCURACY_FILE`]: the map
+/// networks' share of pixels right, and the overprint network's share of
+/// maps right.
+const ACCURACY_METRICS: [&str; 2] = ["Pixel accuracy", "Accuracy"];
 /// The file the run's line IoUs (in %) are appended to, in the losses file's
 /// own line format. Only a run whose network has a lines layer makes it.
 pub const LINE_IOU_FILE: &str = "line_iou";
@@ -732,7 +739,7 @@ pub struct MonitorRenderer {
     steps: usize,
     /// Which metric is the loss, learned as the learner registers them.
     loss_id: Option<MetricId>,
-    /// Which metric is the pixel accuracy.
+    /// Which metric is the accuracy (one of [`ACCURACY_METRICS`]).
     accuracy_id: Option<MetricId>,
     /// Which metric is the line IoU, where there is one.
     line_iou_id: Option<MetricId>,
@@ -921,7 +928,7 @@ impl MetricsRenderer for MonitorRenderer {
     fn register_metric(&mut self, definition: MetricDefinition) {
         if definition.name.as_str() == "Loss" {
             self.loss_id = Some(definition.metric_id);
-        } else if definition.name.as_str() == "Pixel accuracy" {
+        } else if ACCURACY_METRICS.contains(&definition.name.as_str()) {
             self.accuracy_id = Some(definition.metric_id);
         } else if definition.name.as_str() == "Line IoU" {
             self.line_iou_id = Some(definition.metric_id);
@@ -1029,6 +1036,28 @@ mod tests {
         assert_eq!(point.class, "open land");
         assert_eq!(ClassIouPoint::parse("v 3 120 41.5 2048"), None);
         assert_eq!(ClassIouPoint::parse("v 3 120 41.5 2048 "), None);
+    }
+
+    #[test]
+    fn every_network_s_accuracy_is_written_down() {
+        use burn::train::metric::NumericAttributes;
+        let dir = tempfile::tempdir().unwrap();
+        let monitor = Monitor::new(dir.path().to_path_buf());
+        for name in ["Pixel accuracy", "Accuracy"] {
+            let mut renderer = monitor.renderer();
+            let id = MetricId::new(std::sync::Arc::new(name.to_string()));
+            renderer.register_metric(MetricDefinition {
+                metric_id: id.clone(),
+                name: std::sync::Arc::new(name.to_string()),
+                description: None,
+                attributes: NumericAttributes {
+                    unit: Some("%".to_string()),
+                    higher_is_better: true,
+                }
+                .into(),
+            });
+            assert_eq!(renderer.accuracy_id, Some(id), "{name}");
+        }
     }
 
     #[test]

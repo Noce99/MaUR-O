@@ -100,7 +100,7 @@ impl View {
     fn name(self) -> &'static str {
         match self {
             View::Loss => "Loss",
-            View::Accuracy => "Accuracy (% of pixels right)",
+            View::Accuracy => "Accuracy (% right: of the pixels, or of the maps)",
             View::LineIou => "Line IoU (% of the lines found)",
             View::PointF1 => "Point F1 (% of the point symbols found, and found right)",
             View::ScaleError => "Scale error (% out about how dense the picture is)",
