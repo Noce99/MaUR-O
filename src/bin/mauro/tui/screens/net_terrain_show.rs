@@ -98,4 +98,19 @@ mod tests {
         let args = command(&screen).unwrap();
         assert!(args.ends_with(&["--key".into(), "12".into(), "--key".into(), "34".into()]));
     }
+
+    #[test]
+    fn a_split_changed_is_given() {
+        let mut screen = NetTerrainShow::new();
+        type_into(&mut screen.form, DATASET, "data");
+        assert!(!command(&screen).unwrap().contains(&"--split".to_string()));
+        crate::tui::form::tests::press(
+            &mut screen.form,
+            SPLIT,
+            ratatui::crossterm::event::KeyCode::Right,
+        );
+        let args = command(&screen).unwrap();
+        let at = args.iter().position(|a| a == "--split").unwrap();
+        assert_eq!(args[at + 1], "val");
+    }
 }

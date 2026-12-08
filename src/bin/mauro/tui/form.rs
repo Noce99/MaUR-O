@@ -321,6 +321,13 @@ impl Form {
     /// Whether field `i` holds its argument's default (or, without one,
     /// nothing): not worth writing on the command line.
     pub fn is_default(&self, i: usize) -> bool {
+        // A choice is where it is, not what its text box holds.
+        if matches!(self.fields[i].kind, Kind::Choice(_)) {
+            return self.fields[i]
+                .default
+                .as_deref()
+                .is_none_or(|default| self.fields[i].choice_value() == default);
+        }
         let text = self.text(i);
         text.is_empty() || self.fields[i].default.as_deref() == Some(text)
     }
