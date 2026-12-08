@@ -271,6 +271,16 @@ impl OverprintDataset {
         })
     }
 
+    /// A dataset of nothing, rooted nowhere: for tests to fill in.
+    pub fn empty() -> OverprintDataset {
+        OverprintDataset {
+            root: PathBuf::new(),
+            maps: Vec::new(),
+            library: Vec::new(),
+            dpi: 150.0,
+        }
+    }
+
     /// The folder it was read from.
     pub fn root(&self) -> &Path {
         &self.root

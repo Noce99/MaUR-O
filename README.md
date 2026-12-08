@@ -69,6 +69,7 @@ together.
   - [A photo into a simplified map: `mauro net photo image-to-map`](#a-photo-into-a-simplified-map-mauro-net-photo-image-to-map)
 - [Finding printed courses: `mauro net overprint`](#finding-printed-courses-mauro-net-overprint)
   - [`mauro net overprint show`](#mauro-net-overprint-show)
+  - [`mauro net overprint train`](#mauro-net-overprint-train)
 - [Using it as a library](#using-it-as-a-library)
 - [Development](#development)
 - [Implementation Details](#implementation-details)
@@ -117,6 +118,7 @@ tool:
 | [`mauro net photo image-to-map`](#a-photo-into-a-simplified-map-mauro-net-photo-image-to-map) | Reads an aerial photo into a simplified map with a trained photo run. |
 | [`mauro net show-batches`](#mauro-net-show-batches) | Shows the batches the net is trained on. |
 | [`mauro net overprint show`](#mauro-net-overprint-show) | Draws courses onto clean maps of the overprint dataset, as the overprint network is trained on them. |
+| [`mauro net overprint train`](#mauro-net-overprint-train) | Trains a network to say whether a course is printed on a map, and scores it. |
 | [`mauro net web`](#mauro-net-web) | Serves a page to try trained runs on: a map beside what a run reads of it. |
 | [`mauro net describe`](#mauro-net-describe) | Writes the networks' architectures into a folder of versioned descriptors. |
 | [`mauro job run`](#mauro-job-run-watching-a-training-started-elsewhere) | Runs a training as a job the terminal interface can watch, from a batch script say. |
@@ -1720,7 +1722,7 @@ does, so a declaration cannot drift from the network it describes.
 
 ```bash
 cargo run --release -- net describe            # every network
-cargo run --release -- net describe tree       # one (unet, tree or resnet-unet)
+cargo run --release -- net describe tree       # one (unet, tree, resnet-unet or has-course)
 cargo run --release -- net describe --check    # write nothing: is the folder up to date?
 cargo run --release -- net describe tree --stdout
 ```
@@ -1733,11 +1735,12 @@ networks/
   image_to_omap/tree/0.1.json          one file per version
   image_to_omap/unet/0.1.json
   photo_to_map/resnet_unet/0.1.json    the photo network
+  overprint/has_course/0.1.json        the overprint network
 ```
 
 A network is described as `mauro net train` builds it by default, for the
 eleven classes of the sample symbol set, and the photo network as `mauro net
-photo train` builds it by default (ResNet-34), for six classes. **If the architecture is the same as
+photo train` builds it by default (ResNet-34), for six classes, and the overprint network as `mauro net overprint train` builds it. **If the architecture is the same as
 the latest version's, nothing is written; if it differs, the next version is**
 (`0.1`, `0.2`, …, or `1.0` with `--bump-major`) and the older ones stay as
 they were. Sameness is a hash of the architecture alone, so a version is not
@@ -1877,8 +1880,7 @@ Exit codes: 0 success, 1 usage error, 2 the map could not be made.
 
 ## Finding printed courses: `mauro net overprint`
 
-A third network, still being built (the plan is
-[mds/Overprint.md](mds/Overprint.md)): given a picture of a map, is a course
+A third network (the plan is [mds/Overprint.md](mds/Overprint.md)): given a picture of a map, is a course
 printed on it? It is trained on OrMaI's overprint dataset, about a thousand
 maps answered by hand (`course` or `clean`) and split into train, val and
 test by the ground they show. Unpack `overprint-v1.zip` into a folder of its
@@ -1918,6 +1920,56 @@ draws the same samples.
 
 Exit codes: 0 success, 1 usage error, 2 the dataset could not be read, or a
 sample drawn or written.
+
+### `mauro net overprint train`
+
+```bash
+mauro net overprint train [OPTIONS] [dataset] [trainings]
+mauro net overprint train dataset/overprint-v1 trainings --epochs 40
+```
+
+Trains `overprint/has_course`: a small residual network (2.5M values; four
+stages down to a sixteenth of the map, then dilated blocks for context) which
+answers with a heat map, one cell per 16 pixels, pooled into the map's chance
+by a soft maximum over the map (`--sharpness`, 8: near nought a mean, large
+the maximum). The network trains on the training maps, whole, and on each
+clean one again with a course drawn onto it, new every epoch. The heat map is
+learnt from too, where its answer is known: the drawn course's mask, and
+nought everywhere on a real clean map (`--cell-loss-weight`, 1, against the
+map's answer; a cell of a drawn course counts `--positive-cell-weight`, 5,
+times). A real map with a course counts `--course-weight` (2) times.
+
+Maps go through whole, in batches of maps of about one size: landscape,
+padded to canvases in steps of 512 pixels, at most `--batch-size` (6) maps and
+`--batch-pixels` (6,000,000) pixels to a batch, padding included. A map
+larger than `--max-pixels` (5,000,000) is scaled down to it, in training and
+when it is read afterwards. No batch may hold more than 8,000,000 pixels:
+past that, burn's CUDA matrix product asks for more blocks than a grid holds.
+Each training batch is scaled by a factor between `--min-scale` and
+`--max-scale` (0.8 and 1.1), turned, mirrored, its brightness and contrast
+varied by `--color-jitter` (0.1). The rate is warmed up to
+`--learning-rate` (0.001) and annealed down (AdamW, `--weight-decay` 0.0001).
+
+Each epoch reports the loss and, over the real maps only, the accuracy at an
+even chance, the AUC and the average precision. The run keeps the epoch with
+the lowest validation loss (`best.bpk`) and stops after `--patience` (10)
+epochs without a lower one (`0` never). It then reads the validation and test
+maps with it, chooses the threshold which finds `--recall` (0.98) of the
+validation courses, and scores the test at it. The run folder
+(`<trainings>/HasCourse_<date>/`) gets `evaluation.json` (the threshold, and
+accuracy, precision, recall, AUC and average precision on each split),
+`scores.csv` (every map's chance), `mistakes.csv` and `mistakes/<key>.png`
+(the heat map over each test map it got wrong).
+
+`--gpu` (1) picks the GPU by its index, and the backend is
+the one `mauro` was built with, as for `mauro net train`; `--workers` (4)
+threads read maps and draw courses ahead of it. Started from the terminal
+interface the run is a job, detached and watched from the jobs panel; on a
+Slurm cluster, `sbatches/overprint_train.sbatch` runs it through `mauro job
+run`.
+
+Exit codes: 0 success, 1 usage error, 2 the run could not be started or
+could not finish.
 
 ## Using it as a library
 

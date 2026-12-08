@@ -261,7 +261,9 @@ pub fn kind_of(args: &[String]) -> Option<&'static str> {
         .take_while(|a| !a.starts_with('-'))
         .collect();
     match words.as_slice() {
-        ["net", "train", ..] | ["net", "photo", "train", ..] => Some(TRAINING),
+        ["net", "train", ..]
+        | ["net", "photo", "train", ..]
+        | ["net", "overprint", "train", ..] => Some(TRAINING),
         ["net", "web", ..] => Some(SERVER),
         _ => None,
     }
@@ -413,6 +415,11 @@ mod tests {
             kind("net photo train --gpu 0 photos trainings"),
             Some(TRAINING)
         );
+        assert_eq!(
+            kind("net overprint train dataset trainings"),
+            Some(TRAINING)
+        );
+        assert_eq!(kind("net overprint show dataset"), None);
         assert_eq!(kind("net web --port 8765"), Some(SERVER));
         assert_eq!(kind("net --help"), None);
         assert_eq!(kind("net dataset a.omap out"), None);

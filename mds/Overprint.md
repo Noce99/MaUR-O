@@ -23,7 +23,10 @@ threshold leans towards finding every course.
 | Dataset reader | `src/net/overprint/data.rs` | done |
 | Course renderer | `src/overprint.rs` (on `course::layout`), `src/net/overprint/synthetic.rs` | done; the looks still to be tuned by eye |
 | `mauro net overprint show` | `src/bin/mauro/net_overprint_show.rs`, its TUI screen | done |
-| The network, training, evaluation | | not started |
+| The network | `src/net/overprint/net.rs`, `networks/overprint/has_course/0.1.json` | done |
+| Batches | `src/net/overprint/batches.rs` | done: whole maps, landscape, on 512-px canvases |
+| `mauro net overprint train` | `src/net/overprint/training.rs`, `src/bin/mauro/net_overprint_train.rs`, its TUI screen, `sbatches/overprint_train.sbatch` | done; no full run yet |
+| Evaluation | `src/net/overprint/evaluate.rs` | done, at the end of every run |
 
 ## The pieces
 

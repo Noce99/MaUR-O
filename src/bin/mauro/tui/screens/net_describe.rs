@@ -18,7 +18,11 @@ impl NetDescribe {
             &["net", "describe"],
             "Describe",
             vec![
-                Field::choice("Network", &["all", "unet", "tree", "resnet-unet"]).arg("model"),
+                Field::choice(
+                    "Network",
+                    &["all", "unet", "tree", "resnet-unet", "has-course"],
+                )
+                .arg("model"),
                 Field::path("Networks folder", Pick::Folder).arg("networks_dir"),
                 Field::toggle("Check only").arg("check"),
                 Field::toggle("Bump major").arg("bump_major"),

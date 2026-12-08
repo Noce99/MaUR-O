@@ -597,7 +597,7 @@ pub const REFERENCE_SCALE_HEAD: bool = true;
 pub const REFERENCE_PHOTO_CLASSES: usize = 6;
 
 /// The networks the registry follows, in the order a listing shows them.
-pub const BLESSED: [&str; 3] = ["unet", "tree", "resnet_unet"];
+pub const BLESSED: [&str; 4] = ["unet", "tree", "resnet_unet", "has_course"];
 
 /// The descriptor of the network called `name` as `mauro net train` builds it
 /// by default (the command line's own defaults, for [`REFERENCE_CLASSES`]),
@@ -624,6 +624,8 @@ pub fn blessed(name: &str) -> Option<NetDescriptor> {
         ),
         // ResNet-34, as `mauro net photo train` builds it by default.
         "resnet_unet" => Some(PhotoUNetConfig::new(REFERENCE_PHOTO_CLASSES).describe()),
+        // Its configuration has no dataset in it: as it is built.
+        "has_course" => Some(crate::net::overprint::net::HasCourseConfig::new().describe()),
         _ => None,
     }
 }

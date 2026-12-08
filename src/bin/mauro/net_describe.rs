@@ -55,6 +55,8 @@ enum Which {
     Tree,
     /// The photo network: a U-Net on a ResNet.
     ResnetUnet,
+    /// The overprint network: is a course printed on this map?
+    HasCourse,
 }
 
 #[derive(Parser)]
@@ -62,7 +64,7 @@ enum Which {
     name = "describe",
     version,
     about = "Writes the architecture of the networks into a folder of versioned descriptors.\n\n\
-             The descriptor is built from the code, as `net train` and `net photo train` build \
+             The descriptor is built from the code, as `net train`, `net photo train` and `net overprint train` build \
              the network by default; if it differs from the latest version of that network the next version is \
              written, and if not nothing is. --check says whether the folder is up to date \
              without writing anything, and fails if it is not."
@@ -124,6 +126,7 @@ fn chosen(which: Which) -> Vec<NetDescriptor> {
         Which::Unet => vec!["unet"],
         Which::Tree => vec!["tree"],
         Which::ResnetUnet => vec!["resnet_unet"],
+        Which::HasCourse => vec!["has_course"],
     };
     names
         .into_iter()

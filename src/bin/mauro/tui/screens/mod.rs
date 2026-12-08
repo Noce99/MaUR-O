@@ -11,6 +11,7 @@ pub mod net_describe;
 pub mod net_grid_to_map;
 pub mod net_image_to_map;
 pub mod net_overprint_show;
+pub mod net_overprint_train;
 pub mod net_photo_image_to_map;
 pub mod net_photo_train;
 pub mod net_show_batches;

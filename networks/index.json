@@ -58,6 +58,19 @@
       ]
     },
     {
+      "scope": "overprint",
+      "name": "has_course",
+      "latest": "0.1",
+      "versions": [
+        {
+          "version": "0.1",
+          "hash": "dbaa52313c3f801a",
+          "generated_at": "2026-12-08T12:49:12Z",
+          "git_commit": "a997bdb-dirty"
+        }
+      ]
+    },
+    {
       "scope": "photo_to_map",
       "name": "resnet_unet",
       "latest": "0.2",

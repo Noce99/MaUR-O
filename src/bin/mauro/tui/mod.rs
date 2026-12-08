@@ -234,6 +234,7 @@ mod tests {
             "mauro net grid-to-map",
             "mauro net train",
             "mauro net photo train",
+            "mauro net overprint train",
             "mauro net image-to-map",
             "mauro net photo image-to-map",
             "mauro net web",
