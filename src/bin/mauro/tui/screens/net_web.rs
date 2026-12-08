@@ -1,7 +1,8 @@
 //! `mauro net web`'s screen: the folder of runs, and where the test page is served.
 //!
-//! The server runs on the job screen until it is cancelled there; the
-//! address to open is the first thing it prints.
+//! The server is a job: started detached, it goes on with the interface
+//! closed, and is listed (and stopped) under the jobs panel's Servers tab,
+//! whose screen shows the address to open.
 
 use crate::tui::form::{Field, Form, Tool};
 use crate::tui::widgets::Pick;
@@ -40,6 +41,10 @@ impl Tool for NetWeb {
 
     fn explain(&self) -> fn(i32) -> Option<&'static str> {
         crate::net_web::exit_meaning
+    }
+
+    fn background(&self) -> Option<&'static str> {
+        Some(crate::jobs::SERVER)
     }
 
     fn args(&self) -> Result<Vec<String>, String> {

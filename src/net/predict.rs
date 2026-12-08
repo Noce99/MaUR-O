@@ -110,6 +110,7 @@ use crate::ground_truth::{BACKGROUND, NO_ROTATION};
 use crate::label_set::LabelSet;
 use crate::line_vector::{LineGrid, LineSettings};
 use crate::point_vector::{peaks, Peak, PointGrid, DEFAULT_POINT_THRESHOLD};
+use crate::progress::Progress;
 use crate::render::{render_map_over, to_rgb_image, Extent};
 use crate::symbol_kinds::Entry;
 use crate::vectorize::{
@@ -307,6 +308,20 @@ pub fn predict_image_layers(
     line_threshold: f32,
     device: &Device,
 ) -> Layers {
+    predict_layers(model, image, tile, overlap, line_threshold, false, device)
+}
+
+/// [`predict_image_layers`], with a [`Progress`] bar over the tiles where
+/// `progress` asks for one.
+fn predict_layers(
+    model: &UNet,
+    image: &RgbImage,
+    tile: usize,
+    overlap: usize,
+    line_threshold: f32,
+    progress: bool,
+    device: &Device,
+) -> Layers {
     let step = 1 << DEPTH;
     let (width, height) = (image.width() as usize, image.height() as usize);
 
@@ -345,8 +360,16 @@ pub fn predict_image_layers(
     // overwrites a pixel it saw better than the tile before it did.
     let mut margin = vec![0u32; width * height];
 
-    for top in starts(padded_height, tile, stride) {
-        for left in starts(padded_width, tile, stride) {
+    let (rows, columns) = (
+        starts(padded_height, tile, stride),
+        starts(padded_width, tile, stride),
+    );
+    let mut bar = progress.then(|| Progress::new(PROGRESS_TILES, rows.len() * columns.len()));
+    for &top in &rows {
+        for &left in &columns {
+            if let Some(bar) = &mut bar {
+                bar.tick();
+            }
             let input = tile_tensor(image, left, top, tile, device);
             // `classes + 1` class logits, the frame last, then the sine and
             // the cosine of the angle, then a logit for each line symbol.
@@ -423,6 +446,9 @@ pub fn predict_image_layers(
                 }
             }
         }
+    }
+    if let Some(bar) = bar {
+        bar.finish();
     }
     Layers {
         grid,
@@ -533,12 +559,13 @@ pub fn read_back(
         mut grid,
         lines,
         points,
-    } = predict_image_layers(
+    } = predict_layers(
         model,
         resampled.as_ref().unwrap_or(picture),
         settings.tile,
         settings.overlap,
         settings.line_threshold,
+        settings.progress,
         device,
     );
     // A symbol with no pattern to turn gets no angle, whatever the two
@@ -1034,7 +1061,14 @@ pub struct ReadBackSettings {
     /// are put back together into them — see [`crate::assemble`]. `None`
     /// writes every class with its own symbol, as the network said it.
     pub assemble: Option<Assemble>,
+    /// Whether to draw a [`Progress`] bar over the tiles as the network
+    /// reads them, labelled [`PROGRESS_TILES`]: for a tool reading one
+    /// large picture, and not for a training reading its sheets.
+    pub progress: bool,
 }
+
+/// The label of the bar [`ReadBackSettings::progress`] draws.
+pub const PROGRESS_TILES: &str = "reading the tiles";
 
 impl ReadBackSettings {
     /// The settings a run of `crop` pixels wants, over a picture drawn at
@@ -1062,6 +1096,7 @@ impl ReadBackSettings {
             lines: LineSettings::default(),
             point_threshold: DEFAULT_POINT_THRESHOLD,
             assemble: Some(Assemble::default()),
+            progress: false,
         }
     }
 

@@ -48,6 +48,10 @@
   }
   #log.hidden { display: none; }
   .metrics { color: var(--dim); font-size: 12px; }
+  #progress { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(420px, 80%); z-index: 2; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
+  #progressText { color: var(--dim); margin-bottom: 8px; }
+  .track { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+  #progressFill { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
 </style>
 </head>
 <body>
@@ -62,6 +66,7 @@
   <button id="infer" class="primary" disabled>Inference</button>
   <button id="cancel" hidden>Cancel</button>
   <label><input id="link" type="checkbox" checked> Link views</label>
+  <span id="queue" class="metrics"></span>
   <span id="status"></span>
 </header>
 <main>
@@ -77,7 +82,8 @@
         <button id="logToggle">Log</button>
         <a id="download" class="button" aria-disabled="true" href="api/output.omap">Download .omap</a>
       </span></div>
-    <div class="view" id="v1"><div class="empty">Pick a run and press Inference</div></div>
+    <div class="view" id="v1"><div class="empty">Pick a run and press Inference</div>
+      <div id="progress" hidden><div id="progressText"></div><div class="track"><div id="progressFill"></div></div></div></div>
     <pre id="log" class="hidden"></pre>
   </section>
 </main>
@@ -241,23 +247,50 @@ async function loadRuns() {
   pickRun();
 }
 
+// The reading the right half shows: the latest of the map on the left.
+let shown = null;
+let shownKey = "";
+
+function showProgress(task) {
+  const box = $("progress");
+  if (!task || task.phase !== "running" && task.phase !== "queued") { box.hidden = true; return; }
+  box.hidden = false;
+  const pct = Math.round(task.fraction * 100);
+  $("progressText").textContent = task.phase === "queued"
+    ? `#${task.id} waiting: ${task.ahead} ahead of it · ${Math.round(task.elapsed)} s`
+    : `#${task.id} ${task.stage} · ${pct}% · ${Math.round(task.elapsed)} s`;
+  $("progressFill").style.width = (task.phase === "queued" ? 0 : pct) + "%";
+}
+
 async function refresh() {
   let s;
   try { s = await api("api/status"); } catch (e) { setStatus("server unreachable", true); return; }
-  const running = s.phase === "running";
-  $("infer").disabled = !s.input || running || !runs.length;
-  $("cancel").hidden = !running;
-  $("download").setAttribute("aria-disabled", s.output ? "false" : "true");
+  shown = s.shown;
+  const busy = s.tasks.some((t) => t.phase === "running" || t.phase === "queued");
+  $("infer").disabled = !s.input || !runs.length;
+  $("cancel").hidden = !shown || (shown.phase !== "running" && shown.phase !== "queued");
+  const download = $("download");
+  download.setAttribute("aria-disabled", shown && shown.output ? "false" : "true");
+  if (shown) download.href = "api/output.omap?task=" + shown.id;
+
+  const going = s.tasks.find((t) => t.phase === "running");
+  const waiting = s.tasks.filter((t) => t.phase === "queued").length;
+  $("queue").textContent = going || waiting
+    ? `Queue: ${going ? `#${going.id} ${Math.round(going.fraction * 100)}%` : "idle"}${waiting ? ` · ${waiting} waiting` : ""}`
+    : "";
+  $("queue").title = s.tasks.filter((t) => t.phase === "running" || t.phase === "queued")
+    .map((t) => `#${t.id} ${t.phase} ${t.name} · ${t.run} · from ${t.from}`).join("\n");
+
   const log = $("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
-  log.textContent = s.log.join("\n");
+  log.textContent = shown ? shown.log.join("\n") : "";
   if (atEnd) log.scrollTop = log.scrollHeight;
-  if (running) {
-    setStatus(`reading with ${s.run}… ${Math.round(s.elapsed || 0)} s`);
-    log.classList.remove("hidden");
-  } else if (s.phase === "failed") setStatus(s.log[s.log.length - 1] || "failed", true);
-  else if (s.phase === "cancelled") setStatus("cancelled");
-  else if (s.phase === "done") setStatus(`read with ${s.run} in ${Math.round(s.elapsed || 0)} s`);
-  else setStatus(s.input ? "ready" : "");
+  if (!shown) setStatus(s.input ? "ready" : "");
+  else if (shown.phase === "queued") setStatus(`#${shown.id} queued, ${shown.ahead} ahead`);
+  else if (shown.phase === "running") setStatus(`#${shown.id} reading with ${shown.run}… ${Math.round(shown.elapsed)} s`);
+  else if (shown.phase === "failed") setStatus(shown.log[shown.log.length - 1] || "failed", true);
+  else if (shown.phase === "cancelled") setStatus(`#${shown.id} cancelled`);
+  else setStatus(`#${shown.id} read with ${shown.run} in ${Math.round(shown.elapsed)} s`);
+  showProgress(shown);
 
   if (s.generation !== generation) {
     generation = s.generation;
@@ -267,24 +300,31 @@ async function refresh() {
       const b = document.createElement("b"); b.textContent = i.name;
       $("inName").append(b, ` · 1:${i.scale} · ${i.objects} objects` + (i.warnings.length ? ` · ${i.warnings.length} warnings` : ""));
       $("inName").title = i.warnings.join("\n");
-      if (!panes[0].svg || panes[0].name !== i.name + i.objects + i.extent) {
-        views[0] = null; if (!s.output) views[1] = null;
+      if (!panes[0].svg || panes[0].name !== i.id) {
+        views[0] = null; views[1] = null; shownKey = "";
         show(0, await api("api/input.svg"), i.extent);
-        panes[0].name = i.name + i.objects + i.extent;
+        panes[0].name = i.id;
       }
     } else clear(0, "Import an .omap, .xmap or .ocd map");
-    if (s.output) {
-      $("outName").innerHTML = "";
-      const b = document.createElement("b"); b.textContent = s.run;
-      $("outName").append(b);
-      show(1, await api("api/output.svg"), s.output.extent);
-    } else {
-      $("outName").textContent = "Network output";
-      clear(1, running ? "Reading…" : (s.input ? "Pick a run and press Inference" : "Import a map first"));
+    const key = shown ? `${shown.id}:${shown.phase}` : "";
+    if (key !== shownKey) {
+      shownKey = key;
+      if (shown && shown.output) {
+        $("outName").innerHTML = "";
+        const b = document.createElement("b"); b.textContent = shown.run;
+        $("outName").append(b, ` · #${shown.id} · ${shown.density} px/mm`);
+        show(1, await api("api/output.svg?task=" + shown.id), shown.output);
+      } else {
+        $("outName").textContent = shown ? `#${shown.id} · ${shown.run}` : "Network output";
+        clear(1, !shown ? (s.input ? "Pick a run and press Inference" : "Import a map first")
+          : shown.phase === "failed" ? "The reading failed: see the log"
+          : shown.phase === "cancelled" ? "Cancelled" : "");
+        if (shown && (shown.phase === "running" || shown.phase === "queued")) $("log").classList.remove("hidden");
+      }
     }
   }
   clearTimeout(polling);
-  polling = setTimeout(refresh, running ? 700 : 3000);
+  polling = setTimeout(refresh, busy ? 700 : 3000);
 }
 
 $("run").addEventListener("change", pickRun);
@@ -310,7 +350,11 @@ $("infer").addEventListener("click", async () => {
   } catch (e) { setStatus(e.message, true); return; }
   refresh();
 });
-$("cancel").addEventListener("click", async () => { await api("api/cancel", { method: "POST" }); refresh(); });
+$("cancel").addEventListener("click", async () => {
+  if (!shown) return;
+  try { await api("api/cancel?task=" + shown.id, { method: "POST" }); } catch (e) { setStatus(e.message, true); }
+  refresh();
+});
 $("logToggle").addEventListener("click", () => $("log").classList.toggle("hidden"));
 
 loadRuns().catch((e) => setStatus(e.message, true)).then(refresh);

@@ -331,7 +331,12 @@ impl Home {
         let shown = self.shown();
         if shown.is_empty() {
             frame.render_widget(
-                Paragraph::new("None yet. Start a training and it shows up here.").dim(),
+                Paragraph::new(if KINDS[self.tab] == jobs::SERVER {
+                    "None yet. Start mauro net web and it shows up here."
+                } else {
+                    "None yet. Start a training and it shows up here."
+                })
+                .dim(),
                 list,
             );
             return;
@@ -348,6 +353,25 @@ impl Home {
     }
 }
 
+/// A server's queue in a few words: the reading going, how far, and how
+/// many wait.
+fn server_progress(dir: &std::path::Path) -> String {
+    let queue = crate::net_web::QueueEntry::read_all(dir);
+    let waiting = queue
+        .iter()
+        .filter(|e| e.phase == crate::net_web::Phase::Queued)
+        .count();
+    let going = queue
+        .iter()
+        .find(|e| e.phase == crate::net_web::Phase::Running)
+        .map(|e| format!(" #{} {:.0}%", e.id, e.fraction * 100.0));
+    match (going, waiting) {
+        (None, 0) => String::new(),
+        (going, 0) => going.unwrap_or_default(),
+        (going, n) => format!("{} +{n} waiting", going.unwrap_or_default()),
+    }
+}
+
 /// A job as one row of the list: a mark for how it is, its name, how far it is.
 fn job_row(job: &Job) -> ListItem<'static> {
     let status = job.status();
@@ -361,18 +385,22 @@ fn job_row(job: &Job) -> ListItem<'static> {
         Health::Over(State::Stopped) => ("■", Color::Yellow, "stopped"),
         Health::Over(_) => ("✗", Color::Red, "failed"),
     };
-    let progress = status.map_or(String::new(), |s| {
-        if s.epochs > 0 {
-            format!(
-                " {}/{} {:.0}%",
-                s.epoch,
-                s.epochs,
-                s.overall_fraction() * 100.0
-            )
-        } else {
-            String::new()
-        }
-    });
+    let progress = if job.kind == jobs::SERVER {
+        server_progress(&job.dir)
+    } else {
+        status.map_or(String::new(), |s| {
+            if s.epochs > 0 {
+                format!(
+                    " {}/{} {:.0}%",
+                    s.epoch,
+                    s.epochs,
+                    s.overall_fraction() * 100.0
+                )
+            } else {
+                String::new()
+            }
+        })
+    };
     ListItem::new(Line::from(vec![
         Span::styled(format!(" {mark} "), Style::new().fg(color)),
         Span::raw(job.title()),

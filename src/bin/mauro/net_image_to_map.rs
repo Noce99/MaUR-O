@@ -396,6 +396,7 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
             lines: LineSettings::default(),
             point_threshold: DEFAULT_POINT_THRESHOLD,
             assemble,
+            progress: false,
         };
         let done = read_back_tree(
             &model,
@@ -509,6 +510,9 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
             },
             point_threshold: args.point_threshold,
             assemble,
+            // A bar over the tiles, where one is drawn at all: a terminal,
+            // or a caller asking for it through the environment.
+            progress: true,
         };
         let reading = settings.reading_resolution();
         let factor = reading / resolution;

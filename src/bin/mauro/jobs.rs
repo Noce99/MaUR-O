@@ -1,7 +1,7 @@
 //! Jobs that outlive the interface: started detached, found again by whoever
 //! opens the interface next.
 //!
-//! A long job — for now only a training — is not run on the job screen like
+//! A long job — a training, or a server — is not run on the job screen like
 //! the rest: it is `mauro` started as a process of its own, in a group of its
 //! own and with its output going to a file, the way a shell's trailing `&`
 //! would, so closing the interface (or the terminal) leaves it running. What
@@ -43,8 +43,11 @@ const PARAMETERS_FILE: &str = "parameters";
 /// What kind of job this is, which is the tab it is listed under.
 pub const TRAINING: &str = "Training";
 
+/// A server, which serves until it is stopped (`mauro net web`).
+pub const SERVER: &str = "Server";
+
 /// Every kind of job there is, in the order the tabs show them.
-pub const KINDS: [&str; 1] = [TRAINING];
+pub const KINDS: [&str; 2] = [TRAINING, SERVER];
 
 /// Where the job folders live: the platform's state directory, or the
 /// temporary one where there is none.
@@ -132,8 +135,16 @@ impl Job {
         }
     }
 
-    /// A name to list it by: the run's folder name where it has one.
+    /// A name to list it by: the run's folder name where it has one, a
+    /// server's command line.
     pub fn title(&self) -> String {
+        if self.kind == SERVER {
+            return self
+                .command
+                .strip_prefix("mauro ")
+                .unwrap_or(&self.command)
+                .to_string();
+        }
         self.status()
             .and_then(|s| s.run)
             .and_then(|run| run.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -251,6 +262,7 @@ pub fn kind_of(args: &[String]) -> Option<&'static str> {
         .collect();
     match words.as_slice() {
         ["net", "train", ..] | ["net", "photo", "train", ..] => Some(TRAINING),
+        ["net", "web", ..] => Some(SERVER),
         _ => None,
     }
 }
@@ -401,6 +413,7 @@ mod tests {
             kind("net photo train --gpu 0 photos trainings"),
             Some(TRAINING)
         );
+        assert_eq!(kind("net web --port 8765"), Some(SERVER));
         assert_eq!(kind("net --help"), None);
         assert_eq!(kind("net dataset a.omap out"), None);
         assert_eq!(kind("render map.omap"), None);

@@ -70,7 +70,7 @@ Cargo workspace — one crate, one binary (`mauro`) with a subcommand per tool.
 | `mauro net show-batches` | Draw the batches a run would be trained on, from the tensors, to check the labels. |
 | `mauro net photo train` | Train the photo network (`src/net/photo/`) on a dataset of aerial photos and their classes (CluMaIn's frame folders: `foto.jpg`, `classi[-<id>].png`, `metadata.json`, and `classes.json`), split into training and validation **by place**; `--backbone-weights` is a ResNet-18/34 `.safetensors` of ImageNet weights. |
 | `mauro net photo image-to-map` | Read an aerial photo with a trained photo run into a simplified `.omap` (`net/photo/predict.rs`): one plain area symbol per class, the photo tiled, resampled to the density the run trained at (`--pixel-size`, a world file, or the run's `ground_resolution`). |
-| `mauro net web` | Serve a test page (`tiny_http`, native-only; the page is `net_web.html`, compiled in): import a map, draw it on the left, read it with a run (`image-to-map` as a child process) and draw the result on the right, the two SVG views panned/zoomed together. One shared session, no auth, `--bind 0.0.0.0` by default (VPN). |
+| `mauro net web` | Serve a test page (`tiny_http`, native-only; the page is `net_web.html`, compiled in): import a map, draw it on the left, read it with a run (`image-to-map` as a child process) and draw the result on the right, the two SVG views panned/zoomed together. One shared session, no auth, `--bind 0.0.0.0` by default (VPN). From the TUI it is a background job of kind `Server` (`jobs::SERVER`, its own jobs tab), reporting through `net/monitor.rs` like a training; `s` on its watch screen stops it (`Server::unblock`). Readings are a FIFO queue on one worker thread; the server writes it to the job folder's `queue` file (`net_web::QueueEntry`), which `tui/watch.rs` draws as a bar plus a list and the jobs list sums up. Progress is parsed from `image-to-map`'s tiles bar (`ReadBackSettings::progress`, `PROGRESS_TILES`). |
 | `mauro net describe` | Write each network's architecture (`net/describe.rs`) into the versioned `networks/` folder; `--check` is the CI/hook gate. |
 | `mauro job run` | Run a training in the foreground as a job the TUI can watch: makes the job folder (`jobs::create`, with `host=`/`slurm=`), runs the command with `MAURO_JOB_DIR` set, tees its output into `output.log`. What `sbatches/*.sbatch` use, so the TUI on the login node watches a GPU node's run through the shared home. |
 
@@ -83,7 +83,7 @@ argument list, checks it with `tui::check` (the same clap `Cli`), and runs
 `mauro` with it as a child process (`tui/job.rs`, which sets
 `progress::LIVE_ENV` so progress bars still draw through the pipe) — so it
 can't drift from the CLI. The one exception to "runs and waits" is a long job
-(`mauro net train`, a `Tool::background()` kind): `jobs.rs` (outside
+(`mauro net train`, or the `mauro net web` server: a `Tool::background()` kind): `jobs.rs` (outside
 `tui/`, shared with `mauro job run`) starts it
 detached (own process group, output to a file) with `MAURO_JOB_DIR` set, and
 it reports through that folder (`net/monitor.rs`: `status`, `losses`, and a

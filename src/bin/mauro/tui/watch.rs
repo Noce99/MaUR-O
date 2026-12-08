@@ -46,6 +46,7 @@ use super::gpu::{Gpu, Probe};
 use super::Action;
 use crate::defaults::{Parameter, Source};
 use crate::jobs::{Health, Job};
+use crate::net_web::{Phase, QueueEntry};
 
 /// What the chart shows. Tab goes through the ones the run has numbers for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -342,12 +343,34 @@ impl Watch {
         matches!(self.health, Health::Alive(_) | Health::Waiting)
     }
 
+    /// Whether the job is a server (`mauro net web`): no epochs, no losses,
+    /// nothing to pause, and an address to open.
+    fn server(&self) -> bool {
+        self.job.kind == crate::jobs::SERVER
+    }
+
+    /// The addresses a server printed when it started listening.
+    fn addresses(&self) -> Vec<String> {
+        let text = std::fs::read_to_string(self.job.dir.join("output.log")).unwrap_or_default();
+        text.lines()
+            .filter_map(|line| {
+                let at = line.find("http://")?;
+                let rest = &line[at..];
+                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                Some(rest[..end].to_string())
+            })
+            // Where it listens, which is not an address to open.
+            .filter(|address| !address.contains("//0.0.0.0") && !address.contains("//[::]"))
+            .take(3)
+            .collect()
+    }
+
     pub fn handle(&mut self, key: KeyEvent) -> Action {
         let confirming = std::mem::take(&mut self.confirming);
         self.message = None;
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Left => return Action::Back,
-            KeyCode::Tab | KeyCode::BackTab => self.view = self.next_view(),
+            KeyCode::Tab | KeyCode::BackTab if !self.server() => self.view = self.next_view(),
             // The parameters panel's scroll: clamped to what there is when
             // it is drawn, where the panel's height is known.
             KeyCode::Up => self.parameters_scroll = self.parameters_scroll.saturating_sub(1),
@@ -356,7 +379,7 @@ impl Watch {
             KeyCode::PageDown => self.parameters_scroll += 10,
             KeyCode::Home => self.parameters_scroll = 0,
             KeyCode::End => self.parameters_scroll = usize::MAX / 2,
-            KeyCode::Char('p') | KeyCode::Char(' ') if self.running() => {
+            KeyCode::Char('p') | KeyCode::Char(' ') if self.running() && !self.server() => {
                 let paused = matches!(self.health, Health::Alive(State::Paused));
                 let control = if paused { Control::Run } else { Control::Pause };
                 if let Err(e) = self.job.ask(control) {
@@ -385,6 +408,23 @@ impl Watch {
     }
 
     pub fn draw(&mut self, frame: &mut Frame) {
+        if self.server() {
+            let [left, output] = Layout::horizontal([Constraint::Length(46), Constraint::Min(20)])
+                .areas(frame.area());
+            self.draw_left(frame, left);
+            let queue = QueueEntry::read_all(&self.job.dir);
+            let wanted = 2
+                + queue.len().max(1) as u16
+                + 3 * u16::from(queue.iter().any(|e| e.phase == Phase::Running));
+            let [queue_area, output] = Layout::vertical([
+                Constraint::Length(wanted.min(output.height.saturating_sub(6).max(5))),
+                Constraint::Min(4),
+            ])
+            .areas(output);
+            draw_queue(frame, queue_area, &queue);
+            self.draw_output(frame, output);
+            return;
+        }
         let panel = self.gpu_panel();
         let gpu_height = match &panel {
             GpuPanel::Hidden => 0,
@@ -400,6 +440,28 @@ impl Watch {
         .areas(frame.area());
         let [left, loss] =
             Layout::horizontal([Constraint::Length(46), Constraint::Min(20)]).areas(top);
+        self.draw_left(frame, left);
+        self.draw_loss(frame, loss);
+        draw_gpu(frame, gpu, &panel);
+        self.draw_bars(frame, epoch, whole);
+    }
+
+    /// What a job prints, its last lines: a server's requests and readings.
+    fn draw_output(&self, frame: &mut Frame, area: Rect) {
+        let lines: Vec<Line> = self
+            .job
+            .output_tail(area.height.saturating_sub(2) as usize)
+            .into_iter()
+            .map(Line::from)
+            .collect();
+        frame.render_widget(
+            Paragraph::new(lines).block(Block::bordered().title(" Output ")),
+            area,
+        );
+    }
+
+    /// The commands, and under them the parameters.
+    fn draw_left(&mut self, frame: &mut Frame, left: Rect) {
         // The commands as tall as they are, leaving the parameters at least
         // a few rows; the parameters the rest.
         let commands_lines = self.commands_lines();
@@ -424,9 +486,6 @@ impl Watch {
             commands,
         );
         self.draw_parameters(frame, parameters);
-        self.draw_loss(frame, loss);
-        draw_gpu(frame, gpu, &panel);
-        self.draw_bars(frame, epoch, whole);
     }
 
     /// What to show of the GPUs: the ones the job holds memory on, a word
@@ -575,7 +634,12 @@ impl Watch {
         if let Some(place) = place {
             lines.push(Line::from(place).dim());
         }
-        if let Some(status) = &self.status {
+        if self.server() {
+            for address in self.addresses() {
+                lines.push(Line::from(format!("open {address}")).cyan());
+            }
+        }
+        if let Some(status) = self.status.as_ref().filter(|_| !self.server()) {
             if let Some(run) = &status.run {
                 lines.push(Line::from(format!("run: {}", run.display())).dim());
             }
@@ -626,6 +690,14 @@ impl Watch {
                 lines.push(Line::styled(message.clone(), Style::new().fg(Color::Red)));
             }
         }
+        if let Some(message) = self
+            .status
+            .as_ref()
+            .filter(|_| self.server())
+            .and_then(|status| status.message.clone())
+        {
+            lines.push(Line::styled(message, Style::new().fg(Color::Red)));
+        }
         if matches!(self.health, Health::Over(State::Failed) | Health::Lost) {
             for line in self.job.output_tail(4) {
                 lines.push(Line::from(line).dim());
@@ -635,7 +707,16 @@ impl Watch {
         let key = |k: &'static str, what: String| {
             Line::from(vec![Span::raw(format!(" {k:<5}")).bold(), Span::raw(what)])
         };
-        if self.running() {
+        if self.running() && self.server() {
+            lines.push(key(
+                "s",
+                if self.confirming {
+                    "press s again to stop; anything else cancels".into()
+                } else {
+                    "stop the server".into()
+                },
+            ));
+        } else if self.running() {
             let paused = matches!(self.health, Health::Alive(State::Paused));
             lines.push(key("p", if paused { "resume" } else { "pause" }.into()));
             lines.push(key(
@@ -649,7 +730,9 @@ impl Watch {
         } else {
             lines.push(key("x", "forget this job (the run's files stay)".into()));
         }
-        lines.push(key("Tab", format!("show the {}", self.next_view().short())));
+        if !self.server() {
+            lines.push(key("Tab", format!("show the {}", self.next_view().short())));
+        }
         lines.push(key(
             "Esc",
             "back — the job goes on without this screen".into(),
@@ -1015,6 +1098,65 @@ fn read_lines<T>(
 }
 
 /// A bar `fraction` full, with the percentage written in the middle.
+/// A server's queue: the reading going as a bar, then those waiting in
+/// their order, then the latest that are over.
+fn draw_queue(frame: &mut Frame, area: Rect, queue: &[QueueEntry]) {
+    let waiting = queue.iter().filter(|e| e.phase == Phase::Queued).count();
+    let title = format!(" Queue · {waiting} waiting ");
+    let block = Block::bordered().title(title);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if queue.is_empty() {
+        frame.render_widget(
+            Paragraph::new("Nothing asked for yet: press Inference on the page.").dim(),
+            inner,
+        );
+        return;
+    }
+    let mut rest = inner;
+    if let Some(going) = queue.iter().find(|e| e.phase == Phase::Running) {
+        let [gauge, below] =
+            Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(rest);
+        let title = format!(
+            " #{} {} · {} · {:.0} s ",
+            going.id, going.name, going.run, going.elapsed
+        );
+        frame.render_widget(
+            bar(going.fraction, Block::bordered().title(title), Color::Green).label(format!(
+                "{} {:.0}%",
+                going.stage,
+                going.fraction * 100.0
+            )),
+            gauge,
+        );
+        rest = below;
+    }
+    let mut ahead = 0;
+    let lines: Vec<Line> = queue
+        .iter()
+        .filter(|e| e.phase != Phase::Running)
+        .map(|e| {
+            let (mark, color, what) = match e.phase {
+                Phase::Queued => {
+                    ahead += 1;
+                    let what = format!("waiting, {} ahead, {:.0} s", ahead, e.elapsed);
+                    ("◌", Color::Cyan, what)
+                }
+                Phase::Done => ("✓", Color::Green, format!("read in {:.0} s", e.elapsed)),
+                Phase::Cancelled => ("■", Color::Yellow, "cancelled".to_string()),
+                _ => ("✗", Color::Red, format!("failed after {:.0} s", e.elapsed)),
+            };
+            Line::from(vec![
+                Span::styled(format!("{mark} "), Style::new().fg(color)),
+                Span::raw(format!("#{} {} · {} · ", e.id, e.name, e.run)),
+                Span::raw(what).dim(),
+                Span::raw(format!(" · {}", e.from)).dim(),
+            ])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), rest);
+}
+
 fn bar(fraction: f64, block: Block<'_>, color: Color) -> Gauge<'_> {
     Gauge::default()
         .block(block)
@@ -1153,6 +1295,56 @@ mod tests {
             watch.handle(KeyEvent::from(KeyCode::Esc)),
             Action::Back
         ));
+    }
+
+    #[test]
+    fn a_server_shows_its_address_and_output_and_cannot_be_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("output.log"),
+            "Serving 3 runs of trainings on http://0.0.0.0:8765/\n  open http://box:8765/ from \
+             another machine\nimported map.omap\n",
+        )
+        .unwrap();
+        let status = Status {
+            state: State::Running,
+            ..Status::default()
+        };
+        status.write(dir.path()).unwrap();
+        std::fs::write(
+            dir.path().join(crate::net_web::QUEUE_FILE),
+            "4\trunning\t0.4500\treading the tiles\t12.0\ta.omap\tUNet_1\t12\t10.0.0.2\n\
+             5\tqueued\t0.0000\twaiting\t3.0\tb.omap\tUNet_1\t12\t10.0.0.3\n\
+             3\tdone\t1.0000\tdone\t17.0\tc.omap\tUNet_2\t12\t10.0.0.2\n",
+        )
+        .unwrap();
+        let mut job = job_in(dir.path());
+        job.kind = crate::jobs::SERVER.into();
+        job.command = "mauro net web --port 8765".into();
+        let mut watch = Watch::new(job);
+        watch.gpu = Probe::fixed(Default::default());
+
+        let shown = rows(&mut watch, 120, 24).join("\n");
+        for wanted in [
+            "open http://box:8765/",
+            "imported map.omap",
+            "stop the server",
+            "Queue · 1 waiting",
+            "#4 a.omap",
+            "reading the tiles 45%",
+            "#5 b.omap · UNet_1 · waiting, 1 ahead",
+            "#3 c.omap · UNet_2 · read in 17 s",
+        ] {
+            assert!(shown.contains(wanted), "{wanted} missing from\n{shown}");
+        }
+        for unwanted in ["Loss", "Whole run", "pause"] {
+            assert!(!shown.contains(unwanted), "{unwanted} in\n{shown}");
+        }
+        watch.handle(KeyEvent::from(KeyCode::Char('p')));
+        assert_eq!(Control::read(dir.path()), Control::Run, "nothing to pause");
+        watch.handle(KeyEvent::from(KeyCode::Char('s')));
+        watch.handle(KeyEvent::from(KeyCode::Char('s')));
+        assert_eq!(Control::read(dir.path()), Control::Stop);
     }
 
     /// A running job's screen, drawn against `snapshot`, as text.

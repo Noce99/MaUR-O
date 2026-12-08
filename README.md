@@ -1681,10 +1681,23 @@ resampled to its nearer end before the network reads it, as
 `image-to-map` does. The log under the right half is `image-to-map`'s own
 output, score included.
 
-There is one imported map and one reading at a time, shared by every browser
-that opens the page, and no access control: whoever reaches the address can
-use it. It serves until it is stopped (Ctrl+C, or cancel on the terminal
-interface's job screen). Exit codes: 0 success, 1 usage error, 2 the server
+Readings wait in a **queue**, read one at a time in the order they were
+asked for, from this browser or another: a second Inference waits for the
+one before it rather than being refused, and each keeps its own copy of the
+map it was asked about, so importing another meanwhile changes nothing about
+it. The right half shows the latest reading of the map on the left: where it
+is in the queue, or a bar of how far through it is (most of a reading is the
+network going through the tiles; `image-to-map` draws that bar too, on a
+terminal), then the map it wrote. **Cancel** takes it out of the queue or
+stops it going.
+
+The map on the page is shared by every browser that opens it, and there is
+no access control: whoever reaches the address can use it. It serves until it is stopped: Ctrl+C on the command line. Started
+from the terminal interface it is a job, like a training: it goes on with
+the interface closed, is listed under the jobs panel's **Servers** tab (whose
+screen shows the address to open, the reading going with its progress bar,
+the queue behind it and the latest readings done, and what the server
+prints), and `s` twice there stops it. Exit codes: 0 success, 1 usage error, 2 the server
 could not be started.
 
 ### `mauro net describe`
