@@ -277,8 +277,8 @@ impl Adaptor<PixelInput> for PhotoOutput {
 
 /// What the IoU metrics are fed: each class's intersection and union.
 pub struct IouInput {
-    intersection: Tensor<1>,
-    union: Tensor<1>,
+    pub(crate) intersection: Tensor<1>,
+    pub(crate) union: Tensor<1>,
 }
 
 impl Adaptor<IouInput> for PhotoOutput {

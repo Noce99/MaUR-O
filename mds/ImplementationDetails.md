@@ -159,6 +159,8 @@ comment:
 | `bin/mauro/net_overprint_show.rs` | `mauro net overprint show`: draws courses onto clean maps of OrMaI's overprint dataset (`net/overprint/`), writing each map, its mask and the look. |
 | `bin/mauro/net_overprint_train.rs` | `mauro net overprint train`: trains `overprint/has_course` (`net/overprint/net.rs`, `batches.rs`, `training.rs`) on real and drawn courses, then chooses its threshold on val and scores test (`net/overprint/evaluate.rs`). |
 | `bin/mauro/net_terrain_show.rs` | `mauro net terrain show`: draws samples of OrMaI's terrain mask dataset (`net/terrain/data.rs`) changed by random recipes (`net/terrain/augment.rs`), writing each sample, its mask and an overlay. |
+| `bin/mauro/net_terrain_train.rs` | `mauro net terrain train`: trains `terrain/is_terrain` (`net/terrain/net.rs`, a U-Net) on samples made fresh by `augment.rs` (`batches.rs`, `training.rs`), then scores its best epoch: IoU and border within 1 mm (`net/terrain/evaluate.rs`). |
+| `bin/mauro/net_terrain_image_to_mask.rs` | `mauro net terrain image-to-mask`: reads pictures with a terrain run and writes each answer as OrMaI's mask shapes (`net/terrain/shapes.rs`, `predict.rs`), to be proposed on `/label/mask`. |
 | `bin/mauro/net_photo_image_to_map.rs` | `mauro net photo image-to-map`: reads an aerial photo with a trained photo run (`net/photo/predict.rs`, tiled) and writes a simplified map, one area symbol per class. |
 | `bin/mauro/net_image_to_map.rs` | `mauro net image-to-map`: reads a picture back into a map. |
 | `bin/mauro/net_show_batches.rs` | `mauro net show-batches`: draws the batches a run is trained on. |

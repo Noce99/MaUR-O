@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=mauro_terrain
+#SBATCH --account=naiss2026-4-1650-gpu
+#SBATCH --partition=gpu
+#SBATCH --gpus=1
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=64G
+#SBATCH --time=12:00:00
+#SBATCH --output=sbatches/logs/%x-%j.out
+#SBATCH --error=sbatches/logs/%x-%j.out
+#
+# Train the terrain network (`mauro net terrain train`, terrain/is_terrain
+# 0.1) on a GH200 node: which pixels of a picture of a map are its terrain?
+# The dataset is the folder OrMaI's mask-v1.zip unpacks to.
+# Build first, then submit from the repo root (the log path below is relative
+# to the directory you submit from; the script itself finds the repo root):
+#   cargo build --release
+#   sbatch sbatches/terrain_train.sbatch
+#
+# Extra arguments go to `mauro net terrain train`, after the ones below, e.g.
+#   sbatch sbatches/terrain_train.sbatch --train-split test --valid-split test
+#   sbatch --time=01:00:00 sbatches/terrain_train.sbatch --epochs 1   # smoke run
+#
+# While the training split has no masks yet, train a first network on the
+# test split (as above), to propose the training split's masks with
+# `mauro net terrain image-to-mask`: its scores are not an evaluation.
+#
+# DATASET and TRAININGS can be overridden from the environment:
+#   DATASET=/path/to/mask-v1 sbatch sbatches/terrain_train.sbatch
+#
+# The run goes through `mauro job run`, which makes it a job of the terminal
+# interface's: open `mauro` on the login node and it is in the jobs panel,
+# its metrics drawn live (the job folder is under ~/.local/state/mauro/jobs,
+# on the home directory the nodes share; MAURO_JOBS_DIR moves it). Pause and
+# stop work from there too; a paused job keeps its GPU allocation.
+
+DATASET=${DATASET:-/home/enrico/shared/MaUR-O/dataset/mask-v1}
+TRAININGS=${TRAININGS:-trainings}
+
+# Slurm runs a copy of this script from its spool directory, so find the repo
+# from where the job was submitted: the nearest directory up with Cargo.toml.
+ROOT=${SLURM_SUBMIT_DIR:-$PWD}
+while [[ "${ROOT}" != / && ! -f "${ROOT}/Cargo.toml" ]]; do
+    ROOT=$(dirname "${ROOT}")
+done
+if [[ ! -f "${ROOT}/Cargo.toml" ]]; then
+    echo "error: no MaUR-O checkout at or above ${SLURM_SUBMIT_DIR:-$PWD}" >&2
+    exit 1
+fi
+cd "${ROOT}" || exit 1
+
+# The node's /usr/local/cuda has no nvvm/libdevice: without this toolkit the
+# CUDA kernels fail to compile, burn's matmul autotune falls back to its naive
+# kernel and panics with "Cube count too big". The buildenv module does not
+# set CUDA_PATH itself. Loaded before `set -u`: Lmod's module() can trip on
+# unset variables.
+module load GPU/buildenv-gcccuda/2026.03-cu13.0
+export CUDA_PATH=/software/sse2/el9_gh200/manual/CUDA/13.0.3_580.126.20
+
+set -euo pipefail
+
+MAURO=./target/release/mauro
+if [[ ! -x "${MAURO}" ]]; then
+    echo "error: ${MAURO} not found; run 'cargo build --release' first" >&2
+    exit 1
+fi
+if [[ ! -f "${CUDA_PATH}/nvvm/libdevice/libdevice.10.bc" ]]; then
+    echo "error: no libdevice under CUDA_PATH=${CUDA_PATH}" >&2
+    exit 1
+fi
+
+echo "[job] ${SLURM_JOB_ID} on $(hostname) | GPU: ${CUDA_VISIBLE_DEVICES:-none}"
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+
+# Slurm exposes the one GPU it gives the job as device 0.
+"${MAURO}" job run -- net terrain train --gpu 0 \
+    "${DATASET}" "${TRAININGS}" \
+    "$@"

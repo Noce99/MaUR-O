@@ -20,7 +20,14 @@ impl NetDescribe {
             vec![
                 Field::choice(
                     "Network",
-                    &["all", "unet", "tree", "resnet-unet", "has-course"],
+                    &[
+                        "all",
+                        "unet",
+                        "tree",
+                        "resnet-unet",
+                        "has-course",
+                        "is-terrain",
+                    ],
                 )
                 .arg("model"),
                 Field::path("Networks folder", Pick::Folder).arg("networks_dir"),

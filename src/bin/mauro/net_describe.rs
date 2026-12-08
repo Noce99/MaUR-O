@@ -57,6 +57,8 @@ enum Which {
     ResnetUnet,
     /// The overprint network: is a course printed on this map?
     HasCourse,
+    /// The terrain network: which pixels are the map's terrain?
+    IsTerrain,
 }
 
 #[derive(Parser)]
@@ -127,6 +129,7 @@ fn chosen(which: Which) -> Vec<NetDescriptor> {
         Which::Tree => vec!["tree"],
         Which::ResnetUnet => vec!["resnet_unet"],
         Which::HasCourse => vec!["has_course"],
+        Which::IsTerrain => vec!["is_terrain"],
     };
     names
         .into_iter()

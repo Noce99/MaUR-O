@@ -127,6 +127,29 @@ split = "train"
 long_side = 1024
 seed = 0
 
+[net.terrain.train]
+trainings = "trainings"
+gpu = 0
+epochs = 60
+samples_per_map = 8
+batch_size = 4
+long_side = 1024
+learning_rate = 0.001
+weight_decay = 0.0001
+dice_weight = 1.0
+train_split = "train"
+valid_split = "val"
+valid_share = 0.2
+patience = 15
+workers = 4
+seed = 0
+
+[net.terrain.image-to-mask]
+weights = "best.bpk"
+tolerance = 1.0
+min_area = 64.0
+gpu = 0
+
 [net.overprint.train]
 trainings = "trainings"
 gpu = 0

@@ -18,6 +18,8 @@
 //! mauro net overprint show  draw courses onto clean maps, as the overprint network trains on them
 //! mauro net overprint train  train a network to say whether a course is printed on a map
 //! mauro net terrain show  draw terrain mask samples, as the terrain network trains on them
+//! mauro net terrain train  train a network to say which pixels of a map are its terrain
+//! mauro net terrain image-to-mask  read where maps' terrain is, as masks to propose to OrMaI
 //! mauro net describe     write the networks' architectures into versioned descriptors
 //! mauro net web          serve a page to try trained runs on, a map beside what they read of it
 //! mauro job run          run a training in the foreground as a job the interface watches
@@ -49,7 +51,9 @@ mod net_overprint_train;
 mod net_photo_image_to_map;
 mod net_photo_train;
 mod net_show_batches;
+mod net_terrain_image_to_mask;
 mod net_terrain_show;
+mod net_terrain_train;
 mod net_train;
 mod net_web;
 mod ortho;
@@ -116,7 +120,8 @@ enum NetCmd {
     /// Finds courses printed on maps: draws them onto clean maps, and trains a network on them.
     #[command(subcommand)]
     Overprint(NetOverprintCmd),
-    /// Finds where a map's terrain is: samples of the masks drawn by hand.
+    /// Finds where a map's terrain is: samples of the masks drawn by hand, a network trained on
+    /// them, and the masks it reads.
     #[command(subcommand)]
     Terrain(NetTerrainCmd),
 }
@@ -124,6 +129,8 @@ enum NetCmd {
 #[derive(Subcommand)]
 enum NetTerrainCmd {
     Show(net_terrain_show::Args),
+    Train(net_terrain_train::Args),
+    ImageToMask(net_terrain_image_to_mask::Args),
 }
 
 #[derive(Subcommand)]
@@ -191,6 +198,10 @@ fn main() -> ExitCode {
         }
         Cmd::Net(NetCmd::Overprint(NetOverprintCmd::Show(args))) => net_overprint_show::main(args),
         Cmd::Net(NetCmd::Terrain(NetTerrainCmd::Show(args))) => net_terrain_show::main(args),
+        Cmd::Net(NetCmd::Terrain(NetTerrainCmd::Train(args))) => net_terrain_train::main(args),
+        Cmd::Net(NetCmd::Terrain(NetTerrainCmd::ImageToMask(args))) => {
+            net_terrain_image_to_mask::main(args)
+        }
         Cmd::Net(NetCmd::Overprint(NetOverprintCmd::Train(args))) => {
             net_overprint_train::main(args)
         }

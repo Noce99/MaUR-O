@@ -15,4 +15,10 @@
 //! ```
 
 pub mod augment;
+pub mod batches;
 pub mod data;
+pub mod evaluate;
+pub mod net;
+pub mod predict;
+pub mod shapes;
+pub mod training;

@@ -88,6 +88,19 @@
           "git_commit": "6a8d2a2-dirty"
         }
       ]
+    },
+    {
+      "scope": "terrain",
+      "name": "is_terrain",
+      "latest": "0.1",
+      "versions": [
+        {
+          "version": "0.1",
+          "hash": "21f53d9ec13c936c",
+          "generated_at": "2026-12-08T22:00:51Z",
+          "git_commit": "57cb322-dirty"
+        }
+      ]
     }
   ]
 }

@@ -36,9 +36,10 @@ is not terrain.
 | Dataset reader | `src/net/terrain/data.rs` | done |
 | Augmentation | `src/net/terrain/augment.rs` | done; the chances still to be tuned by eye |
 | `mauro net terrain show` | `src/bin/mauro/net_terrain_show.rs`, its TUI screen | done |
-| The network | | to do: a U-Net at about 1024 px on the long side, one output |
-| `mauro net terrain train` | | to do |
-| Evaluation | | to do: IoU, and the share of the border within 1 mm of paper of the drawn one |
+| The network | `src/net/terrain/net.rs` | done: `terrain/is_terrain`, a U-Net of five halvings, one logit a pixel |
+| `mauro net terrain train` | `src/net/terrain/batches.rs`, `training.rs`, `src/bin/mauro/net_terrain_train.rs` | done; not yet trained beyond a smoke run |
+| Evaluation | `src/net/terrain/evaluate.rs` | done: IoU, and the share of the border within 1 mm of paper of the drawn one |
+| Proposals for OrMaI | `src/net/terrain/shapes.rs`, `predict.rs`, `src/bin/mauro/net_terrain_image_to_mask.rs` | done; OrMaI's `ormai propose-masks` loads them as `proposed` masks |
 
 ## The dataset: OrMaI's `mask-v<N>.zip`
 
@@ -62,6 +63,28 @@ mkdir dataset/mask-v1 && cd dataset/mask-v1 && unzip ../mask-v1.zip
 `labels.db`). The first 50 masks drawn are of the test split: they are the **fixed test set**,
 never trained on, never proposed by a network. `mask-v1` (2026-12-08) holds 40 masks, all of
 them test. No training is possible until the masks of the training split come.
+
+**A first network for proposals.** Until then, a network is trained on the test masks
+themselves (`--train-split test --valid-split test`: the test maps divided by group, a fifth of
+the ground watched), only to propose the training split's masks on `/label/mask`, where they
+are corrected by hand. The test masks were all drawn from nothing before it, so they stay a
+fair test of the networks trained afterwards on the training split alone; this first network's
+own scores are not an evaluation.
+
+```bash
+mauro net terrain train dataset/mask-v1 --train-split test --valid-split test
+mauro net terrain image-to-mask trainings/<run> proposals dataset/overprint-v1 --split train
+```
+
+`image-to-mask` writes each map's mask as OrMaI keeps one (`base`, then `ops`, in pixels of the
+picture read: the overprint dataset's image, at 150 dpi) in `proposals/<key>.json`. Copied to
+OrMaI's machine, `ormai propose-masks proposals` scales each to the map's original image and
+loads it into `labels.db` as a `proposed` mask, which `/label/mask` asks about first: never over
+a mask a person drew or skipped, and never for the test split (`--test` to force it).
+
+On a 16 GB GPU (an RTX 4060 Ti) the default batch of 4 does not fit: the convolutions' buffers
+run out of memory, burn's autotune is left with no kernel but its naive matmul, and that panics
+with "Cube count too big". `--batch-size 1` fits, at the same resolution.
 
 ## Augmentation
 

@@ -72,6 +72,8 @@ together.
   - [`mauro net overprint train`](#mauro-net-overprint-train)
 - [Finding the terrain: `mauro net terrain`](#finding-the-terrain-mauro-net-terrain)
   - [`mauro net terrain show`](#mauro-net-terrain-show)
+  - [`mauro net terrain train`](#mauro-net-terrain-train)
+  - [`mauro net terrain image-to-mask`](#mauro-net-terrain-image-to-mask)
 - [Using it as a library](#using-it-as-a-library)
 - [Development](#development)
 - [Implementation Details](#implementation-details)
@@ -122,6 +124,8 @@ tool:
 | [`mauro net overprint show`](#mauro-net-overprint-show) | Draws courses onto clean maps of the overprint dataset, as the overprint network is trained on them. |
 | [`mauro net overprint train`](#mauro-net-overprint-train) | Trains a network to say whether a course is printed on a map, and scores it. |
 | [`mauro net terrain show`](#mauro-net-terrain-show) | Draws samples of the terrain mask dataset, changed as the terrain network is trained on them. |
+| [`mauro net terrain train`](#mauro-net-terrain-train) | Trains `terrain/is_terrain`: which pixels of a picture of a map are its terrain. |
+| [`mauro net terrain image-to-mask`](#mauro-net-terrain-image-to-mask) | Reads where maps' terrain is with a trained run, as masks to propose on OrMaI's `/label/mask`. |
 | [`mauro net web`](#mauro-net-web) | Serves a page to try trained runs on: a map beside what a run reads of it. |
 | [`mauro net describe`](#mauro-net-describe) | Writes the networks' architectures into a folder of versioned descriptors. |
 | [`mauro job run`](#mauro-job-run-watching-a-training-started-elsewhere) | Runs a training as a job the terminal interface can watch, from a batch script say. |
@@ -1725,7 +1729,7 @@ does, so a declaration cannot drift from the network it describes.
 
 ```bash
 cargo run --release -- net describe            # every network
-cargo run --release -- net describe tree       # one (unet, tree, resnet-unet or has-course)
+cargo run --release -- net describe tree       # one (unet, tree, resnet-unet, has-course or is-terrain)
 cargo run --release -- net describe --check    # write nothing: is the folder up to date?
 cargo run --release -- net describe tree --stdout
 ```
@@ -1739,6 +1743,7 @@ networks/
   image_to_omap/unet/0.1.json
   photo_to_map/resnet_unet/0.1.json    the photo network
   overprint/has_course/0.1.json        the overprint network
+  terrain/is_terrain/0.1.json          the terrain network
 ```
 
 A network is described as `mauro net train` builds it by default, for the
@@ -1976,9 +1981,10 @@ could not finish.
 
 ## Finding the terrain: `mauro net terrain`
 
-A fourth network, still being built (the plan is [mds/Terrain.md](mds/Terrain.md)). Given a
-picture of a map, it says which pixels are the map's terrain. Margins, titles, legends,
-logos and the control description table are not terrain; a course printed on the map is. It
+A fourth network, `terrain/is_terrain` (the plan is [mds/Terrain.md](mds/Terrain.md)). Given a
+picture of a map, it says which pixels are the map's terrain. Margins, and titles, legends,
+logos and the control description table on a background of their own, are not terrain;
+whatever is printed straight onto the map (a course, control codes, a title over the forest) is. It
 is trained on OrMaI's terrain mask dataset: masks drawn by hand, each map's image at 150 dpi
 of paper with its mask beside it. Unpack `mask-v1.zip` into a folder of its own:
 
@@ -2022,6 +2028,67 @@ The same `--seed` (0) draws the same samples.
 
 Exit codes: 0 success, 1 usage error, 2 the dataset could not be read, or a sample made or
 written.
+
+### `mauro net terrain train`
+
+```bash
+mauro net terrain train [OPTIONS] [dataset] [trainings]
+mauro net terrain train dataset/mask-v1
+mauro net terrain train dataset/mask-v1 --train-split test --valid-split test   # a first network
+```
+
+Trains `terrain/is_terrain`: a U-Net of five halvings (16 to 256 channels, 5.2M values) which
+answers every pixel with its chance of being terrain. Each epoch is `--samples-per-map` (8)
+samples of each map of `--train-split` (train), each changed by a new random recipe, as
+`mauro net terrain show` draws them, at 0.8 to 1.25 times `--long-side` (1024), laid on one
+square canvas and padded with paper that counts for nothing; `--batch-size` (4) samples a step.
+The network is watched on the maps of `--valid-split` (val), only resized. Where the two splits
+are the same, its maps are divided by the ground they show, `--valid-share` (0.2) of it watched.
+
+Training on the test split makes **a first network to propose masks with**, while the
+training split has none drawn yet: `mask-v1` holds only test masks. The run says so, and none
+of its scores is an evaluation.
+
+The loss is a binary cross-entropy plus `--dice-weight` (1) times a Dice loss, over the
+pictures' pixels. Each epoch reports it, the pixel accuracy, the IoU of terrain and of what is
+not, and their mean. The run keeps the epoch with the lowest validation loss (`best.bpk`),
+stopping after `--patience` (15) epochs without a lower one, over `--epochs` (60) at most, at a
+peak rate of `--learning-rate` (0.001), AdamW's `--weight-decay` 0.0001. It then reads the
+validation maps, and the test maps where it did not train on them, and writes:
+
+- `evaluation.json`: for each part, the IoU of terrain over all its pixels and the mean of the
+  maps', and the share of the masks' borders the answer's runs within 1 mm of paper of;
+- `scores.csv`: every map's;
+- `errors/<key>.png`: each map, red where terrain was missed, blue where it was made up.
+
+`--gpu`, `--workers` (4), `--seed` (0) and `--dashboard` are as for the overprint network. On
+the cluster, `sbatches/terrain_train.sbatch` runs it as a job of the terminal interface.
+
+Exit codes: 0 success, 1 usage error, 2 the run could not be started or could not finish.
+
+### `mauro net terrain image-to-mask`
+
+```bash
+mauro net terrain image-to-mask [OPTIONS] <run> <into> <inputs>...
+mauro net terrain image-to-mask trainings/<run> proposals dataset/overprint-v1 --split train
+```
+
+Reads pictures with a trained run (its `best.bpk`, or `--weights`) and writes where each map's
+terrain is as OrMaI keeps a mask, to be proposed on `/label/mask` and corrected by hand. An input
+is a picture, a dataset folder (`labels.csv` and `images/`: its maps of `--split`, all without
+it), or a folder of pictures. Each map is read at the run's long side, its answer cut at an even
+chance and traced into outlines, simplified to within `--tolerance` (1) pixels of that size;
+outlines enclosing fewer than `--min-area` (64) of its pixels are left out. For each map:
+
+- `<key>.json`: its size, the run, and the mask (`{"base": "none", "ops": [{"op": "add" | "cut",
+  "pts": [[x, y], ...]}]}`, in pixels of the picture read, outermost outlines first);
+- `<key>_mask.png`: the mask those shapes draw;
+- `<key>_overlay.png`: the picture, red where there is no terrain;
+
+and `proposals.json`, listing them all.
+
+Exit codes: 0 success, 1 usage error, 2 the run, a picture or a dataset could not be read, or
+what was found could not be written.
 
 ## Using it as a library
 
