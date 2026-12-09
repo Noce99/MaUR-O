@@ -1,8 +1,8 @@
 # Overprint: is a course printed on this map?
 
 A third family of networks in `mauro net`, beside `image_to_omap` (the U-Net and the tree
-that read a rendered map back) and `photo_to_map` (aerial photos). It is not built yet: this
-file is what to build, decided on 2026-12-08.
+that read a rendered map back) and `photo_to_map` (aerial photos). This file was the plan, decided on
+2026-12-08; it is built, and its first run is below.
 
 It is step 1 of a larger plan kept in OrMaI:
 [RGB_ORIENTEERING_DATASET_CREATION.md](https://github.com/Noce99/OrMaI/blob/main/RGB_ORIENTEERING_DATASET_CREATION.md).
@@ -25,8 +25,51 @@ threshold leans towards finding every course.
 | `mauro net overprint show` | `src/bin/mauro/net_overprint_show.rs`, its TUI screen | done |
 | The network | `src/net/overprint/net.rs`, `networks/overprint/has_course/0.1.json` | done |
 | Batches | `src/net/overprint/batches.rs` | done: whole maps, landscape, on 512-px canvases |
-| `mauro net overprint train` | `src/net/overprint/training.rs`, `src/bin/mauro/net_overprint_train.rs`, its TUI screen, `sbatches/overprint_train.sbatch` | done; no full run yet |
+| `mauro net overprint train` | `src/net/overprint/training.rs`, `src/bin/mauro/net_overprint_train.rs`, its TUI screen, `sbatches/overprint_train.sbatch` | done; a first run, below |
 | Evaluation | `src/net/overprint/evaluate.rs` | done, at the end of every run |
+
+## The first run (2026-12-08)
+
+`trainings/HasCourse_2026_12_08__14_35_39`: every default (40 epochs, batches of at most
+6 maps and 6 Mpx, `--max-pixels` 5 Mpx, rate 0.001, sharpness 8, recall 0.98), on the RTX
+4060 Ti. About 4.5 minutes an epoch; it stopped early at epoch 36, ten epochs after its
+lowest validation loss (epoch 26, 0.186), in 2 h 40 min.
+
+| Split | Maps | Courses | AUC | AP | Recall | Precision | Accuracy | Mistakes |
+|---|---|---|---|---|---|---|---|---|
+| val | 102 | 23 | 98.8% | 95.8% | 100% | 79.3% | 94.1% | 6 clean flagged |
+| test | 203 | 45 | 97.5% | 92.8% | 88.9% | 81.6% | 93.1% | 5 courses missed, 9 clean flagged |
+
+At the threshold chosen on val (0.321, the lowest val course's chance):
+
+- **It ranks well, but the threshold does not carry over.** All 23 val courses are found;
+  on test 5 of 45 are missed. With 23 courses, the 98% recall threshold is set by the one
+  lowest course, so it is as noisy as that course. Two of the five misses are just below
+  it (0.31), three well below (0.25, 0.11, 0.10).
+- **The validation loss jumps from epoch to epoch** (0.19 to 0.40 between epochs 26 and
+  35, val accuracy between 68% and 96% before epoch 24), while the training loss falls
+  smoothly. 102 val maps is a small, noisy judge for early stopping and the best epoch.
+- **The misses are photos of paper maps.** The two worst (0.10 and 0.11) are phone photos
+  of printed Chinese sprint maps: paper not flat, uneven light, a dark, brownish red course
+  with thin lines. The renderer draws onto clean scans only, never in a photo's light, and
+  its colours are magenta to violet: nothing that dull or that red.
+- **The false alarms are red and purple map content.** The worst (0.67, 0.62) are clean
+  maps with thick red or pink borders (out of bounds, the map's edge) and purple
+  cross-hatched forbidden areas, which the heat map lights up along their whole length.
+  Forbidden areas are printed in overprint purple; on a map with no course they are
+  `clean`, and the renderer's own hatched areas teach the opposite.
+
+What to try next:
+
+- Course looks closer to the misses: darker and redder colours (towards brown-red), and
+  photo-like changes to the whole synthetic map (perspective, uneven light, colour cast),
+  so a photo is not a sign of "no course".
+- Negatives with red and purple: clean maps with red lines or purple hatching drawn onto
+  them and no course, labelled clean, with an all-zero mask, so the network learns that
+  a course is circles and legs and not just the colour.
+- A steadier judge: pick the best epoch by validation AUC/AP rather than loss, or
+  validate on val plus test with cross-validation; the threshold from a smoothed estimate
+  rather than the single lowest course.
 
 ## The pieces
 
@@ -170,6 +213,9 @@ wide on purpose, because maps show everything:
   map also shows a reviewer where the network saw a course.
 - **Whole maps fit the GPU** (RTX 4060, 16 GB): an A3 sheet at 150 dpi is about
   2500×1750 px, an A2 about 3500×2500. Use batches of 2–6, maps of similar size together.
+  As built: maps larger than 5 Mpx are scaled down, and a batch never holds more than
+  8 Mpx, padding included, because past that burn's CUDA matrix product asks for more
+  blocks than a grid holds.
 
 **What it trains on:**
 

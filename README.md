@@ -1976,6 +1976,11 @@ interface the run is a job, detached and watched from the jobs panel; on a
 Slurm cluster, `sbatches/overprint_train.sbatch` runs it through `mauro job
 run`.
 
+The first run, on every default, stopped at epoch 36 (about 4.5 minutes an
+epoch on an RTX 4060 Ti) and scored AUC 97.5% and AP 92.8% on test, finding
+40 of its 45 courses with 9 false alarms. Its misses and their causes are
+in [mds/Overprint.md](mds/Overprint.md#the-first-run-2026-12-08).
+
 Exit codes: 0 success, 1 usage error, 2 the run could not be started or
 could not finish.
 
@@ -2063,6 +2068,12 @@ validation maps, and the test maps where it did not train on them, and writes:
 
 `--gpu`, `--workers` (4), `--seed` (0) and `--dashboard` are as for the overprint network. On
 the cluster, `sbatches/terrain_train.sbatch` runs it as a job of the terminal interface.
+
+The first network, trained on `mask-v1`'s 40 test masks to propose the training split's, ran
+its 60 epochs at `--batch-size 1` (about 2.7 minutes an epoch on an RTX 4060 Ti) and reached
+an IoU of terrain of 97.8% on its 8 validation maps, 84% of the drawn borders within 1 mm.
+Those maps are test maps, so this is not an evaluation; see
+[mds/Terrain.md](mds/Terrain.md#the-first-network-2026-12-08).
 
 Exit codes: 0 success, 1 usage error, 2 the run could not be started or could not finish.
 

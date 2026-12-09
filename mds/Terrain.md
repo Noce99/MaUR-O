@@ -37,7 +37,7 @@ is not terrain.
 | Augmentation | `src/net/terrain/augment.rs` | done; the chances still to be tuned by eye |
 | `mauro net terrain show` | `src/bin/mauro/net_terrain_show.rs`, its TUI screen | done |
 | The network | `src/net/terrain/net.rs` | done: `terrain/is_terrain`, a U-Net of five halvings, one logit a pixel |
-| `mauro net terrain train` | `src/net/terrain/batches.rs`, `training.rs`, `src/bin/mauro/net_terrain_train.rs` | done; not yet trained beyond a smoke run |
+| `mauro net terrain train` | `src/net/terrain/batches.rs`, `training.rs`, `src/bin/mauro/net_terrain_train.rs` | done; a first network for proposals trained on the test masks, below |
 | Evaluation | `src/net/terrain/evaluate.rs` | done: IoU, and the share of the border within 1 mm of paper of the drawn one |
 | Proposals for OrMaI | `src/net/terrain/shapes.rs`, `predict.rs`, `src/bin/mauro/net_terrain_image_to_mask.rs` | done; OrMaI's `ormai propose-masks` loads them as `proposed` masks |
 
@@ -85,6 +85,48 @@ a mask a person drew or skipped, and never for the test split (`--test` to force
 On a 16 GB GPU (an RTX 4060 Ti) the default batch of 4 does not fit: the convolutions' buffers
 run out of memory, burn's autotune is left with no kernel but its naive matmul, and that panics
 with "Cube count too big". `--batch-size 1` fits, at the same resolution.
+
+### The first network (2026-12-08)
+
+`trainings/IsTerrain_2026_12_08__23_26_14`, on `mask-v1`'s 40 test masks
+(`--train-split test --valid-split test --batch-size 1`, every other option at its default):
+32 maps trained on, 8 watched. 60 epochs of 256 samples, all run (the patience of 15 was never
+reached), in 2 h 41 min on the RTX 4060 Ti, about 2.7 minutes an epoch. The best epoch is 49.
+
+| Epoch | Train loss | Valid loss | Valid IoU of terrain | Valid mean IoU |
+|---|---|---|---|---|
+| 1 | 0.770 | 0.649 | 82.4% | 79.9% |
+| 10 | 0.167 | 0.348 | 89.2% | 88.8% |
+| 30 | 0.068 | 0.093 | 97.0% | 96.8% |
+| **49** | 0.051 | **0.056** | **97.9%** | **97.8%** |
+| 60 | 0.052 | 0.079 | 97.2% | 97.1% |
+
+At epoch 49, its 8 validation maps: **IoU of terrain 97.8%** (97.7% the mean of the maps', each
+between 96.2% and 99.3%), and **84.1% of the drawn borders within 1 mm of paper** of the
+network's (51% to 99% a map).
+
+These numbers say the network is good enough to propose masks with. They are **not an
+evaluation**: the 8 maps are test maps, of the same 40 it was trained beside, and too few to
+judge by. What the run shows:
+
+- **The area is right, the border less so.** Every map is above 96% IoU, but on the worst one
+  only half of the drawn border is within 1 mm. Most of the misses are thin: a strip of blank
+  margin along a sheet's edge called terrain, the edge of a legend box over the map placed a
+  little off.
+- **Red map content at the edge of the terrain is cut away.** On a corridor map, the red out
+  of bounds areas along the terrain's edge are called not terrain. Red there looks like
+  what is printed around a map, not like the map.
+- **Validation is noisy.** The valid loss rises and falls by up to a half from one epoch to the
+  next (0.056 at 49, 0.111 at 55) while the training loss stays flat; with 8 maps, which epoch
+  is "best" is partly luck.
+- **Batch size 1 only.** The default batch of 4 and a batch of 2 stopped at their first epoch
+  with "Cube count too big" (above). Their jobs, `001796768565-205532083` and
+  `001796768664-248645295`, are left in the jobs folder with a stale `running` state.
+
+**Next:** `mauro net terrain image-to-mask` with this run over the training split of
+`overprint-v1`, then `ormai propose-masks`, to have the training masks corrected by hand
+rather than drawn from nothing. No proposals have been made yet. Once the training split's masks
+come, the networks trained on them are judged on these 40 test masks.
 
 ## Augmentation
 
