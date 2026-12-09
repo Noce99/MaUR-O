@@ -216,12 +216,18 @@ o.sub('501.11', r'inner_color="\d+"', f'inner_color="{C("Brown 50% for paved are
 o.sub('501', r'line_width="200"', 'line_width="100"')
 # The footprints of paved and unpaved paths (501.6-501.9, 501.16-501.19,
 # 505.1, 505.2) have their outline under the paved areas, which so cover it;
-# the borders of 501 and 501.10 and the boundary of 520 keep the road outline,
-# above them.
+# the borders of 501 and 501.10 keep the road outline, above them.
 for code in ['501.6', '501.7', '501.8', '501.9', '501.16', '501.17', '501.18', '501.19', '505.1', '505.2']:
     o.sub(code, r'<border color="%d"' % C('Black 100% for road outline'),
           f'<border color="{C("Black 100% for path outline under paved area")}"',
           count=len(re.findall('<border ', o.get(code))))
+# The boundary of an area that shall not be entered (520.1) on top of every
+# other colour but the course's, in Black 100%, not in Mapper's road outline:
+# a hedge (411.1, dark green) or a path's infill (brown) running along it or
+# across it no longer covers it, as the club's maps draw it (Ori to-do #54).
+# Where a road enters the area, the map breaks the line ("Road entrances shall
+# be represented clearly", 520).
+o.sub('520.1', r'\bcolor="%d"' % C('Black 100% for road outline'), f'color="{BLACK}"', count=1)
 
 # --------------------------------------------------------------- landforms ---
 
@@ -587,7 +593,7 @@ accepted = []
 # 0.1 mm in width)" (520). The club's maps draw it 0.14 mm wide.
 accepted.append(symbol(2, '520.1.90',
     'Area that shall not be entered, boundary line 0.14 mm' + ACCEPTED_NAME,
-    line_symbol(C('Black 100% for road outline'), 140),
+    line_symbol(BLACK, 140),
     ACCEPTED_DESC + 'Symbol 520 asks for a boundary line at least 0.1 mm wide; this one '
     'is 0.14 mm wide, as the club\'s maps draw it.'))
 

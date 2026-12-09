@@ -1540,6 +1540,25 @@ mod tests {
     }
 
     #[test]
+    fn the_boundary_of_an_area_not_to_enter_covers_hedges_and_paths() {
+        // Ori to-do #54: drawn in Black 100%, not in the road outline, so a
+        // hedge or a path's infill along or across it does not cover it.
+        let (map, _) = read_xml_map_str(Standard::Issprom.reference()).unwrap();
+        let line = |code: &str| match map.symbols.iter().find(|s| s.code() == code) {
+            Some(Symbol::Line(l)) => l.color,
+            _ => panic!("{code} is a line"),
+        };
+        let black = line("513.1.90");
+        for code in ["520.1", "520.1.90"] {
+            let boundary = line(code);
+            assert_eq!(boundary, black, "{code} in Black 100%");
+            for over in ["411.1", "501.6", "501.16", "505.1"] {
+                assert!(boundary < line(over), "{over} covers {code}");
+            }
+        }
+    }
+
+    #[test]
     fn a_small_fountain_turns_as_it_stands() {
         // No north arrow beside 311 in ISSprOM 2019-2, unlike 313.
         let (map, _) = read_xml_map_str(Standard::Issprom.reference()).unwrap();
