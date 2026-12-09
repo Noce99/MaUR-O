@@ -48,9 +48,9 @@
 //!   ([`SymbolTable::closest_plain_area`]), where one is close. Again from the
 //!   symbols alone.
 //! - **Outlined apart**: an area symbol of the map which draws its own outline
-//!   (a club's dehor, its fill and its border in one symbol), stored as a
-//!   standard area which does not, its outline being a line of its own (709 and
-//!   its boundaries 709.1 and 709.2, 714 and 714.2), gets that line along its
+//!   (a club's out-of-bounds area, its hatch and its border in one symbol),
+//!   stored as a standard area which does not, its outline being a line of its
+//!   own (709 and its boundaries 709.1 and 709.2), gets that line along its
 //!   edge ([`SymbolTable::outline_of`]): where the area was cut
 //!   ([`crate::mot_cut`]), only along what is left of its edge, so the outline
 //!   shows where the map showed it and not along a building it went under.
@@ -1392,11 +1392,12 @@ mod tests {
         }
     }
 
-    /// A club's dehor: its fill (`paved`) and its border (`paved`, 0.1 mm) in
-    /// one symbol, the border hidden or not.
-    fn dehor(hidden: bool) -> String {
+    /// A club's area of `code` drawn with its own border: its fill (`paved`)
+    /// and its border (`paved`, 0.1 mm) in one symbol, the border hidden or
+    /// not. With 714.0, a club's dehor.
+    fn bordered(code: &str, hidden: bool) -> String {
         format!(
-            r#"<symbol type="16" id="{{id}}" code="714.0" name="s{{id}}"><combined_symbol parts="2"><part private="true"><symbol type="4" code="714.0.1" name="fill"><area_symbol inner_color="1" min_area="0" patterns="0"/></symbol></part><part private="true"><symbol type="2" code="714.0.2" name="border" is_hidden="{hidden}"><line_symbol color="1" line_width="100" minimum_length="0" join_style="1" cap_style="0" start_offset="0" end_offset="0" segment_length="4000" end_length="0" dash_length="4000" break_length="1000" dashes_in_group="1" in_group_break_length="500" mid_symbols_per_spot="1" mid_symbol_distance="0"/></symbol></part></combined_symbol></symbol>"#
+            r#"<symbol type="16" id="{{id}}" code="{code}" name="s{{id}}"><combined_symbol parts="2"><part private="true"><symbol type="4" code="714.0.1" name="fill"><area_symbol inner_color="1" min_area="0" patterns="0"/></symbol></part><part private="true"><symbol type="2" code="714.0.2" name="border" is_hidden="{hidden}"><line_symbol color="1" line_width="100" minimum_length="0" join_style="1" cap_style="0" start_offset="0" end_offset="0" segment_length="4000" end_length="0" dash_length="4000" break_length="1000" dashes_in_group="1" in_group_break_length="500" mid_symbols_per_spot="1" mid_symbol_distance="0"/></symbol></part></combined_symbol></symbol>"#
         )
     }
 
@@ -1421,9 +1422,9 @@ mod tests {
     }
 
     #[test]
-    fn a_dehor_cut_by_a_building_keeps_its_outline_apart_but_along_the_building() {
+    fn an_out_of_bounds_area_cut_by_a_building_keeps_its_outline_apart_but_along_the_building() {
         let m = map(
-            &[&dehor(false), BUILDING],
+            &[&bordered("709.0", false), BUILDING],
             &[(0, &ring(0.0, 0.0, 10.0)), (1, &ring(8.0, -2.0, 4.0))],
         );
         let table = SymbolTable::issprom();
@@ -1436,10 +1437,10 @@ mod tests {
             "{}",
             fill.unsigned_area()
         );
-        // Its outline, 714.2, a line of its own along the rest of its edge.
+        // Its outline, 709.1, a line of its own along the rest of its edge.
         assert_eq!(adapted.extras.len(), 1, "{:?}", adapted.warnings);
         let (outline, id) = &adapted.extras[0];
-        assert_eq!(table.get(*id).unwrap().code, "714.2");
+        assert_eq!(table.get(*id).unwrap().code, "709.1");
         assert_eq!(outline.symbol_index, Some(0));
         assert!(
             (length(&outline.coords) - 36.0).abs() < 1e-6,
@@ -1453,31 +1454,44 @@ mod tests {
     }
 
     #[test]
-    fn a_dehor_uncut_keeps_its_whole_edge_as_its_outline() {
+    fn an_out_of_bounds_area_uncut_keeps_its_whole_edge_as_its_outline() {
         let square = ring(0.0, 0.0, 10.0);
-        let m = map(&[&dehor(false)], &[(0, &square)]);
+        let m = map(&[&bordered("709.0", false)], &[(0, &square)]);
         let adapted = adapt(&m, &SymbolTable::issprom());
         assert_eq!(adapted.extras.len(), 1);
         assert_eq!(adapted.extras[0].0.coords, m.objects[0].coords);
     }
 
     #[test]
-    fn a_dehor_whose_border_is_hidden_has_no_outline() {
-        let m = map(&[&dehor(true)], &[(0, &ring(0.0, 0.0, 10.0))]);
+    fn an_out_of_bounds_area_whose_border_is_hidden_has_no_outline() {
+        let m = map(&[&bordered("709.0", true)], &[(0, &ring(0.0, 0.0, 10.0))]);
         assert!(adapt(&m, &SymbolTable::issprom()).extras.is_empty());
+    }
+
+    #[test]
+    fn a_dehor_draws_its_own_outline_as_the_standards_714_does() {
+        // ISSprOM's 714 is one symbol, its fill and its outline: nothing is
+        // outlined apart, cut or not, the club's border shown or hidden.
+        let table = SymbolTable::issprom();
+        for hidden in [false, true] {
+            let m = map(
+                &[&bordered("714.0", hidden), BUILDING],
+                &[(0, &ring(0.0, 0.0, 10.0)), (1, &ring(8.0, -2.0, 4.0))],
+            );
+            let adapted = adapt(&m, &table);
+            assert!(adapted.extras.is_empty(), "{:?}", adapted.warnings);
+            assert!(adapted.coords.contains_key(&0), "cut by the building");
+        }
     }
 
     #[test]
     fn an_area_the_standard_outlines_itself_gets_no_outline_apart() {
         let table = SymbolTable::issprom();
         let area = |code: &str| table.id_of(code).unwrap();
-        assert_eq!(
-            table
-                .outline_of(area("714"), false, 0.1)
-                .and_then(|id| table.get(id))
-                .map(|e| e.code.as_str()),
-            Some("714.2")
-        );
+        // Nor does its 714 any more: 714.2 is deprecated.
+        assert!(table.get(area("714")).unwrap().outlined);
+        assert_eq!(table.outline_of(area("714"), false, 0.1), None);
+        assert!(table.get(area("714.2")).unwrap().deprecated);
         let dashed = table.outline_of(area("709"), true, 0.4).unwrap();
         assert_eq!(table.get(dashed).unwrap().code, "709.2");
         let solid = table.outline_of(area("709"), false, 0.4).unwrap();

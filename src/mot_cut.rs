@@ -23,15 +23,27 @@
 //! the map draws above it, with a plain fill of an opaque colour, wherever the
 //! standard draws the two. No area then lies over another, and the map stays as
 //! it looked whatever order its symbols are drawn in later, the standard's or
-//! another symbol chosen for one of them. A club's dehor (714), under its
-//! buildings and canopies, is cut by them, though the standard draws it above
-//! both; a club's paved area, under its buildings as the standard has it, is
-//! cut by them too. Only the cuts that the standard's order makes show are said
-//! in the warnings: the others change nothing that is seen.
+//! another symbol chosen for one of them. An area cuts by its fill alone: a
+//! club's canopy, its fill under the club's dehor and its outline above it,
+//! leaves the dehor whole and is cut by it (cut by the whole canopy for its
+//! outline, the dehor would leave a hole of both where they overlap). A club's
+//! dehor (714), under its buildings, is cut by them, though the standard draws
+//! it above them; a club's paved area, under its buildings as the standard has
+//! it, is cut by them too. Where the standard draws the area cut above the
+//! outline of the area cutting it (a dehor's purple over a building's black),
+//! it is cut as far past that area's edge as the outline is drawn, and its own
+//! beside it: the two outlines show whole, side by side, as a map drawn to the
+//! standard has them. A course symbol's area (a dehor, ISSprOM's 714) is cut
+//! so by the lines the map draws over it as well, though it draws its own
+//! outline: it hides no wall, fence or bank, its outline beside them. Not by
+//! a contour, which the standard runs on through every symbol. Only the cuts
+//! that the standard's order makes show are said in the warnings: the others
+//! change nothing that is seen.
 //!
 //! An area that draws its own outline (a building, a paved area with its
 //! border) is left whole by a line: a hedge along a building's wall would notch
-//! it and outline the notch, where the map drew the hedge over its edge.
+//! it and outline the notch, where the map drew the hedge over its edge. A
+//! course symbol's area is not (see above).
 //!
 //! The other way round, a map may draw an area over a line to hide a piece of
 //! it, which the standard draws under the line: a club's maps cover the junctions
@@ -57,7 +69,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use geo::algorithm::bool_ops::{unary_union, FillRule};
-use geo::algorithm::buffer::{BufferStyle, LineCap};
+use geo::algorithm::buffer::{BufferStyle, LineCap, LineJoin};
 use geo::{
     Area, BooleanOps, BoundingRect, Buffer, Coord as GeoCoord, LineString, MultiLineString,
     MultiPolygon, Polygon,
@@ -312,6 +324,19 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
     // Each area symbol that covers what the map draws under it: its plain fill's
     // priority in the map, of an opaque colour.
     let mut covers: Vec<Option<i32>> = Vec::with_capacity(map.symbols.len());
+    // Each symbol that is an area in the map and in the standard: what cuts
+    // as one only by its fill (see the module's documentation).
+    let mut areas: Vec<bool> = Vec::with_capacity(map.symbols.len());
+    // Each such area whose standard symbol draws its own outline (a
+    // building): what an area cut by it may have to keep off that outline.
+    let mut outlines: Vec<bool> = Vec::with_capacity(map.symbols.len());
+    // Each symbol stored as a course symbol of the standard's (7xx), drawn over
+    // the map: an area of it is cut by the lines the map draws over it, its
+    // own outline or not, so that it hides no wall, fence or bank.
+    let mut course: Vec<bool> = Vec::with_capacity(map.symbols.len());
+    // Each symbol stored as a contour (101, 102, 103), which the standard has
+    // run on through every other symbol: it cuts no course area.
+    let mut contour: Vec<bool> = Vec::with_capacity(map.symbols.len());
     for symbol in &map.symbols {
         let entry = symbol
             .is_visible()
@@ -326,6 +351,10 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             drawn.push(0.0);
             shown.push(None);
             covers.push(None);
+            areas.push(false);
+            outlines.push(false);
+            course.push(false);
+            contour.push(false);
             continue;
         };
         drawn.push(entry.footprint);
@@ -341,6 +370,10 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
         });
         let area =
             entry.kind == SymbolKind::Area && SymbolKind::of(symbol, map) == SymbolKind::Area;
+        areas.push(area);
+        outlines.push(area && entry.outlined);
+        course.push(entry.code.starts_with('7'));
+        contour.push(["101", "102", "103"].contains(&entry.code.as_str()));
         shown.push(shown_priority(symbol, map).filter(|_| area));
         covers.push(fill_priority(symbol, map).filter(|&fill| {
             area && entry.paint.is_some() && map.color(fill).is_some_and(|c| c.opacity >= 1.0)
@@ -389,7 +422,14 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
                 .is_some_and(|(shown, fill)| shown > fill);
             let (mut wholly, mut in_part) = (false, false);
             if let (Some((_, outlined)), Some(top)) = (&fills[a], &tops[a]) {
-                if !(*outlined && *kind == SymbolKind::Line) {
+                // An area cuts by its fill alone, as `covered` says: its
+                // outline above, its fill below (a club's canopy under its
+                // dehor), it would cut wholly the area it is itself cut by,
+                // and leave nothing of either. A line cuts an area with its
+                // own outline only if that is a course symbol's (a dehor
+                // under a wall), and then not if it is a contour.
+                let by_line = *kind == SymbolKind::Line && (!*outlined || course[a] && !contour[b]);
+                if (by_line || *kind != SymbolKind::Line) && !areas[b] {
                     wholly = top.standard < paint.standard && top.own > paint.own;
                     in_part = bottoms[b].as_ref().is_some_and(|bottom| {
                         top.standard < bottom.standard && top.own > bottom.own
@@ -399,7 +439,13 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             if covered || wholly || in_part {
                 under.entry(a).or_default().insert(b);
             }
-            if wholly || in_part {
+            // An area over it shows where the standard draws it below `a`.
+            let shows = areas[b]
+                && covered
+                && tops[a]
+                    .as_ref()
+                    .is_some_and(|top| top.standard < paint.standard);
+            if wholly || in_part || shows {
                 showing.entry(a).or_default().insert(b);
             }
             if wholly {
@@ -517,6 +563,42 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             .collect(),
     );
 
+    // How far past its edge an area of symbol `b` cuts one of `a`: as far as
+    // `b` draws its outline, where the map draws that outline over `a` and the
+    // standard under it (a building's black, a dehor's purple), and as far
+    // again as `a` draws its own, so that both outlines show whole, side by
+    // side. Cut at its edge alone, the area would lie over half the outline.
+    let flush = |a: usize, b: usize| -> f64 {
+        let (Some(top), Some((paint, _))) = (&tops[a], &paints[b]) else {
+            return 0.0;
+        };
+        if !outlines[b] || top.standard >= paint.standard || top.own <= paint.own {
+            return 0.0;
+        }
+        drawn[b]
+            + match fills[a] {
+                Some((_, true)) => drawn[a],
+                _ => 0.0,
+            }
+    };
+    // As far again as an area of `a` draws its own outline, where it is cut by
+    // a line of `b` the standard draws under it: its outline beside the line,
+    // not over it (a dehor's purple beside a wall's black).
+    let flush_line = |a: usize, b: usize| -> f64 {
+        let (Some(top), Some((paint, SymbolKind::Line)), Some((_, true))) =
+            (&tops[a], &paints[b], &fills[a])
+        else {
+            return 0.0;
+        };
+        if top.standard < paint.standard {
+            drawn[a]
+        } else {
+            0.0
+        }
+    };
+    // The farthest an area may be cut past the edge of another.
+    let reach = 2.0 * drawn.iter().copied().fold(0.0, f64::max);
+
     // Each area cut by what lies over it.
     let mut cut_by: BTreeMap<usize, (usize, BTreeSet<usize>)> = BTreeMap::new();
     for (object_index, object) in map.objects.iter().enumerate() {
@@ -531,6 +613,17 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
         let Some(rect) = shape.bounding_rect() else {
             continue;
         };
+        // What may cut it past its own edge too.
+        let rect = geo::Rect::new(
+            GeoCoord {
+                x: rect.min().x - reach,
+                y: rect.min().y - reach,
+            },
+            GeoCoord {
+                x: rect.max().x + reach,
+                y: rect.max().y + reach,
+            },
+        );
         let envelope =
             AABB::from_corners([rect.min().x, rect.min().y], [rect.max().x, rect.max().y]);
         let mut found: Vec<usize> = index
@@ -549,9 +642,27 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
         }
         let shapes: Vec<std::borrow::Cow<MultiPolygon>> = hits
             .iter()
-            .map(|(_, _, f)| match f {
-                Footprint::Area(i) => std::borrow::Cow::Owned(area_shape(&map.objects[*i].coords)),
-                Footprint::Shape(shape, _) => std::borrow::Cow::Borrowed(shape),
+            .map(|(b, _, f)| {
+                let shape = match f {
+                    Footprint::Area(i) => {
+                        std::borrow::Cow::Owned(area_shape(&map.objects[*i].coords))
+                    }
+                    Footprint::Shape(shape, _) => std::borrow::Cow::Borrowed(shape),
+                };
+                let by = match f {
+                    Footprint::Shape(_, None) => flush_line(a, *b),
+                    _ => flush(a, *b),
+                };
+                if by > 0.0 {
+                    // Mitred, as the outline is drawn; a corner sharper than
+                    // this (radians) cut off.
+                    const SHARPEST: f64 = 1.0;
+                    std::borrow::Cow::Owned(shape.buffer_with_style(
+                        BufferStyle::new(by).line_join(LineJoin::Miter(SHARPEST)),
+                    ))
+                } else {
+                    shape
+                }
             })
             .collect();
         let clip = unary_union(shapes.iter().map(|shape| shape.as_ref()));
@@ -1187,7 +1298,8 @@ mod tests {
     /// these symbols (code, kind and colour) and objects (symbol index and
     /// coordinates in mm, a closed ring for an area). A "dotted" area is filled
     /// with its colour and dotted with `mid`; a "hatched" one has no fill, only
-    /// lines of its colour.
+    /// lines of its colour; an "outlined" one is filled with its colour and
+    /// outlined in `top`, 0.1 mm wide (a building, a canopy).
     fn map(symbols: &[(&str, &str, &str)], objects: &[(usize, &[(f64, f64)])]) -> Map {
         let colors = r#"<colors count="3"><color priority="0" name="top" c="0.8" m="0" y="1" k="0" opacity="1"/><color priority="1" name="mid" c="0" m="0.5" y="0.5" k="0" opacity="1"/><color priority="2" name="bottom" c="0" m="0.17" y="0.3" k="0.05" opacity="1"/></colors>"#;
         let mut xml = format!("<map>{colors}<symbols count=\"{}\">", symbols.len());
@@ -1203,6 +1315,9 @@ mod tests {
                 ),
                 "hatched" => format!(
                     r#"<symbol type="4" id="{id}" code="{code}" name="s{id}"><area_symbol inner_color="-1" min_area="0" patterns="1"><pattern type="1" angle="0.785398" line_spacing="1200" line_offset="0" offset_along_line="0" color="{c}" line_width="200"/></area_symbol></symbol>"#
+                ),
+                "outlined" => format!(
+                    r#"<symbol type="16" id="{id}" code="{code}" name="s{id}"><combined_symbol parts="2"><part private="true"><symbol type="4" code="" name="fill"><area_symbol inner_color="{c}" min_area="0" patterns="0"/></symbol></part><part private="true"><symbol type="2" code="" name="outline"><line_symbol color="0" line_width="100" minimum_length="0" join_style="1" cap_style="0" start_offset="0" end_offset="0" segment_length="4000" end_length="0" dash_length="4000" break_length="1000" dashes_in_group="1" in_group_break_length="500" mid_symbols_per_spot="1" mid_symbol_distance="0"/></symbol></part></combined_symbol></symbol>"#
                 ),
                 "dotted" => format!(
                     r#"<symbol type="4" id="{id}" code="{code}" name="s{id}"><area_symbol inner_color="{c}" min_area="0" patterns="1"><pattern type="2" angle="0" line_spacing="750" line_offset="0" offset_along_line="0" point_distance="750"><symbol type="1" code="" name="dot"><point_symbol inner_radius="300" inner_color="1" outer_width="0" outer_color="-1" elements="0"/></symbol></pattern></area_symbol></symbol>"#
@@ -1392,17 +1507,85 @@ mod tests {
     }
 
     #[test]
-    fn a_dehor_under_a_building_is_cut_by_it() {
+    fn a_dehor_under_a_building_is_cut_by_it_off_the_buildings_outline() {
         // A club's dehor (714) under its buildings, which ISSprOM draws below
-        // its purple: cut where the building lies, as the map showed it.
+        // its purple: cut where the building lies, as the map showed it, and
+        // as far again as the building's outline and its own are drawn, so
+        // that its purple lies beside the building's black, not over it.
         let m = map(
             &[("714", "area", "bottom"), ("521", "area", "top")],
             &[(0, &square(0.0, 0.0, 10.0)), (1, &square(8.0, 0.0, 4.0))],
         );
-        let cuts = cut_hidden(&m, &SymbolTable::issprom());
-        assert!((area_of(&cuts.coords[&0]) - 92.0).abs() < 1e-6);
+        let table = SymbolTable::issprom();
+        let half = |code: &str| table.get(table.id_of(code).unwrap()).unwrap().footprint;
+        let by = half("521") + half("714");
+        assert!(by > 0.1, "{by}");
+        let cuts = cut_hidden(&m, &table);
+        let left = 100.0 - (2.0 + by) * (4.0 + by);
+        assert!(
+            (area_of(&cuts.coords[&0]) - left).abs() < 1e-6,
+            "{} {left}",
+            area_of(&cuts.coords[&0])
+        );
         assert_eq!(cuts.warnings.len(), 1, "the standard's order shows it");
         assert!(cuts.warnings[0].contains("714"), "{}", cuts.warnings[0]);
+    }
+
+    #[test]
+    fn a_dehor_under_a_wall_is_cut_beside_it_but_not_by_a_contour() {
+        // A wall the map draws over a club's dehor, which ISSprOM draws over
+        // the wall: the dehor, though it draws its own outline, is cut where
+        // the wall lies and as far again as its outline, which then runs
+        // beside the wall's black. A contour, which runs on through every
+        // symbol, cuts nothing.
+        let table = SymbolTable::issprom();
+        let half = |code: &str| table.get(table.id_of(code).unwrap()).unwrap().footprint;
+        let across = [(-1.0, 5.0), (11.0, 5.0)];
+        let wall = map(
+            &[("714", "area", "bottom"), ("515", "line", "top")],
+            &[(0, &square(0.0, 0.0, 10.0)), (1, &across)],
+        );
+        let cuts = cut_hidden(&wall, &table);
+        let by = half("515").min(0.2) + half("714");
+        let left = 100.0 - 10.0 * 2.0 * by;
+        assert!(
+            (area_of(&cuts.coords[&0]) - left).abs() < 1e-6,
+            "{} {left}",
+            area_of(&cuts.coords[&0])
+        );
+        let contour = map(
+            &[("714", "area", "bottom"), ("101", "line", "top")],
+            &[(0, &square(0.0, 0.0, 10.0)), (1, &across)],
+        );
+        assert!(cut_hidden(&contour, &table).coords.is_empty());
+    }
+
+    #[test]
+    fn a_paved_area_under_a_building_is_cut_at_its_edge() {
+        // ISSprOM draws the building's outline over the paved area: nothing
+        // to keep off it.
+        let m = map(
+            &[("501", "area", "bottom"), ("521", "area", "top")],
+            &[(0, &square(0.0, 0.0, 10.0)), (1, &square(8.0, 0.0, 4.0))],
+        );
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        assert!((area_of(&cuts.coords[&0]) - 92.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_dehor_over_a_canopy_is_left_whole_and_the_canopy_cut() {
+        // A club's dehor over the end of a canopy whose fill it covers, the
+        // canopy's outline above it: the canopy cuts by its fill alone, so
+        // it is cut where the dehor lies and the dehor is not (cut by the
+        // whole canopy, as its outline is above it, the two would leave each
+        // other a hole where they overlap).
+        let m = map(
+            &[("714", "area", "mid"), ("522", "outlined", "bottom")],
+            &[(0, &square(0.0, 0.0, 10.0)), (1, &square(-6.0, 2.0, 10.0))],
+        );
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        assert!(!cuts.coords.contains_key(&0), "the dehor is cut");
+        assert!((area_of(&cuts.coords[&1]) - 68.0).abs() < 1e-6);
     }
 
     /// A circle of four curves round (`x`, `y`), closed, from its east going

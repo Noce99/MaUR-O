@@ -1007,8 +1007,9 @@ impl SymbolTable {
 
     /// The line that outlines an area of the table's `area` (an id of it) where
     /// the area does not draw its outline itself, as a line of its own: a line
-    /// of the standard's coded as one of the area's (709.1 and 709.2 for 709,
-    /// 714.2 for 714), and named its outline, boundary or border. Of several,
+    /// of the standard's coded as one of the area's (709.1 and 709.2 for 709),
+    /// named its outline, boundary or border, and not deprecated (714.2, from
+    /// when 714 was stored so: ISSprOM's 714 draws its own). Of several,
     /// the one dashed as `dashed` says, then the one whose width is nearest
     /// `width` (mm). `None` for an area that outlines itself, or has no such
     /// line.
@@ -1036,6 +1037,7 @@ impl SymbolTable {
             .filter(|(_, e)| {
                 e.kind == SymbolKind::Line
                     && !e.accepted
+                    && !e.deprecated
                     && e.code.starts_with(&prefix)
                     && named(&e.name)
             })
