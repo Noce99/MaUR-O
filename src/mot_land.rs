@@ -22,25 +22,23 @@
 //! with the standard's 405 ("Forest"), real areas as a mapper would draw them:
 //! the land of the symbols' middles (as the land, but of the lines and the
 //! points where they are, not as wide as they are drawn: a path or a boulder on
-//! its own encloses nothing), less every area with a plain fill and every symbol
-//! showing a colour the forest's white would hide (the stripes of undergrowth,
-//! the dots of open land with scattered trees: the standard draws its white
-//! over them). Lines and point symbols of colours above the white lie over the
-//! forest, and the patterns of areas such as a marsh's lines or stony ground's
-//! dots too. A sliver between two areas that were drawn not quite touching is
-//! left out (thinner than [`THINNEST_MM`]), and the forest follows the curves of
-//! the areas round it, as an area cut by another does ([`crate::mot_cut`]). The
-//! forest a map draws already is not of that land, and covers it: an extract
-//! sent back with the forest an import made has the same land as then, and gets
-//! none more (a piece thinner than [`SEAM_MM`] along it is the seam of its
-//! curves).
+//! its own encloses nothing), less every area with a plain fill. The white is
+//! the paper's, under every other colour of the set (Ori to-do #53: above the
+//! outline of the paths, it covered it), so every line and point symbol lies
+//! over the forest, and so do the patterns of areas: a marsh's lines, stony
+//! ground's dots, the stripes of undergrowth. A sliver between two areas that
+//! were drawn not quite touching is left out (thinner than [`THINNEST_MM`]),
+//! and the forest follows the curves of the areas round it, as an area cut by
+//! another does ([`crate::mot_cut`]). The forest a map draws already is not of
+//! that land, and covers it: an extract sent back with the forest an import
+//! made has the same land as then, and gets none more (a piece thinner than
+//! [`SEAM_MM`] along it is the seam of its curves).
 
 use std::collections::HashSet;
 
 use geo::algorithm::bool_ops::FillRule;
-use geo::algorithm::buffer::{BufferStyle, LineCap};
 use geo::orient::{Direction, Orient};
-use geo::{Area, BooleanOps, Buffer, Coord as GeoCoord, LineString, MultiPolygon, Polygon};
+use geo::{Area, BooleanOps, LineString, MultiPolygon, Polygon};
 use spade::{DelaunayTriangulation, Point2, Triangulation};
 
 use crate::geometry::flatten;
@@ -488,9 +486,6 @@ pub fn fill_forest(map: &Map, table: &SymbolTable, adapted: &mut Adapted) -> usi
     let Some(forest) = table.id_of(FOREST) else {
         return 0;
     };
-    let Some(white) = table.get(forest).and_then(|e| e.fill) else {
-        return 0;
-    };
     // The map's symbol the areas are made for: its own forest, or any plain
     // area (they are stored as the standard's forest whatever it is).
     let plain = |s: &Symbol| matches!(s, Symbol::Area(a) if a.patterns.is_empty() && a.color >= 0);
@@ -515,12 +510,11 @@ pub fn fill_forest(map: &Map, table: &SymbolTable, adapted: &mut Adapted) -> usi
         let ObjectKind::Path(_) = s.object.kind else {
             continue;
         };
-        let hides = s.entry.bottom.is_some_and(|b| b > white);
         if s.entry.kind == SymbolKind::Area {
             if s.entry.code == FOREST {
                 drawn.extend(area_shape(s.coords).0);
             }
-            if s.entry.fill.is_some() || hides {
+            if s.entry.fill.is_some() {
                 covered.extend(
                     area_shape(s.coords)
                         .0
@@ -528,25 +522,6 @@ pub fn fill_forest(map: &Map, table: &SymbolTable, adapted: &mut Adapted) -> usi
                         .map(|p| p.orient(Direction::Default)),
                 );
                 sources.push(s.coords);
-            }
-        } else if hides && s.entry.footprint > 0.0 {
-            let style = BufferStyle::new(s.entry.footprint).line_cap(LineCap::Butt);
-            for part in flatten(s.coords) {
-                if part.points.len() < 2 {
-                    continue;
-                }
-                let line = LineString::from(
-                    part.points
-                        .iter()
-                        .map(|p| GeoCoord { x: p.x, y: p.y })
-                        .collect::<Vec<_>>(),
-                );
-                covered.extend(
-                    line.buffer_with_style(style.clone())
-                        .0
-                        .into_iter()
-                        .map(|p| p.orient(Direction::Default)),
-                );
             }
         }
     }
@@ -690,28 +665,24 @@ mod tests {
 
 #[cfg(test)]
 mod symbols {
+    use super::FOREST;
     use crate::mot_symbols::SymbolTable;
 
-    /// Whether the forest's white, drawn over an area of `code`, would hide some
-    /// of it.
-    fn hidden(table: &SymbolTable, code: &str) -> bool {
-        let white = table
-            .get(table.id_of(super::FOREST).unwrap())
-            .unwrap()
-            .fill
-            .unwrap();
-        let entry = table.get(table.id_of(code).unwrap()).unwrap();
-        entry.bottom.is_some_and(|b| b > white)
-    }
-
     #[test]
-    fn the_forest_goes_under_a_marsh_and_stony_ground_and_not_under_undergrowth() {
+    fn the_forest_is_under_every_other_colour() {
+        // Ori to-do #53: in Mapper's white over green and brown, the forest
+        // covered the outline of the paths, under it (505.1, 501.6).
         for table in [SymbolTable::isom(), SymbolTable::issprom()] {
-            for code in ["407", "409"] {
-                assert!(hidden(&table, code), "{} {code}", table.standard);
-            }
-            for code in ["308", "210", "113"] {
-                assert!(!hidden(&table, code), "{} {code}", table.standard);
+            let forest = table.id_of(FOREST).unwrap();
+            let white = table.get(forest).unwrap().fill.unwrap();
+            for id in (0..table.len() as u16).filter(|&id| id != forest) {
+                let entry = table.get(id).unwrap();
+                assert!(
+                    entry.bottom.is_none_or(|b| b < white),
+                    "{} {} under the forest",
+                    table.standard,
+                    entry.code
+                );
             }
         }
     }

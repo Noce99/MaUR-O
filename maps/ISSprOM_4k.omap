@@ -2,7 +2,7 @@
 <map xmlns="http://openorienteering.org/apps/mapper/xml/v2" version="9">
 <notes></notes>
 <georeferencing scale="4000"><projected_crs id="Local coordinates"/></georeferencing>
-<colors count="34">
+<colors count="35">
 <color priority="0" name="Upper purple for course overprint" c="0.35" m="0.85" y="0" k="0" opacity="1"><spotcolors knockout="true"><namedcolor>PURPLE</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.65" g="0.15" b="1"/></color>
 <color priority="1" name="White for course overprint" c="0" m="0" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0" spotcolor="0"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="1" g="1" b="1"/></color>
 <color priority="2" name="Purple 50% area symbol" c="0.18" m="0.43" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.5" spotcolor="0"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.82" g="0.57" b="1"/></color>
@@ -37,6 +37,7 @@
 <color priority="31" name="Black for cultivated land and sandy ground" c="0" m="0" y="0" k="1" opacity="1"><spotcolors><component factor="1" spotcolor="4"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0" g="0" b="0"/></color>
 <color priority="32" name="Yellow 100% area symbols" c="0" m="0.27" y="0.79" k="0" opacity="1"><spotcolors><namedcolor>YELLOW</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="1" g="0.73" b="0.21"/></color>
 <color priority="33" name="Yellow 50% area symbols" c="0" m="0.14" y="0.4" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.5" spotcolor="32"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="1" g="0.86" b="0.6"/></color>
+<color priority="34" name="White for forest" c="0" m="0" y="0" k="0" opacity="1"><spotcolors><component factor="0" spotcolor="32"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="1" g="1" b="1"/></color>
 </colors>
 <barrier version="6" required="0.6.0">
 <symbols count="180" id="ISSprOM 2019-2">
@@ -261,7 +262,7 @@ Minimum area: 6.25 mm² (footprint 100 m²)
 Smaller areas must be left out, exaggerated or shown using either the symbol Rough open land (403) or Forest (405).</description><area_symbol inner_color="33" min_area="6300" patterns="1"><pattern type="2" angle="0.785398" line_spacing="1000" line_offset="0" offset_along_line="0" point_distance="1000"><symbol type="1" code="" name="Fill pattern 1"><point_symbol rotatable="true" inner_radius="350" inner_color="27" outer_width="0" outer_color="-1" elements="0"/></symbol></pattern></area_symbol></symbol>
 <symbol type="4" id="70" code="405" name="Forest"><description>Typical open forest for the particular type of terrain. If no part of the forest is easily runnable then no white should appear on the map.
 Minimum width (for openings): 0.3 mm.
-Minimum area: 1 mm² (footprint 16 m²) for openings in screens of other colours, except for Vegetation: walk (408) and Open land (401), where the minimum area is 0.5 mm² (footprint 8 m²).</description><area_symbol inner_color="20" min_area="500" patterns="0"/></symbol>
+Minimum area: 1 mm² (footprint 16 m²) for openings in screens of other colours, except for Vegetation: walk (408) and Open land (401), where the minimum area is 0.5 mm² (footprint 8 m²).</description><area_symbol inner_color="34" min_area="500" patterns="0"/></symbol>
 <symbol type="4" id="71" code="406" name=" Vegetation: slow running"><description>An area with dense vegetation (low visibility) which reduces running to about 60-80% of normal speed.
 Minimum width: 0.4 mm.
 Minimum area: 1 mm² (footprint 16 m²).</description><area_symbol inner_color="28" min_area="1000" patterns="0"/></symbol>

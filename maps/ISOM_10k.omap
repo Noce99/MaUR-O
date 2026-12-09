@@ -2,7 +2,7 @@
 <map xmlns="http://openorienteering.org/apps/mapper/xml/v2" version="9">
 <notes></notes>
 <georeferencing scale="10000"><projected_crs id="Local"/></georeferencing>
-<colors count="35">
+<colors count="36">
 <color priority="0" name="Purple for course overprint" c="0.35" m="0.85" y="0" k="0" opacity="1"><spotcolors knockout="true"><namedcolor>PURPLE</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.65" g="0.15" b="1"/></color>
 <color priority="1" name="White for course overprint" c="0" m="0" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0" spotcolor="2"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="1" g="1" b="1"/></color>
 <color priority="2" name="Black 100%" c="0" m="0" y="0" k="1" opacity="1"><spotcolors><namedcolor>BLACK</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0" g="0" b="0"/></color>
@@ -38,6 +38,7 @@
 <color priority="32" name="Yellow" c="0" m="0.27" y="0.79" k="0" opacity="1"><spotcolors knockout="true"><namedcolor>YELLOW</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="1" g="0.73" b="0.21"/></color>
 <color priority="33" name="Yellow 100% for area features" c="0" m="0.27" y="0.79" k="0" opacity="1"><spotcolors knockout="true"><component factor="1" spotcolor="32"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="1" g="0.73" b="0.21"/></color>
 <color priority="34" name="Yellow 50%" c="0" m="0.135" y="0.395" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.5" spotcolor="32"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="1" g="0.865" b="0.605"/></color>
+<color priority="35" name="White for forest" c="0" m="0" y="0" k="0" opacity="1"><spotcolors><component factor="0" spotcolor="32"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="1" g="1" b="1"/></color>
 </colors>
 <barrier version="6" required="0.6.0">
 <symbols count="185" id="ISOM 2017-2">
@@ -363,7 +364,7 @@ Smaller areas must either be left out, exaggerated or shown using symbol Rough o
 Minimum area: 1 mm x 1 mm (footprint 15 m x 15 m) for openings in screens of other colours, except for the following:
 For openings in symbol Open land (401), the minimum area is 0.7 mm x 0.7 mm (footprint 10.5 m x 10.5 m).
 For openings in symbol Vegetation: walk (408), the minimum area is 0.7 mm x 0.7 mm (footprint 10.5 m x 10.5 m).
-For openings in symbol Vegetation: fight (410) the minimum area is 0.55 mm x 0.55 mm (footprint 8 m x 8 m).</description><area_symbol inner_color="22" min_area="2250" patterns="0"/></symbol>
+For openings in symbol Vegetation: fight (410) the minimum area is 0.55 mm x 0.55 mm (footprint 8 m x 8 m).</description><area_symbol inner_color="35" min_area="2250" patterns="0"/></symbol>
 <symbol type="4" id="86" code="406" name="Vegetation: slow running"><description>An area with dense vegetation (low visibility) which reduces running to about 60-80% of normal speed.
 Where runnability is better in one direction, a regular pattern of white stripes is left in the screen to show the direction of better running.
 Minimum area: 1 mm x 1 mm (footprint 15 m x 15 m).

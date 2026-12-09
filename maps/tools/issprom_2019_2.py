@@ -135,6 +135,10 @@ IOF = [
     ('Black for cultivated land and sandy ground', 0, 0, 0, 100, [(1, 'Black 100%')], False),
     ('Yellow 100% area symbols', 0, 27, 79, 0, 'YELLOW', False),
     ('Yellow 50% area symbols', 0, 14, 40, 0, [(0.5, 'Yellow 100% area symbols')], True),
+    # Not the IOF's: the white of the forest (405), the paper's, under every
+    # other colour. In Mapper's "White over green and brown" it covered the
+    # outline of the paths, under it (Ori to-do #53).
+    ('White for forest', 0, 0, 0, 0, [(0, 'Yellow 100% area symbols')], False),
 ]
 # Mapper's set adds two symbols of its own, which are not ISSprOM's: 799
 # Simple Orienteering Course and 999 OpenOrienteering Logo. They are left out,
@@ -221,6 +225,9 @@ for code in ['501.6', '501.7', '501.8', '501.9', '501.16', '501.17', '501.18', '
     o.sub(code, r'<border color="%d"' % C('Black 100% for road outline'),
           f'<border color="{C("Black 100% for path outline under paved area")}"',
           count=len(re.findall('<border ', o.get(code))))
+# The forest (405) in the paper's white, under every other colour (Ori to-do
+# #53).
+o.sub('405', r'inner_color="\d+"', f'inner_color="{C("White for forest")}"')
 # The boundary of an area that shall not be entered (520.1) on top of every
 # other colour but the course's, in Black 100%, not in Mapper's road outline:
 # a hedge (411.1, dark green) or a path's infill (brown) running along it or
