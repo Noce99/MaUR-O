@@ -141,6 +141,7 @@ pub mod contour_symbols;
 pub mod contours_to_raster_config;
 pub mod contours_to_raster_svg;
 pub mod course;
+pub(crate) mod curve_fit;
 pub mod dem;
 pub mod dem_from_contours;
 pub mod dem_geo_tiff_evaluator;

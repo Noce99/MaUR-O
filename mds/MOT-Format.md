@@ -425,6 +425,13 @@ zstd, Bologna saves nothing (control points cost more entropy than the nodes
 they replace). Revisit if a better fit (with protected corners and dash points,
 and shared-border awareness) shows a clear gain.
 
+Done only where the map's objects are cut (`src/mot_cut.rs`, `src/curve_fit.rs`): the
+edges a cut makes, round a line grown to its drawn width or along an outline grown so that
+it shows, come out of the boolean operations as hundreds of points, some in the same place.
+They are thinned, and fitted with beziers where that takes fewer coordinates, within
+0.005 mm; the map's own edges and curves are kept as they are. On Comacchio, the dehors
+(714) went from 756 nodes to 497, the largest from 165 to 39.
+
 ### Removing hidden overlap between areas
 
 Only opaque solid fills hide what is under them. Measured: 4–7% of the fill

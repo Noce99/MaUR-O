@@ -77,6 +77,7 @@ use geo::{
 use rstar::primitives::{GeomWithData, Rectangle};
 use rstar::{RTree, AABB};
 
+use crate::curve_fit;
 use crate::geometry::flatten;
 use crate::map::{cap_style, coord_flag, symbol_leaves, Coord, CoordList, Map, ObjectKind, Symbol};
 use crate::mot_symbols::{SymbolKind, SymbolTable};
@@ -1077,6 +1078,9 @@ const ON_CURVE: f64 = 1e-4;
 /// [`Curves::curves`]), the piece's ends, and the curve's parameter at each.
 type CurvePiece = GeomWithData<Rectangle<[f64; 2]>, (usize, [f64; 2], [f64; 2], f64, f64)>;
 
+/// A straight edge of an area, by its box: its ends.
+type Edge = GeomWithData<Rectangle<[f64; 2]>, ([f64; 2], [f64; 2])>;
+
 /// The curves of some areas' coordinates, with the pieces of the polygons they
 /// were flattened into ([`flatten`], as [`area_shape`] does): what gives a shape
 /// worked out from those areas its curves back ([`curved_area_coords`]).
@@ -1085,6 +1089,8 @@ pub(crate) struct Curves {
     curves: Vec<[[f64; 2]; 4]>,
     /// The flattened pieces of them.
     pieces: RTree<CurvePiece>,
+    /// The areas' straight edges, by their boxes: each one's ends.
+    edges: RTree<Edge>,
 }
 
 impl Curves {
@@ -1092,6 +1098,14 @@ impl Curves {
     pub(crate) fn of(sources: &[&CoordList]) -> Curves {
         let mut curves = Vec::new();
         let mut pieces = Vec::new();
+        let mut edges = Vec::new();
+        let around = |a: [f64; 2], b: [f64; 2]| {
+            let r = ON_CURVE;
+            Rectangle::from_corners(
+                [a[0].min(b[0]) - r, a[1].min(b[1]) - r],
+                [a[0].max(b[0]) + r, a[1].max(b[1]) + r],
+            )
+        };
         for coords in sources {
             // The index in `curves` of the curve starting at each coordinate.
             let mut at = BTreeMap::new();
@@ -1116,6 +1130,8 @@ impl Curves {
                     } else {
                         let c = part.coord_index[i];
                         if !(coords[c].is_curve_start() && part.coord_index[j] == c + 3) {
+                            let (a, b) = (point(i), point(j));
+                            edges.push(GeomWithData::new(around(a, b), (a, b)));
                             continue;
                         }
                         (c, 0.0, 1.0)
@@ -1125,19 +1141,37 @@ impl Curves {
                         curves.len() - 1
                     });
                     let (a, b) = (point(i), point(j));
-                    let r = ON_CURVE;
-                    let rect = Rectangle::from_corners(
-                        [a[0].min(b[0]) - r, a[1].min(b[1]) - r],
-                        [a[0].max(b[0]) + r, a[1].max(b[1]) + r],
-                    );
-                    pieces.push(GeomWithData::new(rect, (curve, a, b, ta, tb)));
+                    pieces.push(GeomWithData::new(around(a, b), (curve, a, b, ta, tb)));
                 }
             }
         }
         Curves {
             curves,
             pieces: RTree::bulk_load(pieces),
+            edges: RTree::bulk_load(edges),
         }
+    }
+
+    /// Whether the straight edge `a`–`b` of a shape lies along one of the
+    /// areas' own straight edges: one the cut did not make.
+    fn kept(&self, a: [f64; 2], b: [f64; 2]) -> bool {
+        (a[0] - b[0]).hypot(a[1] - b[1]) > ON_CURVE
+            && self
+                .edges
+                .locate_in_envelope_intersecting(&AABB::from_point(a))
+                .any(|hit| {
+                    let (p, q) = hit.data;
+                    [a, b].iter().all(|&c| {
+                        let d = [q[0] - p[0], q[1] - p[1]];
+                        let len2 = d[0] * d[0] + d[1] * d[1];
+                        let f = if len2 > 0.0 {
+                            (((c[0] - p[0]) * d[0] + (c[1] - p[1]) * d[1]) / len2).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        (c[0] - p[0] - f * d[0]).hypot(c[1] - p[1] - f * d[1]) <= ON_CURVE
+                    })
+                })
     }
 
     /// The curves `p` lies on, each once, with its parameter there.
@@ -1228,11 +1262,12 @@ impl Curves {
 /// A shape as an area's coordinates, as [`area_coords`] has them, but where its
 /// edges run along one of `curves`: there that curve, or the piece of it they
 /// follow, instead of the points it was flattened into. A shape worked out from
-/// curved areas (one cut by another) keeps their curves so.
+/// curved areas (one cut by another) keeps their curves so. The edges the cut
+/// made, along neither those curves nor the areas' straight edges (round a line
+/// grown to the width it is drawn, along an outline grown so that it shows),
+/// are tidied ([`curve_fit::tidy`]): fitted with curves where they bend, as
+/// Mapper's are, not the hundreds of points the boolean operations leave there.
 pub(crate) fn curved_area_coords(shape: &MultiPolygon, curves: &Curves) -> CoordList {
-    if curves.curves.is_empty() {
-        return area_coords(shape);
-    }
     let rings: Vec<&LineString> = shape
         .0
         .iter()
@@ -1240,7 +1275,15 @@ pub(crate) fn curved_area_coords(shape: &MultiPolygon, curves: &Curves) -> Coord
         .filter(|r| r.0.len() >= 4)
         .collect();
     let mut coords = CoordList::new();
-    for (r, ring) in rings.iter().enumerate() {
+    let curve_to = |coords: &mut CoordList, c1: [f64; 2], c2: [f64; 2], b: [f64; 2]| {
+        if let Some(last) = coords.last_mut() {
+            last.flags |= coord_flag::CURVE_START;
+        }
+        coords.push(Coord::new(c1[0], c1[1], 0));
+        coords.push(Coord::new(c2[0], c2[1], 0));
+        coords.push(Coord::new(b[0], b[1], 0));
+    };
+    for ring in rings {
         let v: Vec<[f64; 2]> = ring.0[..ring.0.len() - 1]
             .iter()
             .map(|c| [c.x, c.y])
@@ -1248,43 +1291,60 @@ pub(crate) fn curved_area_coords(shape: &MultiPolygon, curves: &Curves) -> Coord
         let n = v.len();
         let on: Vec<Option<(usize, f64, f64)>> =
             (0..n).map(|i| curves.along(v[i], v[(i + 1) % n])).collect();
-        // Whether edge `j` goes on along the curve edge `i` follows.
+        let made: Vec<bool> = (0..n)
+            .map(|i| on[i].is_none() && !curves.kept(v[i], v[(i + 1) % n]))
+            .collect();
+        // Whether edge `j` goes on along the curve edge `i` follows, or both are
+        // the cut's.
         let goes_on = |i: usize, j: usize| match (on[i], on[j]) {
             (Some((c, a0, a1)), Some((d, b0, b1))) => {
                 c == d && (a1 - b0).abs() < 1e-6 && (a1 > a0) == (b1 > b0)
             }
-            _ => false,
+            _ => made[i] && made[j],
         };
-        // From a corner no curve goes on through, so that none is cut in two.
+        // From a corner nothing goes on through, so that none is cut in two.
         let start = (0..n).find(|&i| !goes_on((i + n - 1) % n, i)).unwrap_or(0);
+        let ring_len = coords.len();
         coords.push(Coord::new(v[start][0], v[start][1], 0));
         let mut k = 0;
         while k < n {
             let i = (start + k) % n;
             let mut end = k + 1;
-            if let Some((curve, t0, _)) = on[i] {
+            if on[i].is_some() || made[i] {
                 while end < n && goes_on((start + end - 1) % n, (start + end) % n) {
                     end += 1;
                 }
-                let (_, _, t1) = on[(start + end - 1) % n].unwrap_or_default();
-                let b = v[(start + end) % n];
-                let [_, c1, c2, _] = curves.piece(curve, t0, t1, v[i], b);
-                if let Some(last) = coords.last_mut() {
-                    last.flags |= coord_flag::CURVE_START;
-                }
-                coords.push(Coord::new(c1[0], c1[1], 0));
-                coords.push(Coord::new(c2[0], c2[1], 0));
             }
             let b = v[(start + end) % n];
-            coords.push(Coord::new(b[0], b[1], 0));
+            if let Some((curve, t0, _)) = on[i] {
+                let (_, _, t1) = on[(start + end - 1) % n].unwrap_or_default();
+                let [_, c1, c2, _] = curves.piece(curve, t0, t1, v[i], b);
+                curve_to(&mut coords, c1, c2, b);
+            } else if made[i] {
+                let run: Vec<[f64; 2]> = (k..=end).map(|m| v[(start + m) % n]).collect();
+                for step in curve_fit::tidy(&run) {
+                    match step {
+                        curve_fit::Step::Line(q) => coords.push(Coord::new(q[0], q[1], 0)),
+                        curve_fit::Step::Curve(c1, c2, q) => curve_to(&mut coords, c1, c2, q),
+                    }
+                }
+            } else {
+                coords.push(Coord::new(b[0], b[1], 0));
+            }
             k = end;
         }
-        if let Some(last) = coords.last_mut() {
-            last.flags |= coord_flag::CLOSE_POINT;
-            if r + 1 < rings.len() {
-                last.flags |= coord_flag::HOLE_POINT;
-            }
+        // A ring tidied down to less than an area.
+        if coords.len() - ring_len < 4 {
+            coords.truncate(ring_len);
+            continue;
         }
+        if let Some(last) = coords.last_mut() {
+            last.flags |= coord_flag::CLOSE_POINT | coord_flag::HOLE_POINT;
+        }
+    }
+    // Each ring but the last followed by another.
+    if let Some(last) = coords.last_mut() {
+        last.flags &= !coord_flag::HOLE_POINT;
     }
     coords
 }
