@@ -454,6 +454,24 @@ for code in ['532.6', '532.7', '532.8', '532.9']:
     o.sub(code, r'(<border color="\d+" width="100") shift="0"', r'\1 shift="50"', count=0 if code == '532.6' else 1)
     no_icon(code)
 
+# 532 Stairway: the standard gives it a minimum width only (0.4 mm, a footprint
+# of 1.6 m), and maps draw their stairways as wide as they are, at widths of their
+# own (one of the club's at five), not at Mapper's four footprints. So one symbol,
+# 532, Mapper's 532.6 (the narrowest), each object of which is drawn at its own
+# width (MaUR-O's SymbolEntry::free_width and TileObject::width; at_width draws
+# the symbol wider). 532.7 to 532.9 stay for the objects stored with them before,
+# since a symbol's id is never taken back, deprecated: no map's symbol becomes one.
+DEPRECATED_NAME = ' [DEPRECATED: a stairway is 532, as wide as it is]'
+for code, footprint in [('532.7', '2'), ('532.8', '3'), ('532.9', '4')]:
+    rename(code, f'Stairway, footprint: {footprint} m' + DEPRECATED_NAME)
+recode('532.6', '532', 'Stairway')
+set_desc('532', 'Steps of a stairway shall be represented in a generalized manner.\n'
+    'Minimum length: 3 (graphical) steps.\n'
+    'Minimum width: 0.4 mm (IM).\n'
+    'Drawn as wide as the stairway is: this is the narrowest, 0.4 mm (footprint '
+    '1.6 m); each object says how wide it is, and its steps reach its borders as '
+    'they do here.')
+
 # 533 Area with obstacles (new): black 50% dots 0.55, 0.75 apart at 45°;
 # minimum area 65 m² (4.06 mm²).
 dot = f'<symbol type="1" code=""><point_symbol rotatable="false" inner_radius="275" inner_color="{BLACK50}" outer_width="0" outer_color="-1" elements="0"/></symbol>'
@@ -604,8 +622,8 @@ accepted.append(symbol(2, '520.1.90',
     ACCEPTED_DESC + 'Symbol 520 asks for a boundary line at least 0.1 mm wide; this one '
     'is 0.14 mm wide, as the club\'s maps draw it.'))
 
-# 532.6.90: a narrow stairway closed at its start, as the club's maps draw it
-# ("Scalette chiusine"): 532.6's footprint (0.4 mm), with borders 0.2 mm wide
+# 532.6.90: a stairway closed at its start, as the club's maps draw it
+# ("Scalette chiusine"): at its narrowest 0.4 mm, as 532, with borders 0.2 mm wide
 # and a bar 0.2 mm wide across the start; steps 0.1 mm wide, 0.44 mm long,
 # 0.5 mm apart. Its middle is left empty, as 532's: a paved area under it
 # shows through.
@@ -614,7 +632,7 @@ def line_inner(color, width):
 
 STEP = line_inner(BLACK, 100)
 accepted.append(symbol(2, '532.6.90',
-    'Stairway, footprint: 1.6 m, closed at its start' + ACCEPTED_NAME,
+    'Stairway, closed at its start' + ACCEPTED_NAME,
     line_symbol(-1, 400,
         '<start_symbol><symbol type="1" code="" name="Start symbol">'
         + point_xml([point_element(line_inner(BLACK, 200), ['0 -400', '0 400'])])
@@ -625,8 +643,9 @@ accepted.append(symbol(2, '532.6.90',
         f'<borders><border color="{BLACK}" width="200" shift="100"/></borders>',
         segment_length=500, end_length=50),
     ACCEPTED_DESC + 'Symbol 532 leaves how a stairway is drawn in a generalized manner to '
-    'the mapper; this is a narrow one (532.6\'s footprint) closed at its start, with '
-    'borders 0.2 mm wide, as the club\'s maps draw it.'))
+    'the mapper; this is one closed at its start, with borders 0.2 mm wide, as the '
+    'club\'s maps draw it. Drawn as wide as the stairway is, as 532: this is the '
+    'narrowest, 0.4 mm (footprint 1.6 m).'))
 
 # 513.1.90: a passable wall without its dots. 513.1: "It should be dotted if
 # possible", so a wall may be drawn without them: the same line, 0.21 mm wide,

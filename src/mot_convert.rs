@@ -519,6 +519,15 @@ fn convert_cut(
         });
     }
 
+    // For a symbol stored as one drawn at each object's own width (a stairway),
+    // the width its objects are drawn at: its own line's.
+    let widths: Vec<u32> = map
+        .symbols
+        .iter()
+        .zip(&mapped)
+        .map(|(symbol, id)| id.map_or(0, |id| table.object_width(id, symbol, map)))
+        .collect();
+
     let mut converted = Converted {
         tiles: BTreeMap::new(),
         next_id: first_id,
@@ -604,6 +613,7 @@ fn convert_cut(
             dropped_symbols[index] += 1;
             continue;
         };
+        let width = if made.is_none() { widths[index] } else { 0 };
         if made.is_none()
             && table
                 .get(id_in_table)
@@ -849,6 +859,7 @@ fn convert_cut(
                     rotation,
                     shape: shape.clone(),
                     nodes,
+                    width,
                 });
             }
         }
@@ -1046,6 +1057,7 @@ fn store_coverage(
                 rotation: 0.0,
                 shape: Shape::Path(None),
                 nodes,
+                width: 0,
             });
     }
 }
@@ -2537,6 +2549,54 @@ mod tests {
                 "{warning}"
             );
         }
+    }
+
+    /// A stairway is stored as 532, as wide as its map draws it: Bololecchio's
+    /// widest (1.4 mm) is 1.4 mm wide, its narrowest is 532's own width.
+    #[test]
+    fn a_stairway_is_stored_as_wide_as_its_map_draws_it() {
+        let table = SymbolTable::issprom();
+        let (mut map, _) = read_xml_map_str(table.reference()).unwrap();
+        map.objects.clear();
+        let (ref_point_x, ref_point_y) = utm(32, (anchor().lon, anchor().lat));
+        map.georeferencing = Some(Georeferencing {
+            scale: 4000,
+            epsg: 32632,
+            ref_point_x,
+            ref_point_y,
+            ..Default::default()
+        });
+        for (code, name, width) in [
+            ("532.3.1", "Scala largona", 1.4),
+            ("532.1.1", "Scala minima", 0.4),
+        ] {
+            map.symbols.push(Symbol::Line(crate::map::LineSymbol {
+                code: code.into(),
+                name: name.into(),
+                line_width: width,
+                ..Default::default()
+            }));
+            map.symbol_ids.push(90000 + map.symbols.len() as i32);
+            let line = vec![Coord::new(0.0, 0.0, 0), Coord::new(10.0, 0.0, 0)];
+            map.objects.push(object_by_code(
+                &map,
+                code,
+                ObjectKind::Path(PathObject::default()),
+                line,
+            ));
+        }
+        let converted = convert(&map, &anchor(), &table, 0, &Options::default()).unwrap();
+        let stairway = table.id_of("532").unwrap();
+        let mut widths: Vec<u32> = converted
+            .tiles
+            .values()
+            .flat_map(|t| &t.objects)
+            .filter(|o| o.symbol == stairway)
+            .map(|o| o.width)
+            .collect();
+        widths.sort_unstable();
+        widths.dedup();
+        assert_eq!(widths, [0, 1400]);
     }
 
     /// Each warning about a symbol has a note: the symbol, what its objects

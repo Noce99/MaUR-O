@@ -42,6 +42,8 @@
 //! between dash points as Mapper does ([`Renderer::for_tiles`]): the dash
 //! points a mapper put to keep a short piece of a line bare are kept.
 
+use std::collections::HashMap;
+
 use tiny_skia::{
     BlendMode, FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,
 };
@@ -53,7 +55,7 @@ use crate::mot::{
 };
 use crate::mot_convert::fill_patterns;
 use crate::mot_lattice::{anchor, grid_turn, keeps_its_map};
-use crate::mot_symbols::SymbolTable;
+use crate::mot_symbols::{SymbolTable, Widener};
 use crate::renderer::Renderer;
 use crate::xml_reader::read_xml_map_str;
 
@@ -88,6 +90,12 @@ pub struct TileRenderer {
     own_lattice: Vec<bool>,
     /// Whether the north lines are left out.
     hide_north_lines: bool,
+    /// For each id of the symbol table drawn at each object's own width (a
+    /// stairway), what draws it at another.
+    wideners: Vec<Option<Widener>>,
+    /// The symbols of the template drawn at an object's width, by the table's id
+    /// and the width: added to the template the first time one is drawn.
+    widened: HashMap<(u16, u32), Option<usize>>,
 }
 
 /// Where a tile is drawn: what [`TileRenderer::object`] needs to lay the patterns
@@ -147,12 +155,17 @@ impl TileRenderer {
             .iter()
             .map(|s| keeps_its_map(s.code()))
             .collect();
+        let wideners = (0..table.len() as u16)
+            .map(|id| table.widener(id))
+            .collect();
         TileRenderer {
             template,
             symbol_index,
             symbol_scale,
             own_lattice,
             hide_north_lines: false,
+            wideners,
+            widened: HashMap::new(),
         }
     }
 
@@ -281,13 +294,20 @@ impl TileRenderer {
     /// symbol is not in the template, or is left out. `bounds` is the box of its
     /// nodes, in the tile's units (`[x0, y0, x1, y1]`).
     fn object(
-        &self,
+        &mut self,
         o: &TileObject,
         per_unit: (f64, f64),
         place: &Place,
         bounds: [i32; 4],
     ) -> Option<Object> {
         let index = (*self.symbol_index.get(usize::from(o.symbol))?)?;
+        // An object drawn at a width of its own: its symbol at that width, where
+        // the symbol is drawn so (else as it is).
+        let index = if o.width == 0 {
+            index
+        } else {
+            self.widened_index(o.symbol, o.width).unwrap_or(index)
+        };
         let own_lattice = self.own_lattice[index];
         if own_lattice && self.hide_north_lines {
             return None;
@@ -360,6 +380,31 @@ impl TileRenderer {
             object.coords = without_cut_borders(&o.nodes, std::mem::take(&mut object.coords));
         }
         Some(object)
+    }
+}
+
+impl TileRenderer {
+    /// The index in the template of the table's `symbol` drawn `width`
+    /// micrometres wide, added to it the first time; `None` for a symbol not
+    /// drawn at each object's width.
+    fn widened_index(&mut self, symbol: u16, width: u32) -> Option<usize> {
+        if let Some(&known) = self.widened.get(&(symbol, width)) {
+            return known;
+        }
+        let made = self
+            .wideners
+            .get(usize::from(symbol))
+            .and_then(Option::as_ref)
+            .and_then(|w| w.symbol(width))
+            .map(|widened| {
+                let id = self.template.symbol_ids.iter().copied().max().unwrap_or(-1) + 1;
+                self.template.symbols.push(widened);
+                self.template.symbol_ids.push(id);
+                self.own_lattice.push(false);
+                self.template.symbols.len() - 1
+            });
+        self.widened.insert((symbol, width), made);
+        made
     }
 }
 
@@ -615,6 +660,7 @@ mod tests {
                 node(x, y + size, 0),
                 node(x, y, node_flag::CLOSE_POINT as u8),
             ],
+            width: 0,
         });
         tile
     }
@@ -624,6 +670,53 @@ mod tests {
         let y = (fy * f64::from(pixmap.height())) as u32;
         let p = pixmap.pixel(x, y).unwrap();
         [p.red(), p.green(), p.blue(), p.alpha()]
+    }
+
+    #[test]
+    fn a_stairway_is_drawn_as_wide_as_its_object_says() {
+        let table = SymbolTable::issprom();
+        let mut renderer = TileRenderer::new(&table);
+        let id = TileId {
+            z: 18,
+            x: 139_200,
+            y: 94_400,
+        };
+        let side = (TileId::size(id.z) * 100.0 / 5.0) as i32;
+        let drawn = |renderer: &mut TileRenderer, width: u32| {
+            let mut tile = Tile::new(5);
+            tile.objects.push(TileObject {
+                id: 0,
+                symbol: table.id_of("532").unwrap(),
+                rotation: 0.0,
+                shape: Shape::Path(None),
+                nodes: vec![
+                    node(side / 10, side / 2, 0),
+                    node(side * 9 / 10, side / 2, 0),
+                ],
+                width,
+            });
+            let scale = renderer.symbol_scale();
+            let pixmap = renderer
+                .render(id, &tile, id, scale, 512, CoverageStyle::None)
+                .unwrap();
+            // How far across the line something is drawn, in pixels: from the
+            // outer edge of one border to the other's.
+            let column = 256;
+            let painted: Vec<u32> = (0..512u32)
+                .filter(|&row| pixmap.pixel(column, row).is_some_and(|p| p.alpha() > 0))
+                .collect();
+            painted.last().map_or(0, |last| last - painted[0] + 1)
+        };
+        let own = drawn(&mut renderer, 0);
+        let narrow = drawn(&mut renderer, 400);
+        let wide = drawn(&mut renderer, 1400);
+        // Its borders 1 mm farther apart: a mm at 1:4000 is 4 m, about 19 pixels
+        // of a tile some 105 m across here.
+        assert!(own > 0 && narrow == own, "{own} {narrow}");
+        assert!(wide > own + 10, "{own} {wide}");
+        // Drawn again, the same symbol at that width.
+        assert_eq!(drawn(&mut renderer, 1400), wide);
+        assert_eq!(renderer.widened.len(), 2);
     }
 
     #[test]
@@ -681,6 +774,7 @@ mod tests {
                     node(x0, bottom, 0),
                     node(x0, top, node_flag::CLOSE_POINT as u8),
                 ],
+                width: 0,
             });
         }
         let pixmap = renderer
@@ -720,6 +814,7 @@ mod tests {
                     node(x, y + size, 0),
                     node(x, y, node_flag::CLOSE_POINT as u8),
                 ],
+                width: 0,
             });
             tile
         };
@@ -790,6 +885,7 @@ mod tests {
                 node(x + 100, y + 100, 0),
                 node(x + 50, y + 50, node_flag::CLOSE_POINT as u8),
             ],
+            width: 0,
         });
         let pixmap = renderer
             .render(id, &tile, id, SCALE, 4096, CoverageStyle::None)
@@ -835,6 +931,7 @@ mod tests {
                 node(b, a, 0),
                 node(0, a, node_flag::CLOSE_POINT as u8),
             ],
+            width: 0,
         });
         tile
     }
@@ -1065,6 +1162,7 @@ mod tests {
             rotation: 0.0,
             shape: Shape::Path(None),
             nodes: vec![node(units / 2, 0, 0), node(units / 2, units, 0)],
+            width: 0,
         });
         let scale = renderer.symbol_scale();
         let (lat, _) = lat_lon(id.origin().0 + size / 2.0, id.origin().1 - size / 2.0);
@@ -1119,6 +1217,7 @@ mod tests {
                 node(x0, y1, 0),
                 node(x0, y0, node_flag::CLOSE_POINT as u8),
             ],
+            width: 0,
         });
         tile
     }

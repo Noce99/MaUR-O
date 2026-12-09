@@ -467,6 +467,7 @@ mod tests {
                     flags: 0,
                 },
             ],
+            width: 0,
         }
     }
 

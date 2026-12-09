@@ -232,6 +232,16 @@ pub struct SymbolEntry {
     /// [`SymbolMap`] says so, and to be shown as not standard wherever the
     /// symbols are.
     pub accepted: bool,
+    /// Whether it is kept only for the objects stored with it before
+    /// ([`deprecated`]): drawn as it always was, but no symbol of a map becomes
+    /// it, and it is not offered to draw with.
+    pub deprecated: bool,
+    /// For a line, whether each object of it is drawn at a width of its own,
+    /// [`TileObject::width`](crate::mot::TileObject::width): a stairway, which
+    /// ISSprOM draws "in a generalized manner" and as wide as it is, 0.4 mm at
+    /// least, with no widths of its own ([`free_width`]). The symbol draws the
+    /// narrowest, [`width`](Self::width); [`SymbolTable::widened_xml`] the others.
+    pub free_width: bool,
 }
 
 /// Whether a code is one of the symbols a set ships beside the standard's,
@@ -243,6 +253,93 @@ pub struct SymbolEntry {
 pub fn accepted(code: &str) -> bool {
     let parts: Vec<&str> = code.split('.').collect();
     parts.len() == 3 && parts[2].parse::<u32>().is_ok_and(|n| n >= 90)
+}
+
+/// Whether a symbol named `name` is kept only for the objects stored with it
+/// before: its name says so, `[DEPRECATED: ...]`, as the symbols the standard
+/// only accepts say `[NOT STANDARD: ...]`. Its id stays, since ids are never
+/// taken back (see the module's doc).
+pub fn deprecated(name: &str) -> bool {
+    name.contains("[DEPRECATED")
+}
+
+/// Whether the symbol `code` of the standard `which` is drawn at each object's own
+/// width ([`SymbolEntry::free_width`]): ISSprOM's stairways (532 and the club's
+/// 532.6.90). ISSprOM 2019-2 gives 532 a minimum width only (0.4 mm), and maps
+/// draw their stairways as wide as they are, at as many widths as they like (one of
+/// the club's at five); Mapper's set had four footprints of its own, 532.6 to 532.9,
+/// which no map's widths need be.
+fn free_width(which: Standard, code: &str) -> bool {
+    which == Standard::Issprom && (code == "532" || code.starts_with("532."))
+}
+
+/// The `<symbol>` element `xml` (a line symbol, as a Mapper file spells it, `width`
+/// micrometres wide) drawn `to` micrometres wide instead, with the file id `id`: its
+/// line that wide, and every element of the symbols along it (a stairway's steps,
+/// the bar across its start) as much farther from the line's middle on each side,
+/// so that they meet its borders as they did. Named with its width, as Mapper
+/// shows it.
+pub fn at_width(xml: &str, width: u32, to: u32, id: i32) -> String {
+    let half = (f64::from(to) - f64::from(width)) / 2.0;
+    let millimetres = crate::xml_writer::qt_number(f64::from(to) / 1000.0, 6);
+    let mut out = String::with_capacity(xml.len() + 32);
+    let head_end = xml.find('>').map_or(xml.len(), |i| i + 1);
+    let head = &xml[..head_end];
+    let attr = |head: &str, name: &str, value: &dyn Fn(&str) -> String| -> String {
+        let key = format!(" {name}=\"");
+        match head.find(&key) {
+            Some(at) => {
+                let start = at + key.len();
+                let end = start + head[start..].find('"').unwrap_or(0);
+                format!(
+                    "{}{}{}",
+                    &head[..start],
+                    value(&head[start..end]),
+                    &head[end..]
+                )
+            }
+            None => head.to_string(),
+        }
+    };
+    let head = attr(head, "id", &|_| id.to_string());
+    let head = attr(&head, "name", &|name| {
+        format!("{name}, {millimetres} mm wide")
+    });
+    out.push_str(&head);
+    let mut rest = &xml[head_end..];
+    // The symbol's own line: the first <line_symbol>, before any inside it.
+    if let Some(at) = rest.find("<line_symbol ") {
+        let end = at + rest[at..].find('>').unwrap_or(0);
+        out.push_str(&rest[..at]);
+        out.push_str(&attr(&rest[at..end], "line_width", &|_| to.to_string()));
+        rest = &rest[end..];
+    }
+    // The elements along it: every node moved off the middle by `half`.
+    while let Some(at) = rest.find("<coords") {
+        let Some(open) = rest[at..].find('>').map(|i| at + i + 1) else {
+            break;
+        };
+        let Some(close) = rest[open..].find("</coords>").map(|i| open + i) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        let nodes: Vec<String> = rest[open..close]
+            .split(';')
+            .map(|node| {
+                let mut parts: Vec<String> = node.split_whitespace().map(str::to_string).collect();
+                if let Some(y) = parts.get(1).and_then(|y| y.parse::<f64>().ok()) {
+                    if y != 0.0 {
+                        parts[1] = ((y + half * y.signum()).round() as i64).to_string();
+                    }
+                }
+                parts.join(" ")
+            })
+            .collect();
+        out.push_str(&nodes.join(";"));
+        rest = &rest[close..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The fewest dots an area of dots shows: ISSprOM's broken ground (113) and
@@ -293,6 +390,54 @@ fn least_side(symbol: &Symbol) -> Option<f64> {
     let dotted = dots.get(FEWEST_DOTS - 1).map_or(0.0, |&d| 2.0 * d + 0.02);
     let least = (f64::from(area.minimum_area) / 1000.0).sqrt();
     Some(dotted.max(least)).filter(|&s| s > 0.0)
+}
+
+/// A symbol of a table drawn at each object's own width
+/// ([`SymbolEntry::free_width`]), at any width: [`SymbolTable::widener`].
+#[derive(Clone, Debug)]
+pub struct Widener {
+    reference: &'static str,
+    code: String,
+    /// Its own width, in micrometres.
+    width: u32,
+}
+
+impl Widener {
+    /// Its `<symbol>` element, as the reference map spells it, drawn `width`
+    /// micrometres wide ([`at_width`]) with the file id `file_id`. `None` for a
+    /// width of 0, which is its own.
+    pub fn xml(&self, width: u32, file_id: i32) -> Option<String> {
+        if width == 0 {
+            return None;
+        }
+        let fragments = crate::xml_reader::read_fragments_str(self.reference).ok()?;
+        let code = format!(" code=\"{}\"", self.code);
+        let fragment = fragments.symbols.iter().find(|f| {
+            f.text
+                .find('>')
+                .is_some_and(|end| f.text[..end].contains(&code))
+        })?;
+        Some(at_width(&fragment.text, self.width, width, file_id))
+    }
+
+    /// [`xml`](Self::xml) as a symbol of the reference map (its colours are the
+    /// reference map's): what a renderer draws such an object with.
+    pub fn symbol(&self, width: u32) -> Option<Symbol> {
+        let xml = self.xml(width, 0)?;
+        let fragments = crate::xml_reader::read_fragments_str(self.reference).ok()?;
+        let colors: String = fragments.colors.iter().map(|c| c.text.as_str()).collect();
+        let file = format!(
+            r#"<map><colors count="{}">{colors}</colors><symbols count="1">{xml}</symbols><parts count="1" current="0"><part name="default"><objects count="0"></objects></part></parts></map>"#,
+            fragments.colors.len()
+        );
+        let (map, _) = read_xml_map_str(&file).ok()?;
+        map.symbols.into_iter().next()
+    }
+}
+
+/// Millimetres as whole micrometres, as Mapper stores a length.
+fn micrometres(mm: f64) -> u32 {
+    (mm * 1000.0).round().max(0.0) as u32
 }
 
 /// The widest line `symbol`, one of `map`'s, draws, in millimetres.
@@ -547,6 +692,10 @@ impl SymbolTable {
                 outlined: kind == SymbolKind::Area && crate::mot_cut::draws_a_line(symbol, &map),
                 least_side: least_side(symbol),
                 accepted: accepted(code),
+                deprecated: deprecated(symbol.name()),
+                free_width: kind == SymbolKind::Line
+                    && free_width(which, code)
+                    && !deprecated(symbol.name()),
             });
         }
         SymbolTable {
@@ -712,6 +861,44 @@ impl SymbolTable {
     /// file: what a renderer draws the symbols from.
     pub fn reference(&self) -> &'static str {
         self.which.reference()
+    }
+
+    /// The width an object of `symbol`, one of `map`'s, is stored at once it is
+    /// the table's `id` ([`TileObject::width`](crate::mot::TileObject::width)):
+    /// for a symbol drawn at each object's own width, the width of the widest
+    /// line `symbol` draws, in micrometres, as narrow as `id` draws at least; 0
+    /// where that is `id`'s own, and for any other symbol.
+    pub fn object_width(&self, id: u16, symbol: &Symbol, map: &Map) -> u32 {
+        let Some(entry) = self.get(id).filter(|e| e.free_width) else {
+            return 0;
+        };
+        let own = micrometres(entry.width);
+        let width = micrometres(widest_line(symbol, map)).max(own);
+        if width == own {
+            0
+        } else {
+            width
+        }
+    }
+
+    /// The `<symbol>` element of the table's `id`, as the reference map spells
+    /// it, drawn `width` micrometres wide ([`at_width`]) with the file id
+    /// `file_id`: what an object of it that has a width of its own is drawn
+    /// with in a Mapper file. `None` for a symbol that is not drawn at each
+    /// object's width, or a width of 0.
+    pub fn widened_xml(&self, id: u16, width: u32, file_id: i32) -> Option<String> {
+        self.widener(id)?.xml(width, file_id)
+    }
+
+    /// What draws the table's `id` at the widths of its objects, for a symbol
+    /// drawn at each object's own width.
+    pub fn widener(&self, id: u16) -> Option<Widener> {
+        let entry = self.get(id).filter(|e| e.free_width)?;
+        Some(Widener {
+            reference: self.reference(),
+            code: entry.code.clone(),
+            width: micrometres(entry.width),
+        })
     }
 
     /// Which standard a map is drawn to. What the map says it is, where it says;
@@ -899,7 +1086,10 @@ impl SymbolTable {
         map: &Map,
         kind: SymbolKind,
     ) -> Option<(u16, Match)> {
-        let fits = |id: u16| self.get(id).is_some_and(|e| e.kind == kind);
+        let fits = |id: u16| {
+            self.get(id)
+                .is_some_and(|e| e.kind == kind && !e.deprecated)
+        };
         // A symbol the standard only accepts, by a symbol map's line alone.
         let standard = |id: u16| self.get(id).is_some_and(|e| !e.accepted);
 
@@ -947,10 +1137,9 @@ impl SymbolTable {
         }
         let name = symbol.name();
         if !name.is_empty() {
-            let found = self
-                .entries
-                .iter()
-                .position(|e| e.kind == kind && !e.accepted && e.name.eq_ignore_ascii_case(name));
+            let found = self.entries.iter().position(|e| {
+                e.kind == kind && !e.accepted && !e.deprecated && e.name.eq_ignore_ascii_case(name)
+            });
             if let Some(i) = found {
                 return Some((i as u16, Match::Name));
             }
@@ -1597,5 +1786,81 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(err, "line 3: 999.9 is not a symbol of ISSprOM 2019-2");
+    }
+
+    #[test]
+    fn a_stairway_is_one_symbol_drawn_as_wide_as_it_is() {
+        let table = SymbolTable::issprom();
+        let stairway = table.id_of("532").unwrap();
+        let entry = table.get(stairway).unwrap();
+        assert!(entry.free_width && !entry.deprecated);
+        assert!((entry.width - 0.4).abs() < 1e-9, "{}", entry.width);
+        // Mapper's other footprints stay for what was stored with them, and no
+        // symbol becomes one: a map's 532.8 is a 532, as wide as the map draws it,
+        // in a map of the set itself too.
+        let map = Map::default();
+        let own = Map {
+            symbol_set: Some("ISSprOM 2019-2".into()),
+            ..Map::default()
+        };
+        for code in ["532.7", "532.8", "532.9"] {
+            let e = table.get(table.id_of(code).unwrap()).unwrap();
+            assert!(e.deprecated && !e.free_width, "{code}");
+            let theirs = line(code, &e.name, e.width);
+            for m in [&map, &own] {
+                assert_eq!(
+                    code_of(&table, &theirs, m),
+                    Some(("532".to_string(), Match::Parent)),
+                    "{code}"
+                );
+            }
+            assert_eq!(
+                table.object_width(stairway, &theirs, &map),
+                micrometres(e.width)
+            );
+        }
+        // The narrowest is the symbol's own width, which an object does not keep;
+        // a narrower one is drawn as narrow as the standard allows.
+        for width in [0.4, 0.3] {
+            assert_eq!(
+                table.object_width(stairway, &line("532", "", width), &map),
+                0
+            );
+        }
+        assert_eq!(
+            table.object_width(stairway, &line("532.3.1", "Scala largona", 1.4), &map),
+            1400
+        );
+        // Any other symbol has the width it draws.
+        let road = table.id_of("501.9").unwrap();
+        assert_eq!(table.object_width(road, &line("501.9", "", 1.4), &map), 0);
+        let isom = SymbolTable::isom();
+        assert!(!isom.get(isom.id_of("532").unwrap()).unwrap().free_width);
+    }
+
+    #[test]
+    fn a_stairway_drawn_wider_has_its_steps_as_far_into_its_borders() {
+        let narrow = r#"<symbol type="2" id="150" code="532" name="Stairway"><line_symbol color="-1" line_width="400" end_length="50"><mid_symbol><symbol type="1" code="" name="Mid symbol"><point_symbol rotatable="true" elements="1"><element><symbol type="2" code=""><line_symbol color="4" line_width="100"/></symbol><object type="1"><coords count="2">0 250;0 -250;</coords></object></element></point_symbol></symbol></mid_symbol><borders><border color="4" width="100" shift="50"/></borders></line_symbol></symbol>"#;
+        assert_eq!(
+            at_width(narrow, 400, 1400, 9),
+            r#"<symbol type="2" id="9" code="532" name="Stairway, 1.4 mm wide"><line_symbol color="-1" line_width="1400" end_length="50"><mid_symbol><symbol type="1" code="" name="Mid symbol"><point_symbol rotatable="true" elements="1"><element><symbol type="2" code=""><line_symbol color="4" line_width="100"/></symbol><object type="1"><coords count="2">0 750;0 -750;</coords></object></element></point_symbol></symbol></mid_symbol><borders><border color="4" width="100" shift="50"/></borders></line_symbol></symbol>"#
+        );
+        // The set's own, closed at its start too.
+        let table = SymbolTable::issprom();
+        for code in ["532", "532.6.90"] {
+            let widener = table.widener(table.id_of(code).unwrap()).unwrap();
+            assert!(widener.xml(0, 9).is_none());
+            let xml = widener.xml(650, 9).unwrap();
+            assert!(
+                xml.starts_with(&format!(r#"<symbol type="2" id="9" code="{code}""#))
+                    && xml.contains(", 0.65 mm wide"),
+                "{xml}"
+            );
+            let Some(Symbol::Line(l)) = widener.symbol(650) else {
+                panic!("{code} is a line");
+            };
+            assert!((l.line_width - 0.65).abs() < 1e-9, "{}", l.line_width);
+        }
+        assert!(table.widener(table.id_of("501.9").unwrap()).is_none());
     }
 }

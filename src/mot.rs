@@ -247,6 +247,11 @@ pub struct TileObject {
     pub shape: Shape,
     /// Its nodes: a point has one.
     pub nodes: Vec<Node>,
+    /// For a line of a symbol each object of which is drawn at a width of its own
+    /// (a stairway: [`SymbolEntry::free_width`](crate::mot_symbols::SymbolEntry::free_width)),
+    /// that width, in micrometres of paper as Mapper measures a line; 0 for the
+    /// width the symbol draws, which is what every other object has.
+    pub width: u32,
 }
 
 /// The objects of one tile.
@@ -352,6 +357,7 @@ const KIND_PATH: u8 = 1;
 const KIND_TEXT: u8 = 2;
 const HAS_ROTATION: u8 = 1 << 2;
 const HAS_PATTERN: u8 = 1 << 3;
+const HAS_WIDTH: u8 = 1 << 4;
 
 impl Tile {
     /// An empty tile on a grid of `grid_cm` centimetres.
@@ -397,6 +403,9 @@ impl Tile {
             }
             if pattern.is_some() {
                 byte |= HAS_PATTERN;
+            }
+            if o.width != 0 && kind == KIND_PATH {
+                byte |= HAS_WIDTH;
             }
             meta.push(byte);
             put_varint(&mut meta, zigzag(o.id as i64 - previous_id as i64));
@@ -444,6 +453,9 @@ impl Tile {
                     put_varint(&mut extra, u64::from(w));
                     put_varint(&mut extra, u64::from(h));
                 }
+            }
+            if byte & HAS_WIDTH != 0 {
+                put_varint(&mut extra, u64::from(o.width));
             }
         }
 
@@ -575,12 +587,18 @@ impl Tile {
                     })
                 }
             };
+            let width = if byte & HAS_WIDTH != 0 {
+                u32::try_from(extra.varint()?).map_err(|_| "width out of range")?
+            } else {
+                0
+            };
             objects.push(TileObject {
                 id,
                 symbol,
                 rotation,
                 shape,
                 nodes,
+                width,
             });
         }
         Ok(Tile { grid_cm, objects })
@@ -608,6 +626,7 @@ mod tests {
             rotation: 0.0,
             shape: Shape::Point,
             nodes: vec![node(100, -50, 0)],
+            width: 0,
         });
         tile.objects.push(TileObject {
             id: 12,
@@ -622,6 +641,7 @@ mod tests {
                 node(500, 500, node_flag::HOLE_POINT as u8),
                 node(600, 500, 0),
             ],
+            width: 650,
         });
         tile.objects.push(TileObject {
             id: 13,
@@ -632,6 +652,7 @@ mod tests {
                 origin: (-7, 9),
             })),
             nodes: vec![node(-3, 4, 0), node(5, 5, node_flag::CLOSE_POINT as u8)],
+            width: 1400,
         });
         tile.objects.push(TileObject {
             id: 99,
@@ -644,8 +665,26 @@ mod tests {
                 box_size: Some((400, 90)),
             }),
             nodes: vec![node(1_000_000, 2_000_000, 0), node(1_000_400, 2_000_090, 0)],
+            width: 0,
         });
         tile
+    }
+
+    #[test]
+    fn a_width_is_a_lines_and_costs_nothing_where_there_is_none() {
+        let mut tile = sample();
+        let plain = tile.encode().len();
+        for o in &mut tile.objects {
+            o.width = if matches!(o.shape, Shape::Path(_)) {
+                0
+            } else {
+                500
+            };
+        }
+        // A point's or a text's width is not stored: only a line is drawn wider.
+        let back = Tile::decode(&tile.encode()).unwrap();
+        assert!(back.objects.iter().all(|o| o.width == 0));
+        assert!(tile.encode().len() < plain);
     }
 
     #[test]
@@ -657,7 +696,10 @@ mod tests {
         assert_eq!(back.grid_cm, 5);
         assert_eq!(back.objects.len(), expected.objects.len());
         for (a, b) in back.objects.iter().zip(&expected.objects) {
-            assert_eq!((a.id, a.symbol, &a.nodes), (b.id, b.symbol, &b.nodes));
+            assert_eq!(
+                (a.id, a.symbol, &a.nodes, a.width),
+                (b.id, b.symbol, &b.nodes, b.width)
+            );
             assert!(
                 (a.rotation - b.rotation).abs() < 1e-3,
                 "{} vs {}",

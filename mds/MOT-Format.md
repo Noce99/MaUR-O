@@ -224,9 +224,18 @@ rotation (rotatable symbols only), geometry, and the extras a symbol kind needs:
 | Kind | Geometry | Extras |
 | --- | --- | --- |
 | Point | one position | rotation |
-| Line | path | — |
+| Line | path | its width, only where its symbol draws each object at a width of its own (a stairway) and this one is not the symbol's |
 | Area | path with holes | pattern rotation and origin, only where the symbol has a pattern |
 | Text | one or two anchors | text, horizontal/vertical alignment, box size |
+
+A line's **width** is for the symbols a standard gives a minimum width only, which
+maps draw as wide as the thing is: ISSprOM's stairway (532), "represented in a
+generalized manner", 0.4 mm at least. A map's stairways, at whatever widths it has
+them (one of the club's at five), are all one symbol, each stored with the width of
+the line its map drew it with, in micrometres as Mapper measures a line, and drawn
+that wide, its steps as far into its borders as the symbol has them
+(`mot_symbols::at_width`); none where it is the symbol's own, the narrowest. In the
+meta byte, bit 4 says it is there, and it follows the object's other extras.
 
 An area's **pattern origin** is stored beside the object, not where the map file
 has it: Mapper lays patterns out from the paper's origin unless an object says

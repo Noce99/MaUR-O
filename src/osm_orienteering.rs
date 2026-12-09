@@ -468,7 +468,7 @@ impl OrienteeringStyle {
                     _ => "506",
                 }
             }
-            "steps" => self.pick("532.6", "532"),
+            "steps" => "532",
             _ => return None,
         };
         Some(code)

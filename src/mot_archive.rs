@@ -323,6 +323,7 @@ mod tests {
                         flags: 0,
                     })
                     .collect(),
+                width: 0,
             });
         }
         tile

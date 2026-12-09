@@ -420,8 +420,9 @@ fn fill_under(map: &Map, table: &SymbolTable, adapted: &mut Adapted) {
             let (color, width, cap) = body(symbol, map)?;
             // A footprint of the standard's of a like width (its widest may be
             // narrower than a map's widest): the middle it leaves empty is the
-            // one the map's symbol fills.
-            if entry.width < 0.5 * width {
+            // one the map's symbol fills. A symbol drawn at each object's own
+            // width (a stairway) is as wide as the map's.
+            if !entry.free_width && entry.width < 0.5 * width {
                 return None;
             }
             let rgb = map.color(color)?.rgb;
@@ -1011,7 +1012,7 @@ mod tests {
         let entry = table.get(table.id_of("512.1").unwrap()).unwrap();
         assert!(entry.side > SIDED, "{}", entry.side);
         // Steps across a stairway reach as far on both sides.
-        let stairs = map(&[&stairway("532.6", 1)], &[]);
+        let stairs = map(&[&stairway("532", 1)], &[]);
         assert!(line_side(&stairs.symbols[0], &stairs).abs() < 1e-9);
     }
 
@@ -1167,7 +1168,7 @@ mod tests {
     fn a_stairway_the_map_fills_gets_a_paved_area_under_it() {
         // The map's stairway is filled with a paved brown; ISSprOM's leaves the
         // middle empty.
-        let m = map(&[&stairway("532.6", 1)], &[(0, &[(0.0, 0.0), (10.0, 0.0)])]);
+        let m = map(&[&stairway("532", 1)], &[(0, &[(0.0, 0.0), (10.0, 0.0)])]);
         let table = SymbolTable::issprom();
         let adapted = adapt(&m, &table);
         assert_eq!(adapted.extras.len(), 1, "{:?}", adapted.warnings);
@@ -1182,6 +1183,22 @@ mod tests {
         use geo::Area;
         assert!(
             (shape.unsigned_area() - 4.0).abs() < 1e-6,
+            "{}",
+            shape.unsigned_area()
+        );
+    }
+
+    #[test]
+    fn a_stairway_the_map_fills_is_filled_under_however_wide() {
+        // Bololecchio's widest, 1.4 mm: the standard's stairway is as wide.
+        let wide = stairway("532", 1).replace(r#"line_width="400""#, r#"line_width="1400""#);
+        let m = map(&[&wide], &[(0, &[(0.0, 0.0), (10.0, 0.0)])]);
+        let adapted = adapt(&m, &SymbolTable::issprom());
+        assert_eq!(adapted.extras.len(), 1, "{:?}", adapted.warnings);
+        let shape = crate::mot_cut::area_shape(&adapted.extras[0].0.coords);
+        use geo::Area;
+        assert!(
+            (shape.unsigned_area() - 14.0).abs() < 1e-6,
             "{}",
             shape.unsigned_area()
         );
@@ -1249,7 +1266,7 @@ mod tests {
         use crate::orthophoto::GeographicAnchor;
         let line: &[(f64, f64)] = &[(0.0, 0.0), (10.0, 0.0)];
         let mut m = map(
-            &[&stairway("532.6.7", 1), &stairway("532.6", 1)],
+            &[&stairway("532.1", 1), &stairway("532", 1)],
             &[(0, line), (0, line), (1, line)],
         );
         let anchor = GeographicAnchor {
@@ -1271,7 +1288,7 @@ mod tests {
             converted.notes.iter().filter(|n| n.symbol == s).collect()
         };
         let (stairway, paved) = (
-            table.id_of("532.6").unwrap(),
+            table.id_of("532").unwrap(),
             table
                 .get(converted.notes[0].became.last().copied().unwrap())
                 .unwrap(),
@@ -1289,7 +1306,7 @@ mod tests {
         assert!(
             variant
                 .text
-                .starts_with("symbol 532.6.7 \"s0\" stored as 532.6 ")
+                .starts_with("symbol 532.1 \"s0\" stored as 532 ")
                 && variant.text.contains(", its lines filled under with 501")
                 && variant.text.ends_with(": 2 objects"),
             "{}",
@@ -1302,7 +1319,7 @@ mod tests {
         assert!(
             same[0]
                 .text
-                .starts_with("lines of symbol 532.6 \"s1\" filled under with 501"),
+                .starts_with("lines of symbol 532 \"s1\" filled under with 501"),
             "{}",
             same[0].text
         );
@@ -1312,7 +1329,7 @@ mod tests {
             converted
                 .warnings
                 .iter()
-                .filter(|w| w.contains("532.6"))
+                .filter(|w| w.contains("532"))
                 .collect::<Vec<_>>(),
             texts
         );
@@ -1320,10 +1337,7 @@ mod tests {
 
     #[test]
     fn a_stairway_the_map_leaves_empty_gets_nothing_under_it() {
-        let m = map(
-            &[&stairway("532.6", -1)],
-            &[(0, &[(0.0, 0.0), (10.0, 0.0)])],
-        );
+        let m = map(&[&stairway("532", -1)], &[(0, &[(0.0, 0.0), (10.0, 0.0)])]);
         assert!(adapt(&m, &SymbolTable::issprom()).extras.is_empty());
     }
 
