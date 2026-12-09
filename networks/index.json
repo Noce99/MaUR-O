@@ -73,7 +73,7 @@
     {
       "scope": "photo_to_map",
       "name": "resnet_unet",
-      "latest": "0.2",
+      "latest": "0.3",
       "versions": [
         {
           "version": "0.1",
@@ -86,6 +86,12 @@
           "hash": "368c074797304864",
           "generated_at": "2026-12-07T22:45:43Z",
           "git_commit": "6a8d2a2-dirty"
+        },
+        {
+          "version": "0.3",
+          "hash": "325e4d38e99b0314",
+          "generated_at": "2026-12-08T09:02:38Z",
+          "git_commit": "614e3ce-dirty"
         }
       ]
     },

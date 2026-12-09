@@ -131,9 +131,9 @@ impl PyramidPoolingConfig {
                 .child(layer::batch_norm("norm", self.branch_channels()))
                 .child(layer::relu("relu"))
                 .child(
-                    Node::new("upsample", "interpolate", "Bilinear upsample")
+                    Node::new("upsample", "interpolate", "Nearest upsample")
                         .summary("back to the stage's size")
-                        .param("mode", "bilinear"),
+                        .param("mode", "nearest"),
                 )
                 .edge("@in", "pool", &refs(&at(&channels)))
                 .edge("pool", "conv", &refs(&grid(&channels)))
@@ -215,13 +215,13 @@ impl PyramidPooling {
             tap(&format!("{at}/norm"), &y.dims());
             let y = self.relu.forward(y);
             tap(&format!("{at}/relu"), &y.dims());
-            // Half-pixel alignment, so a grid cell is stretched over the
-            // part of the stage it was averaged out of.
+            // Nearest, not bilinear as PSPNet has it: burn's CUDA backend
+            // (burn-cubecl 0.22) has the backward of nearest only, and
+            // bilinear panics on the first training step. Each grid cell is
+            // copied over the part of the stage it was averaged out of.
             let y = interpolate(
                 y,
-                InterpolateOptions::new(InterpolateMode::Bilinear)
-                    .with_align_corners(false)
-                    .with_output_size([h, w]),
+                InterpolateOptions::new(InterpolateMode::Nearest).with_output_size([h, w]),
             );
             tap(&format!("{at}/upsample"), &y.dims());
             tap(&at, &y.dims());

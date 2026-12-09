@@ -10,9 +10,11 @@
 #SBATCH --error=sbatches/logs/%x-%j.out
 #
 # Train the photo network (`mauro net photo train`) on a GH200 node, as
-# resnet_unet 0.2 builds it: PSPNet's pyramid pooling on the ResNet's deepest
+# resnet_unet 0.3 builds it: PSPNet's pyramid pooling on the ResNet's deepest
 # stage and the decoder twice as wide (512, 256, 128, 64, 32), with a
-# 32-channel full resolution branch -- 35.9M values against 0.1's 24.4M.
+# 32-channel full resolution branch -- 35.9M values against 0.1's 24.4M. (0.2
+# was the same with bilinear upsampling in the pyramid, which has no backward
+# on the CUDA backend; 0.3 upsamples by nearest.)
 # The run's training.json records decoder_channels and pyramid.
 # Build first, on a GPU node -- they are aarch64, the login node is x86_64,
 # so the binary must be built there -- then submit from the repo root (the
