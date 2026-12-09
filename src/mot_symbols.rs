@@ -242,6 +242,12 @@ pub struct SymbolEntry {
     /// least, with no widths of its own ([`free_width`]). The symbol draws the
     /// narrowest, [`width`](Self::width); [`SymbolTable::widened_xml`] the others.
     pub free_width: bool,
+    /// Whether it is a work symbol ([`work`]): what the mappers draw for themselves
+    /// while they make the map (a gauge dot, a line to survey the contours by), not
+    /// part of it. Its objects are stored, but it is hidden in the set, so never
+    /// drawn, and a symbol of a map becomes it only by its code, in a map of the
+    /// set's own, or where a [`SymbolMap`] says so.
+    pub work: bool,
 }
 
 /// Whether a code is one of the symbols a set ships beside the standard's,
@@ -253,6 +259,12 @@ pub struct SymbolEntry {
 pub fn accepted(code: &str) -> bool {
     let parts: Vec<&str> = code.split('.').collect();
     parts.len() == 3 && parts[2].parse::<u32>().is_ok_and(|n| n >= 90)
+}
+
+/// Whether a symbol named `name` is a work symbol ([`SymbolEntry::work`]): its name
+/// says so, `[WORK: not on the map]` (`maps/tools/work_symbols.py`, Ori to-do #14).
+pub fn work(name: &str) -> bool {
+    name.contains("[WORK")
 }
 
 /// Whether a symbol named `name` is kept only for the objects stored with it
@@ -696,6 +708,7 @@ impl SymbolTable {
                 free_width: kind == SymbolKind::Line
                     && free_width(which, code)
                     && !deprecated(symbol.name()),
+                work: work(symbol.name()),
             });
         }
         SymbolTable {
@@ -808,6 +821,14 @@ impl SymbolTable {
         map.symbol_set
             .as_deref()
             .is_some_and(|set| set.trim().eq_ignore_ascii_case(self.standard))
+    }
+
+    /// Whether `symbol`, one of `map`'s, becomes a work symbol
+    /// ([`SymbolEntry::work`]), shown in the map or hidden.
+    pub fn is_work(&self, symbol: &Symbol, map: &Map) -> bool {
+        self.closest(symbol, map)
+            .and_then(|(id, _)| self.get(id))
+            .is_some_and(|e| e.work)
     }
 
     /// Whether the table's [`SymbolMap`] says to leave `symbol`, one of `map`'s,
@@ -1090,8 +1111,9 @@ impl SymbolTable {
             self.get(id)
                 .is_some_and(|e| e.kind == kind && !e.deprecated)
         };
-        // A symbol the standard only accepts, by a symbol map's line alone.
-        let standard = |id: u16| self.get(id).is_some_and(|e| !e.accepted);
+        // A symbol the standard only accepts, or a work symbol, by a symbol map's
+        // line alone, or by its code in a map of the set's own.
+        let standard = |id: u16| self.get(id).is_some_and(|e| !e.accepted && !e.work);
 
         // Chosen for the map: that or nothing.
         if let Some(c) = self.chosen_for(symbol) {
@@ -1138,7 +1160,11 @@ impl SymbolTable {
         let name = symbol.name();
         if !name.is_empty() {
             let found = self.entries.iter().position(|e| {
-                e.kind == kind && !e.accepted && !e.deprecated && e.name.eq_ignore_ascii_case(name)
+                e.kind == kind
+                    && !e.accepted
+                    && !e.work
+                    && !e.deprecated
+                    && e.name.eq_ignore_ascii_case(name)
             });
             if let Some(i) = found {
                 return Some((i as u16, Match::Name));
@@ -1159,6 +1185,35 @@ mod tests {
         assert!(table.len() > 100, "{} symbols", table.len());
         let building = table.id_of("521").expect("buildings are symbol 521");
         assert_eq!(table.get(building).unwrap().kind, SymbolKind::Area);
+    }
+
+    /// Both sets have the club's work symbols (Ori to-do #14), hidden: a symbol of
+    /// a map in another set becomes one only by the symbol map, never by its code
+    /// or its name.
+    #[test]
+    fn both_sets_have_the_work_symbols_hidden() {
+        for table in [SymbolTable::issprom(), SymbolTable::isom()] {
+            let (reference, _) = read_xml_map_str(table.reference()).unwrap();
+            for (code, kind) in [
+                ("901", SymbolKind::Point),
+                ("902", SymbolKind::Line),
+                ("903", SymbolKind::Point),
+            ] {
+                let id = table.id_of(code).unwrap();
+                let entry = table.get(id).unwrap();
+                assert!(entry.work && !entry.accepted && !entry.deprecated, "{code}");
+                assert_eq!(entry.kind, kind);
+                let symbol = reference.symbols.iter().find(|s| s.code() == code).unwrap();
+                assert!(symbol.is_hidden() && !symbol.is_visible());
+                assert!(table.is_work(symbol, &reference));
+
+                let (mut other, _) = read_xml_map_str(table.reference()).unwrap();
+                other.symbol_set = Some("OCD".into());
+                let symbol = other.symbols.iter().find(|s| s.code() == code).unwrap();
+                assert!(!table.is_work(symbol, &other), "{code} by its code or name");
+            }
+            assert_eq!(table.entries.iter().filter(|e| e.work).count(), 3);
+        }
     }
 
     #[test]

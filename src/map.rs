@@ -275,6 +275,7 @@ pub mod symbol_type {
 /// This is how a point symbol builds anything more complicated than a dot or
 /// a circle — a hut is a small filled square, a spring is a curve and a dot —
 /// and it is why a symbol can nest inside another one.
+#[derive(Clone)]
 pub struct Element {
     /// The symbol this piece is drawn with. Private to the element: it is in
     /// no symbol table, and nothing else can refer to it.
@@ -287,7 +288,7 @@ pub struct Element {
 ///
 /// Each element is a miniature object with its own symbol, given in
 /// coordinates relative to the point position.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PointSymbol {
     /// What the symbol set calls this symbol, e.g. "Marsh".
     pub name: String,
@@ -425,6 +426,7 @@ pub mod mid_symbol_placement {
 /// of them are only read when the group they belong to is switched on.
 ///
 /// All lengths are in mm on the paper.
+#[derive(Clone)]
 pub struct LineSymbol {
     /// What the symbol set calls this symbol, e.g. "Marsh".
     pub name: String,
@@ -580,6 +582,7 @@ pub mod fill_pattern_type {
 /// horizontal blue dashes and the regular green dots are patterns laid over
 /// the area's plain fill and clipped to its outline. An area symbol may carry
 /// several, drawn one over the other.
+#[derive(Clone)]
 pub struct FillPattern {
     /// Which kind of pattern this is, one of [`fill_pattern_type`]. Decides
     /// which group of fields below is read.
@@ -630,7 +633,7 @@ impl Default for FillPattern {
 }
 
 /// A symbol for an area: a plain fill, plus any number of patterns over it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct AreaSymbol {
     /// What the symbol set calls this symbol, e.g. "Marsh".
     pub name: String,
@@ -675,6 +678,7 @@ impl AreaSymbol {
 
 /// A symbol for a text object: which font it is set in, and what is drawn
 /// around it to keep it readable over a busy map.
+#[derive(Clone)]
 pub struct TextSymbol {
     /// What the symbol set calls this symbol, e.g. "Marsh".
     pub name: String,
@@ -793,7 +797,7 @@ pub enum PartRef {
 /// fill combined with a line, a power line is a line combined with another
 /// carrying the pylons. Each part is drawn over the object's own coordinates
 /// as though it were the object's symbol.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CombinedSymbol {
     /// What the symbol set calls this symbol, e.g. "Marsh".
     pub name: String,
@@ -829,6 +833,7 @@ pub struct CombinedSymbol {
 /// and dash symbols are each a whole [`PointSymbol`], with its own rotatability
 /// independent of the line's, and a wrapper holding the shared fields outside
 /// the enum would have nowhere to put them.
+#[derive(Clone)]
 pub enum Symbol {
     /// A dot, a circle, or a small drawing placed at a single position.
     Point(PointSymbol),
@@ -851,6 +856,17 @@ impl Symbol {
             Symbol::Area(s) => s.is_hidden,
             Symbol::Text(s) => s.is_hidden,
             Symbol::Combined(s) => s.is_hidden,
+        }
+    }
+
+    /// Switches the symbol off, or on.
+    pub fn set_hidden(&mut self, hidden: bool) {
+        match self {
+            Symbol::Point(s) => s.is_hidden = hidden,
+            Symbol::Line(s) => s.is_hidden = hidden,
+            Symbol::Area(s) => s.is_hidden = hidden,
+            Symbol::Text(s) => s.is_hidden = hidden,
+            Symbol::Combined(s) => s.is_hidden = hidden,
         }
     }
 
@@ -931,7 +947,7 @@ pub mod v_align {
 }
 
 /// What a path or area object carries beyond its coordinates.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PathObject {
     /// Rotation of the area symbol's fill patterns on this object, in
     /// radians. Only read for a pattern which is `rotatable`.
@@ -941,6 +957,7 @@ pub struct PathObject {
 }
 
 /// What a text object carries beyond its coordinates.
+#[derive(Clone)]
 pub struct TextObject {
     /// The text itself. May hold several lines.
     pub text: String,
@@ -970,6 +987,7 @@ impl Default for TextObject {
 
 /// What kind of object this is, and whatever that kind carries beyond its
 /// coordinates.
+#[derive(Clone)]
 pub enum ObjectKind {
     /// A single position, drawn with a point or text symbol. Carries nothing
     /// extra.
@@ -981,6 +999,7 @@ pub enum ObjectKind {
 }
 
 /// Anything the map draws: coordinates, plus the symbol they are drawn with.
+#[derive(Clone)]
 pub struct Object {
     /// Which kind of object, and its kind-specific data.
     pub kind: ObjectKind,
@@ -1112,7 +1131,7 @@ impl Default for Georeferencing {
 ///
 /// Map parts are merged: they are a course setting feature which does not
 /// affect the rendered result.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Map {
     /// The map scale: 15000 for a 1:15000 map. What relates the paper
     /// millimetres everything here is measured in to meters on the ground.

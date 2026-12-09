@@ -476,6 +476,20 @@ names say `NOT STANDARD`, and a map's symbol becomes one of them only where a
 symbol map says so (`mot_symbols::accepted`); they are kept as few as can be.
 Anything that shows the symbols has to show them apart from the standard's.
 
+Both sets end with the club's three **work symbols** (Ori to-do #14), which are
+not part of the map but what the mappers draw for themselves while they make it:
+901 Gauge dot, a purple dot 0.4 mm across to check a gap against the least width
+of many things; 902 Contour survey line, a red line 0.10 mm wide (in a red of
+its own, "Red for work symbols", on top of every colour); 903 Gate that can be
+opened, the crossing point in blue. They are the same size in both sets, and are
+hidden in them (`is_hidden`), so a map has them hidden until its mapper shows
+them. Their names say `WORK`, and a map's symbol becomes one only by its code in
+a map of the set's own, or where a symbol map says so (`mot_symbols::work`). A
+world map keeps their objects, at its finest level only, whether the map has
+them hidden or shown; they are never drawn, and the conversion leaves them out
+of whatever it does with the map's other objects (adapting, cutting, the land).
+`maps/tools/work_symbols.py` adds them to a set.
+
 Its colours are the IOF's, in their order, but for one: the outline of the
 footpaths and tracks drawn as lines (501.6–501.9, 501.16–501.19, 505.1, 505.2)
 is a black of its own under the paved areas, so a paved area covers it where a

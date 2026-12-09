@@ -13,6 +13,9 @@ is also this repository's maps/ISSprOM_4k.omap before it was made from it:
 
 Every change is a text edit of the file, so everything else Mapper keeps is
 kept. Dimensions are in micrometres, as Mapper stores them.
+
+The club's work symbols (901 to 903, Ori to-do #14) are added after it, by
+work_symbols.py, as to ISOM_10k.omap.
 """
 import re
 import sys

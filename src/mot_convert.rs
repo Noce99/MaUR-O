@@ -386,6 +386,7 @@ pub fn convert(
     first_id: u64,
     options: &Options,
 ) -> Result<Converted, String> {
+    let map = &*work_hidden(map, table);
     let (adapted, land) = adapt_with_land(map, table, options);
     let mut result = convert_cut(
         map,
@@ -414,6 +415,7 @@ pub fn convert_with_extent(
     options: &Options,
     extent: Option<[f64; 4]>,
 ) -> Result<Converted, String> {
+    let map = &*work_hidden(map, table);
     convert_cut(
         map,
         anchor,
@@ -424,6 +426,27 @@ pub fn convert_with_extent(
         &MultiPolygon::new(vec![]),
         &Adapted::default(),
     )
+}
+
+/// `map` with the symbols that become work symbols ([`SymbolEntry::work`]) hidden, as
+/// the set has them, where the map shows one (a mapper who showed them in Mapper):
+/// what is not part of the map is not adapted, not cut and cuts nothing, and is not
+/// where the map's land is, as for any symbol hidden. Only [`convert_cut`] keeps
+/// their objects.
+///
+/// [`SymbolEntry::work`]: crate::mot_symbols::SymbolEntry::work
+fn work_hidden<'a>(map: &'a Map, table: &SymbolTable) -> std::borrow::Cow<'a, Map> {
+    let shown: Vec<usize> = (0..map.symbols.len())
+        .filter(|&i| map.symbols[i].is_visible() && table.is_work(&map.symbols[i], map))
+        .collect();
+    if shown.is_empty() {
+        return std::borrow::Cow::Borrowed(map);
+    }
+    let mut hidden = map.clone();
+    for i in shown {
+        hidden.symbols[i].set_hidden(true);
+    }
+    std::borrow::Cow::Owned(hidden)
 }
 
 /// The objects of `map` adapted to `table`'s symbols ([`crate::mot_adapt`]), the
@@ -604,7 +627,12 @@ fn convert_cut(
         };
         let symbol = &map.symbols[index];
         let coords = adapted.coords.get(&position).unwrap_or(&object.coords);
-        if !symbol.is_visible() || coords.is_empty() {
+        // A work symbol's objects are kept, hidden or not (`work_hidden`), at the
+        // finest level only: nothing draws them.
+        let work = mapped[index]
+            .and_then(|id| table.get(id))
+            .is_some_and(|e| e.work);
+        if (!symbol.is_visible() && !work) || (work && coarse) || coords.is_empty() {
             converted.hidden += 1;
             continue;
         }
@@ -1356,6 +1384,7 @@ pub fn convert_levels(
     min_zoom: u8,
     options: &Options,
 ) -> Result<Converted, String> {
+    let map = &*work_hidden(map, table);
     let detail = options.zoom;
     // Once for every level: the objects adapted to the standard's symbols.
     let (adapted, land) = adapt_with_land(map, table, options);
@@ -2597,6 +2626,69 @@ mod tests {
         widths.sort_unstable();
         widths.dedup();
         assert_eq!(widths, [0, 1400]);
+    }
+
+    /// A work symbol's objects are stored (Ori to-do #14), whether the map has the
+    /// symbol hidden, as the set does, or shown, as a mapper may show it in Mapper:
+    /// at the finest level only, as nothing draws them. A symbol of the map hidden
+    /// that is not a work symbol is left out, as before.
+    #[test]
+    fn a_work_symbols_objects_are_kept_hidden_or_shown() {
+        for (table, scale) in [(SymbolTable::issprom(), 4000), (SymbolTable::isom(), 10000)] {
+            for shown in [false, true] {
+                let (mut map, _) = read_xml_map_str(table.reference()).unwrap();
+                map.objects.clear();
+                let (ref_point_x, ref_point_y) = utm(32, (anchor().lon, anchor().lat));
+                map.georeferencing = Some(Georeferencing {
+                    scale,
+                    epsg: 32632,
+                    ref_point_x,
+                    ref_point_y,
+                    ..Default::default()
+                });
+                let path = map.symbols.iter().position(|s| s.code() == "101").unwrap();
+                map.symbols[path].set_hidden(true);
+                for code in ["901", "902", "903"] {
+                    let i = map.symbols.iter().position(|s| s.code() == code).unwrap();
+                    assert!(map.symbols[i].is_hidden(), "{code} is hidden in the set");
+                    map.symbols[i].set_hidden(!shown);
+                }
+                let line = || vec![Coord::new(0.0, 0.0, 0), Coord::new(10.0, 0.0, 0)];
+                let path_kind = || ObjectKind::Path(PathObject::default());
+                let at = || vec![Coord::new(5.0, 5.0, 0)];
+                map.objects
+                    .push(object_by_code(&map, "901", ObjectKind::Point, at()));
+                map.objects
+                    .push(object_by_code(&map, "902", path_kind(), line()));
+                map.objects
+                    .push(object_by_code(&map, "903", ObjectKind::Point, at()));
+                map.objects
+                    .push(object_by_code(&map, "101", path_kind(), line()));
+                let converted =
+                    convert_levels(&map, &anchor(), &table, 0, 12, &Options::default()).unwrap();
+                let stored = |code: &str| {
+                    let id = table.id_of(code).unwrap();
+                    assert!(table.get(id).unwrap().work == code.starts_with('9'));
+                    let mut zooms: Vec<u8> = converted
+                        .tiles
+                        .iter()
+                        .filter(|(_, t)| t.objects.iter().any(|o| o.symbol == id))
+                        .map(|(z, _)| z.z)
+                        .collect();
+                    zooms.dedup();
+                    zooms
+                };
+                for code in ["901", "902", "903"] {
+                    assert_eq!(
+                        stored(code),
+                        [14],
+                        "{} {code} shown: {shown}",
+                        table.standard
+                    );
+                }
+                assert!(stored("101").is_empty());
+            }
+        }
     }
 
     /// Each warning about a symbol has a note: the symbol, what its objects
