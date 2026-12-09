@@ -12,9 +12,12 @@
 # Train the overprint network (`mauro net overprint train`, overprint/has_course
 # 0.1) on a GH200 node: is a course printed on this map? The dataset is the
 # folder OrMaI's overprint-v1.zip unpacks to.
-# Build first, then submit from the repo root (the log path below is relative
-# to the directory you submit from; the script itself finds the repo root):
-#   cargo build --release
+# Build first, on a GPU node -- they are aarch64, the login node is x86_64,
+# so the binary must be built there -- then submit from the repo root (the
+# log path below is relative to the directory you submit from; the script
+# itself finds the repo root):
+#   srun -A naiss2026-4-1650-gpu -p gpu --gpus=1 -c 32 -t 01:00:00 \
+#       bash -lc 'cargo build --release --features cuda'
 #   sbatch sbatches/overprint_train.sbatch
 #
 # Extra arguments go to `mauro net overprint train`, after the ones below, e.g.
@@ -60,9 +63,11 @@ export CUDA_PATH=/software/sse2/el9_gh200/manual/CUDA/13.0.3_580.126.20
 
 set -euo pipefail
 
-MAURO=./target/release/mauro
+# Built with CARGO_BUILD_TARGET set to the node's triple (see ~/.bashrc), so
+# each architecture's binary has its own folder in the shared checkout.
+MAURO=./target/$(uname -m)-unknown-linux-gnu/release/mauro
 if [[ ! -x "${MAURO}" ]]; then
-    echo "error: ${MAURO} not found; run 'cargo build --release' first" >&2
+    echo "error: ${MAURO} not found; build it on a GPU node first (see the top of this script)" >&2
     exit 1
 fi
 if [[ ! -f "${CUDA_PATH}/nvvm/libdevice/libdevice.10.bc" ]]; then
