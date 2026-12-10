@@ -750,7 +750,7 @@ Converts maps into a MOT archive, the tiled world-map format of
 stored by id in a table (ISOM 2017-2 or ISSprOM 2019-2) instead of as definitions.
 
 ```
-mauro tiles build [--standard auto|isom|issprom] [--zoom 14] [--min-zoom 0] [--grid-cm 5] [--buffer 0.03125] [--symbol-map FILE] [--report FILE] --output world.pmtiles <map-file>...
+mauro tiles build [--standard auto|isom|issprom] [--zoom 14] [--min-zoom 0] [--grid-cm 5] [--buffer 0.03125] [--own-patterns] [--symbol-map FILE] [--report FILE] --output world.pmtiles <map-file>...
 ```
 
 The maps are Mapper files (`.omap`, `.xmap`) or OCAD files (`.ocd`, converted
@@ -846,6 +846,13 @@ an area into a ring closed along the edge, with the cut edges flagged. A line
 whose symbol spaces dashes or symbols along its whole length (a dashed line, one
 with symbols along it) is not cut but kept whole in every tile it crosses, as
 Mapper's spacing depends on its length.
+
+An area's fill pattern is drawn on the world's lattice (the UTM grid, square to
+its north or turned as the mapper turned it), so that areas of one symbol from
+two maps side by side continue into each other. `--own-patterns` keeps each
+area's pattern where its map lays it out instead (from the object's pattern
+origin, turned as Mapper draws it), dot for dot as in the map, for an archive
+whose maps are edited with each area's pattern placed by hand.
 
 | Exit code | Meaning |
 | --- | --- |

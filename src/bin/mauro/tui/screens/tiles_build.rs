@@ -13,6 +13,7 @@ const ZOOM: usize = 3;
 const MIN_ZOOM: usize = 4;
 const BUFFER: usize = 5;
 const GRID_CM: usize = 6;
+const OWN_PATTERNS: usize = 7;
 
 pub struct TilesBuild {
     form: Form,
@@ -31,6 +32,7 @@ impl TilesBuild {
                 Field::text("Min zoom").arg("min_zoom"),
                 Field::text("Buffer").arg("buffer"),
                 Field::text("Grid").arg("grid_cm").unit("cm"),
+                Field::toggle("Own patterns").arg("own_patterns"),
             ],
         );
         form.open_picker(MAPS);
@@ -74,6 +76,7 @@ impl Tool for TilesBuild {
         form.push_option(&mut args, MIN_ZOOM, "--min-zoom");
         form.push_option(&mut args, BUFFER, "--buffer");
         form.push_option(&mut args, GRID_CM, "--grid-cm");
+        form.push_flag(&mut args, OWN_PATTERNS, "--own-patterns");
         args.extend(maps.into_iter().map(String::from));
         Ok(args)
     }

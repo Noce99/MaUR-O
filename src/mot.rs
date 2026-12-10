@@ -201,12 +201,22 @@ pub struct Node {
 
 /// What a path object carries beyond its nodes, where its symbol has a fill
 /// pattern.
+///
+/// An area's pattern is laid out on the world's lattice
+/// ([`crate::mot_lattice`]), turned by `rotation` from grid north, unless it is
+/// laid out as its map lays it ([`Pattern::own`]): from `origin`, turned by
+/// `rotation` from the tile's east, as the north lines always are.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pattern {
     /// The rotation of the fill pattern, in radians.
     pub rotation: f64,
-    /// The point the pattern is laid out from, in the tile's grid units.
+    /// The point the pattern is laid out from, in the tile's grid units: one of
+    /// its lattice's where it is its own, else none (`(0, 0)`).
     pub origin: (i32, i32),
+    /// Whether the pattern is laid out from `origin`, on a lattice of its own
+    /// (as its map laid it out, or as a mapper moved and turned it), not on the
+    /// world's. The north lines' always are, whatever this says.
+    pub own: bool,
 }
 
 /// What a text object carries beyond its nodes.
@@ -358,6 +368,8 @@ const KIND_TEXT: u8 = 2;
 const HAS_ROTATION: u8 = 1 << 2;
 const HAS_PATTERN: u8 = 1 << 3;
 const HAS_WIDTH: u8 = 1 << 4;
+/// With [`HAS_PATTERN`]: the pattern is laid out from its origin ([`Pattern::own`]).
+const OWN_PATTERN: u8 = 1 << 5;
 
 impl Tile {
     /// An empty tile on a grid of `grid_cm` centimetres.
@@ -401,8 +413,11 @@ impl Tile {
             if rotation != 0 {
                 byte |= HAS_ROTATION;
             }
-            if pattern.is_some() {
+            if let Some(p) = pattern {
                 byte |= HAS_PATTERN;
+                if p.own {
+                    byte |= OWN_PATTERN;
+                }
             }
             if o.width != 0 && kind == KIND_PATH {
                 byte |= HAS_WIDTH;
@@ -562,6 +577,7 @@ impl Tile {
                         Shape::Path(Some(Pattern {
                             rotation,
                             origin: (ox, oy),
+                            own: byte & OWN_PATTERN != 0,
                         }))
                     } else {
                         Shape::Path(None)
@@ -650,6 +666,7 @@ mod tests {
             shape: Shape::Path(Some(Pattern {
                 rotation: 0.5,
                 origin: (-7, 9),
+                own: true,
             })),
             nodes: vec![node(-3, 4, 0), node(5, 5, node_flag::CLOSE_POINT as u8)],
             width: 1400,
@@ -710,7 +727,7 @@ mod tests {
                 (Shape::Path(Some(p)), Shape::Path(Some(q))) => {
                     // A quantised rotation is close, not equal.
                     assert!((p.rotation - q.rotation).abs() < 1e-3);
-                    assert_eq!(p.origin, q.origin);
+                    assert_eq!((p.origin, p.own), (q.origin, q.own));
                 }
                 (x, y) => assert_eq!(x, y),
             }

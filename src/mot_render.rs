@@ -27,7 +27,9 @@
 //! (within the object). Areas of one symbol from two maps side by side then
 //! continue into each other. The north lines (601.x) are the exception: they are
 //! laid out from the origin the tile keeps for them, turned as their map is, and
-//! [`TileRenderer::hide_north_lines`] leaves them out.
+//! [`TileRenderer::hide_north_lines`] leaves them out. So is an area whose tile says
+//! its pattern is its own ([`crate::mot::Pattern::own`]): laid out as its map laid
+//! it out, or as a mapper moved and turned it.
 //!
 //! Any tile of the pyramid can be drawn from the tile of a coarser or finer level
 //! that holds its ground: [`TileRenderer::render`] takes the tile with the data
@@ -315,7 +317,7 @@ impl TileRenderer {
         let point = |x: i32, y: i32| (f64::from(x) * per_unit.0, f64::from(y) * per_unit.1);
         let kind = match &o.shape {
             Shape::Point => ObjectKind::Point,
-            Shape::Path(Some(p)) if own_lattice => {
+            Shape::Path(Some(p)) if own_lattice || p.own => {
                 let (x, y) = point(p.origin.0, p.origin.1);
                 ObjectKind::Path(PathObject {
                     pattern_rotation: p.rotation,
@@ -1209,6 +1211,7 @@ mod tests {
             shape: Shape::Path(Some(crate::mot::Pattern {
                 rotation: 0.0246,
                 origin: unit(origin),
+                own: false,
             })),
             nodes: vec![
                 node(x0, y0, 0),
@@ -1383,6 +1386,7 @@ mod tests {
             whole.objects[0].shape = Shape::Path(Some(crate::mot::Pattern {
                 rotation: turn,
                 origin: (0, 0),
+                own: false,
             }));
             let draw = |renderer: &mut TileRenderer, tile: &Tile| {
                 renderer

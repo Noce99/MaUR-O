@@ -70,6 +70,13 @@ pub struct Options {
     /// only drawn to be looked at, where the forest's white is the paper's and
     /// the land of a large map would cost a gigabyte.
     pub land: bool,
+    /// Whether each area keeps its pattern where its map laid it out (from its
+    /// origin, turned as Mapper draws it: [`crate::mot::Pattern::own`]), not on the
+    /// world's lattice ([`crate::mot_lattice`]). The tiles then draw it as the map
+    /// does, dot for dot, but areas of one symbol from two maps side by side no
+    /// longer continue into each other: for an archive whose maps are edited
+    /// where each area's pattern is placed by hand (CluMaIn's).
+    pub own_patterns: bool,
 }
 
 impl Default for Options {
@@ -80,6 +87,7 @@ impl Default for Options {
             grid_cm: 5,
             buffer: 1.0 / 32.0,
             land: true,
+            own_patterns: false,
         }
     }
 }
@@ -581,6 +589,14 @@ fn convert_cut(
     }
     // The point of the paper in the middle of each tile, for the patterns.
     let mut near_tile: HashMap<TileId, (f64, f64)> = HashMap::new();
+    // The set's own symbols, whose patterns the tiles draw: an area keeping its
+    // map's pattern is laid out from a point of their lattice
+    // ([`Options::own_patterns`]).
+    let template = if options.own_patterns {
+        Some(read_xml_map_str(table.reference())?.0)
+    } else {
+        None
+    };
     let mut remapped_symbols = vec![0usize; map.symbols.len()];
     let mut dropped_symbols = vec![0usize; map.symbols.len()];
     let mut texts = 0usize;
@@ -704,6 +720,9 @@ fn convert_cut(
         let own_lattice = table
             .get(id_in_table)
             .is_some_and(|e| keeps_its_map(&e.code));
+        // Laid out as its map lays it, from a point of its lattice near each tile:
+        // the north lines always, every area where the options say so.
+        let own = own_lattice || options.own_patterns;
         let pattern_place = match &object.kind {
             ObjectKind::Path(p)
                 if wants_pattern(p.pattern_rotation, (p.pattern_origin.x, p.pattern_origin.y)) =>
@@ -714,6 +733,41 @@ fn convert_cut(
                 // `mot_render`); the object's own turn is for those that
                 // follow it.
                 let turned = patterns.is_empty() || patterns.iter().any(|p| p.rotatable);
+                // Mapper lays a pattern which does not follow the object out from
+                // the paper's origin, square to the paper.
+                let origin = if turned {
+                    p.pattern_origin
+                } else {
+                    Point::new(0.0, 0.0)
+                };
+                // The lattice the tiles draw it on is that of the set's symbol,
+                // which they lay out turned as the object is: its periods are
+                // what the origin moves by from tile to tile, so that every tile
+                // of the object draws one lattice. The north lines keep their
+                // map's.
+                let drawn: Vec<FillPattern> = match &template {
+                    Some(template) if !own_lattice => table
+                        .get(id_in_table)
+                        .and_then(|e| {
+                            template
+                                .symbols
+                                .iter()
+                                .find(|s| s.code() == e.code && !s.is_helper_symbol())
+                        })
+                        .map(|s| {
+                            let mut theirs = Vec::new();
+                            fill_patterns(template, s, &mut theirs);
+                            theirs
+                                .into_iter()
+                                .map(|p| FillPattern {
+                                    rotatable: true,
+                                    ..p.clone()
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
                 // The object's box on the paper, which the point the lattice is
                 // laid out near stays in.
                 let (mut lo, mut hi) = (
@@ -724,13 +778,8 @@ fn convert_cut(
                     lo = Point::new(lo.x.min(c.x), lo.y.min(c.y));
                     hi = Point::new(hi.x.max(c.x), hi.y.max(c.y));
                 }
-                Some((
-                    (lo, hi),
-                    patterns,
-                    p.pattern_rotation,
-                    p.pattern_origin,
-                    if turned { p.pattern_rotation } else { 0.0 },
-                ))
+                let stored = if turned { p.pattern_rotation } else { 0.0 };
+                Some(((lo, hi), patterns, drawn, origin, stored))
             }
             _ => None,
         };
@@ -801,14 +850,14 @@ fn convert_cut(
             let shape = match &object.kind {
                 ObjectKind::Point => Shape::Point,
                 ObjectKind::Path(_) => Shape::Path(pattern_place.as_ref().map(
-                    |((lo, hi), patterns, rotation, origin, stored)| {
+                    |((lo, hi), patterns, drawn, origin, stored)| {
                         let near = *near_tile.entry(tile_id).or_insert_with(|| {
                             let (west, top) = tile_id.origin();
                             let half = TileId::size(options.zoom) / 2.0;
                             placement.paper((west + half, top - half), middle)
                         });
                         let near = Point::new(near.0.clamp(lo.x, hi.x), near.1.clamp(lo.y, hi.y));
-                        if !own_lattice {
+                        if !own {
                             // On the world's lattice (`mot_lattice`), which the
                             // renderer lays it out on: only a turn the mapper gave
                             // it is kept, as one from grid north.
@@ -821,11 +870,17 @@ fn convert_cut(
                                     from_grid(stored + turn - grid_turn(a))
                                 },
                                 origin: (0, 0),
+                                own: false,
                             };
                         }
-                        // The north lines keep their map's: laid out from a point of
-                        // its lattice near the tile, turned as the map is there.
-                        let at = nearest_origin(patterns, *rotation, *origin, near);
+                        // Its map's: laid out from a point of its lattice near the
+                        // tile, turned as the map is there.
+                        let at = if drawn.is_empty() {
+                            nearest_origin(patterns, *stored, *origin, near)
+                        } else {
+                            let drawn: Vec<&FillPattern> = drawn.iter().collect();
+                            nearest_origin(&drawn, *stored, *origin, near)
+                        };
                         // The map's turn there, not at its middle: the
                         // meridians converge across a map, by some 0.04° over
                         // 5 km, and a pattern turned by the middle's slides
@@ -835,6 +890,7 @@ fn convert_cut(
                         Pattern {
                             rotation: stored + turn,
                             origin: to_grid(a),
+                            own: true,
                         }
                     },
                 )),
@@ -1107,67 +1163,15 @@ pub fn lay_out_on_the_world_lattice(
     table: &SymbolTable,
 ) -> Result<(), String> {
     let (template, _) = crate::xml_reader::read_xml_map_str(table.reference())?;
-    let scale = f64::from(template.scale_denominator);
     let mut placed: Vec<(usize, f64, Point)> = Vec::new();
     {
         let placement = Placement::new(map, anchor)?;
-        // The direction of the paper's east at the paper point `p`, on the ground.
-        let paper_turn = |p: Point| {
-            let a = placement.mercator(p.x, p.y);
-            let b = placement.mercator(p.x + 1.0, p.y);
-            ground_angle(a, b, crate::mot::lat_lon(a.0, a.1).0)
-        };
         for (i, object) in map.objects.iter().enumerate() {
-            let ObjectKind::Path(path) = &object.kind else {
-                continue;
-            };
-            let Some(symbol) = object.symbol_index.and_then(|k| map.symbols.get(k)) else {
-                continue;
-            };
-            let mut own = Vec::new();
-            fill_patterns(map, symbol, &mut own);
-            if own.is_empty() || keeps_its_map(symbol.code()) || object.coords.is_empty() {
-                continue;
+            if let Some((rotation, origin)) =
+                world_lattice_place(map, &placement, &template, table, object)
+            {
+                placed.push((i, rotation, origin));
             }
-            let Some((id, _)) = table.closest(symbol, map) else {
-                continue;
-            };
-            let Some(code) = table.get(id).map(|e| &e.code) else {
-                continue;
-            };
-            let Some(theirs) = template
-                .symbols
-                .iter()
-                .find(|s| s.code() == code && !s.is_helper_symbol())
-            else {
-                continue;
-            };
-            let mut patterns = Vec::new();
-            fill_patterns(&template, theirs, &mut patterns);
-            if patterns.is_empty() {
-                continue;
-            }
-            let (mut lo, mut hi) = (
-                Point::new(f64::MAX, f64::MAX),
-                Point::new(f64::MIN, f64::MIN),
-            );
-            for c in &object.coords {
-                lo = Point::new(lo.x.min(c.x), lo.y.min(c.y));
-                hi = Point::new(hi.x.max(c.x), hi.y.max(c.y));
-            }
-            let middle = Point::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
-            let m = placement.mercator(middle.x, middle.y);
-            // As the tiles keep it (`convert`): only a turn the mapper gave it.
-            let turned = own.iter().any(|p| p.rotatable);
-            let rotation = if !turned || path.pattern_rotation == 0.0 {
-                0.0
-            } else {
-                from_grid(path.pattern_rotation + paper_turn(middle) - grid_turn(m))
-            };
-            let at = crate::mot_lattice::anchor(&patterns, rotation, scale, m);
-            let (x, y) = placement.paper(at, (middle.x, middle.y));
-            let origin = Point::new(x, y);
-            placed.push((i, rotation + grid_turn(at) - paper_turn(origin), origin));
         }
     }
     fn rotatable(symbols: &mut [Symbol]) {
@@ -1190,6 +1194,88 @@ pub fn lay_out_on_the_world_lattice(
         }
     }
     Ok(())
+}
+
+/// Where the pattern of `object`, an area of `map`, is laid out on the world's
+/// lattice ([`crate::mot_lattice`]), as [`lay_out_on_the_world_lattice`] lays it
+/// out: its pattern rotation and origin on `map`'s paper, for its symbol's
+/// patterns made rotatable. Square to the grid's north, or as far from it as its
+/// mapper turned it (a rotatable pattern turned in the map). `None` for an
+/// object with no pattern, or of the north lines, or which cannot be placed.
+///
+/// A map edited where each area's pattern is its own (CluMaIn's editor, with
+/// [`Options::own_patterns`]) puts a new area on the lattice so, and one its
+/// mapper wants back on it.
+pub fn on_the_world_lattice(
+    map: &Map,
+    anchor: &GeographicAnchor,
+    table: &SymbolTable,
+    object: &crate::map::Object,
+) -> Result<Option<(f64, Point)>, String> {
+    let (template, _) = crate::xml_reader::read_xml_map_str(table.reference())?;
+    let placement = Placement::new(map, anchor)?;
+    Ok(world_lattice_place(
+        map, &placement, &template, table, object,
+    ))
+}
+
+/// [`on_the_world_lattice`] with the set's symbols (`template`) and the map's
+/// placement worked out.
+fn world_lattice_place(
+    map: &Map,
+    placement: &Placement,
+    template: &Map,
+    table: &SymbolTable,
+    object: &crate::map::Object,
+) -> Option<(f64, Point)> {
+    let scale = f64::from(template.scale_denominator);
+    // The direction of the paper's east at the paper point `p`, on the ground.
+    let paper_turn = |p: Point| {
+        let a = placement.mercator(p.x, p.y);
+        let b = placement.mercator(p.x + 1.0, p.y);
+        ground_angle(a, b, crate::mot::lat_lon(a.0, a.1).0)
+    };
+    let ObjectKind::Path(path) = &object.kind else {
+        return None;
+    };
+    let symbol = object.symbol_index.and_then(|k| map.symbols.get(k))?;
+    let mut own = Vec::new();
+    fill_patterns(map, symbol, &mut own);
+    if own.is_empty() || keeps_its_map(symbol.code()) || object.coords.is_empty() {
+        return None;
+    }
+    let (id, _) = table.closest(symbol, map)?;
+    let code = &table.get(id)?.code;
+    let theirs = template
+        .symbols
+        .iter()
+        .find(|s| s.code() == code && !s.is_helper_symbol())?;
+    let mut patterns = Vec::new();
+    fill_patterns(template, theirs, &mut patterns);
+    if patterns.is_empty() {
+        return None;
+    }
+    let (mut lo, mut hi) = (
+        Point::new(f64::MAX, f64::MAX),
+        Point::new(f64::MIN, f64::MIN),
+    );
+    for c in &object.coords {
+        lo = Point::new(lo.x.min(c.x), lo.y.min(c.y));
+        hi = Point::new(hi.x.max(c.x), hi.y.max(c.y));
+    }
+    let middle = Point::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
+    let m = placement.mercator(middle.x, middle.y);
+    // As the tiles keep it (`convert`): only a turn the mapper gave it.
+    let turned = own.iter().any(|p| p.rotatable);
+    let rotation = if !turned || path.pattern_rotation == 0.0 {
+        0.0
+    } else {
+        from_grid(path.pattern_rotation + paper_turn(middle) - grid_turn(m))
+    };
+    let at = crate::mot_lattice::anchor(&patterns, rotation, scale, m);
+    let (x, y) = placement.paper(at, (middle.x, middle.y));
+    let origin = Point::new(x, y);
+    Some((rotation + grid_turn(at) - paper_turn(origin), origin))
 }
 
 /// The fill patterns `symbol` lays out, those of a combined symbol's parts
@@ -2891,6 +2977,95 @@ mod tests {
         let off = rotation("211") - 1.0;
         assert!((off.to_degrees() + 4.2).abs() < 0.5, "{}", off.to_degrees());
         assert_eq!(rotation("412"), 0.0);
+    }
+
+    /// With [`Options::own_patterns`] an area keeps its map's pattern (Ori to-do
+    /// #62): in every tile it crosses, laid out from a point of the lattice its map
+    /// lays it out on, turned as the map draws it. Stony ground follows the object
+    /// (its origin, its turn) on a map turned by its grivation; cultivated land does
+    /// not, and is laid out from the paper's origin, square to the paper.
+    #[test]
+    fn an_area_keeps_its_maps_pattern_where_asked() {
+        let mut map = empty_map();
+        if let Some(g) = map.georeferencing.as_mut() {
+            g.grivation = 3.0;
+            g.grivation_specified = true;
+        }
+        // 300 mm, 3 km at 1:10000: across tiles of zoom 14, some 1.7 km.
+        let square = |x: f64, y: f64| {
+            vec![
+                Coord::new(x, y, 0),
+                Coord::new(x + 300.0, y, 0),
+                Coord::new(x + 300.0, y + 300.0, 0),
+                Coord::new(x, y + 300.0, 0),
+                Coord::new(x, y, coord_flag::CLOSE_POINT),
+            ]
+        };
+        let turned = PathObject {
+            pattern_rotation: 0.3,
+            pattern_origin: Point::new(1.234, -0.567),
+        };
+        for code in ["211", "412"] {
+            let o = object_of(
+                &map,
+                |s| s.code() == code,
+                ObjectKind::Path(PathObject { ..turned }),
+                square(-150.0, -150.0),
+            );
+            map.objects.push(o);
+        }
+        let table = SymbolTable::isom();
+        let options = Options {
+            own_patterns: true,
+            ..Options::default()
+        };
+        let converted = convert(&map, &anchor(), &table, 0, &options).unwrap();
+        let placement = Placement::new(&map, &anchor()).unwrap();
+        for (code, origin, rotation) in [
+            ("211", turned.pattern_origin, 0.3),
+            ("412", Point::new(0.0, 0.0), 0.0),
+        ] {
+            let id = table.id_of(code).unwrap();
+            let patterns = patterns_of(&map, code);
+            let mut tiles = 0;
+            for (tile_id, tile) in &converted.tiles {
+                for o in tile.objects.iter().filter(|o| o.symbol == id) {
+                    let Shape::Path(Some(p)) = &o.shape else {
+                        panic!("{code}: no pattern");
+                    };
+                    assert!(p.own, "{code}: on the world's lattice");
+                    tiles += 1;
+                    // The origin back on the paper: whole periods of the map's
+                    // lattice from the object's (5 cm of grid is 0.005 mm).
+                    let (west, north) = tile_id.origin();
+                    let at = (
+                        west + f64::from(p.origin.0) * 0.05,
+                        north - f64::from(p.origin.1) * 0.05,
+                    );
+                    let paper = placement.paper(at, (0.0, 0.0));
+                    let shift = Point::new(paper.0, paper.1) - origin;
+                    for q in &patterns {
+                        let r = q.angle + if q.rotatable { rotation } else { 0.0 };
+                        let whole = |along: f64, period: f64| {
+                            let n = along / period;
+                            assert!((n - n.round()).abs() * period < 0.01, "{code}: {n} periods");
+                        };
+                        whole(shift.dot(Point::new(r.sin(), r.cos())), q.line_spacing);
+                        if q.pattern_type == fill_pattern_type::POINT {
+                            whole(shift.dot(Point::new(r.cos(), -r.sin())), q.point_distance);
+                        }
+                    }
+                    // Turned as the paper is on the earth there, and by the
+                    // object's own turn where the pattern follows it.
+                    let b = placement.mercator(paper.0 + 1.0, paper.1);
+                    let a = placement.mercator(paper.0, paper.1);
+                    let turn = ground_angle(a, b, crate::mot::lat_lon(a.0, a.1).0);
+                    let off = (p.rotation - rotation - turn).abs();
+                    assert!(off < 1e-3, "{code}: turned {off} radians off");
+                }
+            }
+            assert!(tiles > 1, "{code}: in {tiles} tiles");
+        }
     }
 
     #[test]

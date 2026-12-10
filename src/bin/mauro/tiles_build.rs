@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! mauro tiles build [--standard auto|isom|issprom] [--zoom 14] [--min-zoom 0] [--grid-cm 5]
-//!               [--buffer 0.03125] --output world.pmtiles <map-file>...
+//!               [--buffer 0.03125] [--own-patterns] --output world.pmtiles <map-file>...
 //! ```
 //!
 //! The maps are Mapper files or OCAD files (converted as `mauro render` converts
@@ -34,6 +34,7 @@
 //! | `--symbol-map` | none | a cross-reference table from the maps' own codes to the standard's |
 //! | `--report` | none | a JSON file saying, for each warning about a symbol, what its objects became and where some of them are |
 //! | `--choices` | none | for some of the maps, which symbol of the standard some of their symbols are drawn as |
+//! | `--own-patterns` | off | each area's pattern where its map lays it out, not on the world's lattice |
 //!
 //! The levels from `--zoom` up to `--min-zoom` are all written. The finest has
 //! every object as drawn. A coarser level has only what the rules of each symbol
@@ -152,6 +153,13 @@ pub struct Args {
     /// tile's side (0 to 0.5).
     #[arg(long, default_value_t = 0.03125, value_parser = parse_buffer, value_name = "FRACTION")]
     buffer: f64,
+
+    /// Keep each area's fill pattern where its map lays it out (from the
+    /// object's pattern origin, turned as Mapper draws it), dot for dot, not on
+    /// the world's lattice: areas of one symbol from two maps side by side then
+    /// no longer continue into each other.
+    #[arg(long)]
+    own_patterns: bool,
 
     /// Resolution of the nodes, in centimetres of Mercator.
     #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=100), value_name = "CM")]
@@ -363,6 +371,7 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
         grid_cm: args.grid_cm,
         buffer: args.buffer,
         land: true,
+        own_patterns: args.own_patterns,
     };
     // One archive per symbol set: what is to go in it so far.
     struct Group {
