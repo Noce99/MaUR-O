@@ -664,6 +664,29 @@ accepted.append(symbol(2, '513.1.90',
     'one is drawn without the dots, 0.21 mm wide as 513.1\'s line, as the club\'s maps '
     'draw it.'))
 
+# 113.1.90 and 210.1.90: a single dot of broken ground and of stony ground,
+# placed by the mapper (Ori to-do #62). ISSprOM has 113 and 210 as areas only,
+# of randomly placed dots, three at least; a group of single dots is such an
+# area, as ISOM 2017-2 says of its stony ground (210-212: "also point symbol
+# (single dots) can be used to draw stony ground"). Each the size and colour
+# of its area's dots. (The set has them after the work symbols, 901 to 903:
+# added to it by hand, as the script no longer makes it, ids never renumbered.)
+SINGLE_DOT = ('this is one of them, placed by the mapper, and a group of them is the area '
+              '(ISOM 2017-2 says so of its stony ground: "also point symbol (single dots) '
+              'can be used").')
+accepted.append(symbol(1, '113.1.90',
+    'Broken ground, single dot' + ACCEPTED_NAME,
+    f'<point_symbol inner_radius="150" inner_color="{BROWN}" outer_width="0" outer_color="-1" '
+    'elements="0"/>',
+    ACCEPTED_DESC + 'Symbol 113 is drawn with randomly placed dots, as dense as the ground '
+    'is detailed, three at least; ' + SINGLE_DOT + ' Brown, 0.3 mm across, as the dots of 113.'))
+accepted.append(symbol(1, '210.1.90',
+    'Stony ground, single dot' + ACCEPTED_NAME,
+    f'<point_symbol inner_radius="125" inner_color="{BLACK}" outer_width="0" outer_color="-1" '
+    'elements="0"/>',
+    ACCEPTED_DESC + 'Symbol 210 is drawn with randomly distributed dots, as dense as the rock '
+    'is, three at least; ' + SINGLE_DOT + ' Black, 0.25 mm across, as the dots of 210.'))
+
 last = o._top_symbols()[-1][2]
 for s in accepted:
     code = re.match(r'<symbol [^>]*code="([^"]*)"', s).group(1)

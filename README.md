@@ -471,7 +471,10 @@ The sprint set also carries, after the standard's own symbols, a few which are
 **not ISSprOM 2019-2's but accepted by it**: what the standard allows without
 defining it, as clubs draw it (520.1.90, a boundary line of an area that shall
 not be entered 0.14 mm wide where 520 asks for at least 0.1 mm; 532.6.90, a
-narrow stairway closed at its start). Their codes end in 90 or more, their
+narrow stairway closed at its start; 113.1.90 and 210.1.90, a single dot of
+broken and of stony ground placed by the mapper, where ISSprOM has only the
+areas of randomly placed dots, as ISOM 2017-2 allows for its stony ground:
+"also point symbol (single dots) can be used"). Their codes end in 90 or more, their
 names say `NOT STANDARD`, and a map's symbol becomes one of them only where a
 symbol map says so (`mot_symbols::accepted`); they are kept as few as can be.
 Anything that shows the symbols has to show them apart from the standard's.
@@ -797,7 +800,8 @@ stored as an area, for a line whose symbol paints only its middle (a dark brown
 band) where the standard's of that colour outlines it; made a small area, for a
 point the standard has only as an area (a single dot of broken or stony ground:
 ISSprOM has the areas only, of three dots at least), as the smallest square of
-that area showing them, squares which overlap as one area; and filled under, for a
+that area showing them, squares which overlap as one area (unless a symbol map
+makes it the set's single dot, 113.1.90 or 210.1.90); and filled under, for a
 line whose symbol paints its middle in a colour (a stairway in a paved brown)
 where the standard's leaves it empty, with the standard's plain area of the
 closest colour (one warning with the symbol it is stored as, where that is

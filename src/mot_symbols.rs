@@ -1613,7 +1613,10 @@ mod tests {
             .filter(|e| e.accepted)
             .map(|e| e.code.as_str())
             .collect();
-        assert_eq!(accepted, ["520.1.90", "532.6.90", "513.1.90"]);
+        assert_eq!(
+            accepted,
+            ["520.1.90", "532.6.90", "513.1.90", "113.1.90", "210.1.90"]
+        );
         // Its own code and its own name are not enough.
         let line_of = |code: &str| {
             let e = table.get(table.id_of(code).unwrap()).unwrap();

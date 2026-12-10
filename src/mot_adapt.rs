@@ -43,6 +43,8 @@
 //!   only, of three dots at least), is stored as the smallest square of that
 //!   area the standard allows, round the point
 //!   ([`SymbolEntry::least_side`](crate::mot_symbols::SymbolEntry::least_side)).
+//!   Where a symbol map makes such a dot ISSprOM set's own single dot, not
+//!   standard but accepted (113.1.90, 210.1.90), it stays the point it is.
 //! - **Filled under**: a line symbol of the map which paints its middle in a
 //!   colour (a stairway in a paved area's brown, with its steps on it), stored
 //!   as a standard symbol which leaves the middle empty (ISSprOM's stairways,
@@ -1435,6 +1437,39 @@ mod tests {
         let adapted = adapt(&m, &SymbolTable::issprom());
         assert_eq!(adapted.extras.len(), 2, "{:?}", adapted.warnings);
         assert!((0..3).all(|i| adapted.coords[&i].is_empty()));
+    }
+
+    #[test]
+    fn a_single_dot_a_symbol_map_names_stays_a_single_dot() {
+        // ISSprOM's set carries a single dot of broken and of stony ground, not
+        // standard but accepted (Ori to-do #62): a symbol map's line makes a map's
+        // single dots them, each the point it was.
+        let table = SymbolTable::issprom()
+            .with_symbol_map(
+                &crate::mot_symbols::SymbolMap::parse(
+                    "[ISSprOM 2019-2]\n113.1 113.1.90\n210.2 210.1.90\n",
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        for (code, became) in [("113.1", "113.1.90"), ("210.2", "210.1.90")] {
+            let dot = format!(
+                r#"<symbol type="1" id="{{id}}" code="{code}" name="Single dot"><point_symbol inner_radius="100" inner_color="0" outer_width="0" outer_color="-1" elements="0"/></symbol>"#
+            );
+            let mut m = map(&[&dot], &[]);
+            let mut point = Object::new(ObjectKind::Point);
+            point.symbol_index = Some(0);
+            point.coords = vec![Coord::new(5.0, 7.0, 0)];
+            m.objects.push(point);
+            let (id, _) = table.closest(&m.symbols[0], &m).expect(code);
+            let entry = table.get(id).unwrap();
+            assert_eq!(entry.code, became);
+            assert_eq!(entry.kind, crate::mot_symbols::SymbolKind::Point);
+            assert!(entry.accepted);
+            let adapted = adapt(&m, &table);
+            assert!(adapted.extras.is_empty(), "{:?}", adapted.warnings);
+            assert!(!adapted.coords.contains_key(&0), "the point stays as it is");
+        }
     }
 
     #[test]
