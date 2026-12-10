@@ -511,9 +511,11 @@ no_icon('710.1')
 
 # 715 Continuing point after map exchange (new): a 6.0 mm circle (CC), 0.35,
 # with an equilateral triangle inscribed, pointing to the next control. Lower
-# purple.
+# purple. Its last corner closes the line (18: close and hole point, as Mapper
+# ends a closed part), or the line would stop there with two flat ends and that
+# corner lose its tip (Ori to-do #56).
 r = 3000  # the triangle's corners, on the circle's centre line
-tri = [f'0 {-r}', f'{round(r * 0.866)} {r // 2}', f'{-round(r * 0.866)} {r // 2}', f'0 {-r}']
+tri = [f'0 {-r}', f'{round(r * 0.866)} {r // 2}', f'{-round(r * 0.866)} {r // 2}', f'0 {-r} 18']
 o.insert_after('714.1', symbol(1, '715', 'Continuing point after map exchange', point_xml(
     [point_element(f'<symbol type="2" code="">{line_symbol(LOWER_PURPLE, 350, join_style=0)}</symbol>', tri)],
     inner_radius=2825, inner_color=-1, outer_width=350, outer_color=LOWER_PURPLE),
@@ -556,12 +558,14 @@ no_icon('419')
 
 # 115 Prominent landform feature: a triangle 1.35 mm on a side outside its
 # 0.25 line (precise definition), so 1.35 - 0.25·√3 between the line's centres
-# (it was 0.746, 1.18 outside).
+# (it was 0.746, 1.18 outside). Mapper's flags kept: its corners dash points
+# (32) and its last one closing the line (18), or the line would stop there with
+# two flat ends and the bottom left corner lose its tip (Ori to-do #56).
 side = 1350 - round(250 * 3 ** 0.5)
 h = side * 3 ** 0.5 / 2
 half = round(side / 2)
-tri = [(-half, round(h / 3)), (half, round(h / 3)), (0, -round(2 * h / 3)), (-half, round(h / 3))]
-o.sub('115', r'<coords count="4">[^<]*</coords>', '<coords count="4">' + ';'.join(f'{x} {y}' for x, y in tri) + ';</coords>')
+tri = [(-half, round(h / 3), ''), (half, round(h / 3), ' 32'), (0, -round(2 * h / 3), ' 32'), (-half, round(h / 3), ' 18')]
+o.sub('115', r'<coords count="4">[^<]*</coords>', '<coords count="4">' + ';'.join(f'{x} {y}{f}' for x, y, f in tri) + ';</coords>')
 no_icon('115')
 
 # 707 Marked route: dashes 2.0, gaps 0.5.

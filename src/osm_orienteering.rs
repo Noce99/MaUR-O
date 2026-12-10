@@ -915,4 +915,38 @@ mod tests {
         // A line is no land cover.
         assert!(!sprint.ground(sprint.id("501.8")));
     }
+
+    /// A point symbol's line that goes round back to where it starts is
+    /// flagged closed, in both sets: unflagged it is an open line ending
+    /// twice at that corner, with two flat ends and no join, and the corner
+    /// is drawn without its tip (Ori to-do #56: ISSprOM's 115 triangle).
+    #[test]
+    fn every_line_round_a_point_symbol_is_closed() {
+        use crate::map::Symbol;
+        fn open_rings(symbol: &Symbol, code: &str, out: &mut Vec<String>) {
+            let Symbol::Point(point) = symbol else {
+                return;
+            };
+            for element in &point.elements {
+                let coords = &element.object.coords;
+                let line = matches!(element.symbol, Symbol::Line(_));
+                if let (true, [first, _, .., last]) = (line, &coords[..]) {
+                    if (first.x, first.y) == (last.x, last.y) && !last.is_close_point() {
+                        out.push(code.to_string());
+                    }
+                }
+                open_rings(&element.symbol, code, out);
+            }
+        }
+        for (set, text) in [("ISSprOM", ISSPROM), ("ISOM", ISOM)] {
+            let (map, _) = crate::xml_reader::read_xml_map_str(text).unwrap();
+            let mut open = Vec::new();
+            for symbol in &map.symbols {
+                if let Symbol::Point(point) = symbol {
+                    open_rings(symbol, &point.code, &mut open);
+                }
+            }
+            assert!(open.is_empty(), "{set}: not closed in {open:?}");
+        }
+    }
 }
