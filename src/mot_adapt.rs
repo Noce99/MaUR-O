@@ -7,6 +7,10 @@
 //!
 //! - **Cut** ([`crate::mot_cut`]): where the two colour orders disagree, the
 //!   areas and lines the standard would draw over what the map draws over them.
+//!   Where a path the map hides under a building would show past the
+//!   building's outline, the stretch is stored beside the building instead
+//!   ([`crate::mot_cut::Beside`]): a paved area and the edge of paved area
+//!   along its outer side.
 //! - **Turned round**: a line symbol with something on one side only (a tunnel
 //!   entrance's triangles, a fence's ticks, a one-sided border) is drawn on the
 //!   side of the line's direction its symbol has it on. Where the map's symbol
@@ -67,7 +71,7 @@ use crate::map::{
     PointSymbol, Symbol,
 };
 use crate::mot_convert::SymbolNote;
-use crate::mot_cut::{area_coords, cut_hidden, joined, line_coords};
+use crate::mot_cut::{area_coords, cut_hidden, joined, line_coords, Beside};
 use crate::mot_symbols::{SymbolKind, SymbolTable};
 
 /// How far, in mm, a symbol's one-sided parts must reach further on one side
@@ -150,6 +154,7 @@ pub fn adapt(map: &Map, table: &SymbolTable) -> Adapted {
         notes: Vec::new(),
         filled: BTreeMap::new(),
     };
+    store_beside(map, table, &cuts.beside, &mut adapted);
     outline_apart(map, table, &cuts.clips, &mut adapted);
     turn_round(map, table, &mut adapted);
     turn_points(map, table, &mut adapted);
@@ -157,6 +162,56 @@ pub fn adapt(map: &Map, table: &SymbolTable) -> Adapted {
     points_to_areas(map, table, &mut adapted);
     fill_under(map, table, &mut adapted);
     adapted
+}
+
+/// Stores what takes the place of each stretch of a line taken away beside an
+/// area with its own outline ([`Beside`]): its infill as the standard's plain
+/// area of that colour, its sides as the line edging that area.
+fn store_beside(map: &Map, table: &SymbolTable, beside: &[Beside], adapted: &mut Adapted) {
+    // For each of the map's symbols: how many of its lines, and what they became.
+    let mut made: BTreeMap<usize, (usize, u16, u16)> = BTreeMap::new();
+    for stretch in beside {
+        let object = &map.objects[stretch.object];
+        let Some(s) = object.symbol_index else {
+            continue;
+        };
+        let extra = |coords: CoordList| {
+            let mut extra = Object::new(ObjectKind::Path(PathObject::default()));
+            extra.symbol_id = object.symbol_id;
+            extra.symbol_index = Some(s);
+            extra.coords = coords;
+            extra
+        };
+        let area = area_coords(&stretch.shape);
+        if !area.is_empty() {
+            adapted.extras.push((extra(area), stretch.area));
+        }
+        if !stretch.sides.0.is_empty() {
+            adapted
+                .extras
+                .push((extra(line_coords(&stretch.sides)), stretch.edge));
+        }
+        made.entry(s).or_insert((0, stretch.area, stretch.edge)).0 += 1;
+    }
+    for (s, (n, area, edge)) in made {
+        let symbol = &map.symbols[s];
+        let (Some(a), Some(e)) = (table.get(area), table.get(edge)) else {
+            continue;
+        };
+        let text = format!(
+            "lines of symbol {} \"{}\" stored as {} \"{}\" edged by {} \"{}\" where they run \
+             along or into an area with its own outline drawn above them in the map, below \
+             them in {}, and their infill would show past its outline: {n} objects",
+            symbol.code(),
+            symbol.name(),
+            a.code,
+            a.name,
+            e.code,
+            e.name,
+            table.standard,
+        );
+        note(adapted, text, s, vec![area, edge], n);
+    }
 }
 
 /// The standard's symbol `symbol`, one of `map`'s, is stored as, where it is a

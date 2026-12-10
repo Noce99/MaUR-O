@@ -1049,6 +1049,34 @@ impl SymbolTable {
             .map(|(id, _)| id as u16)
     }
 
+    /// The line that edges an area of the table's `area` (an id of it), as a
+    /// line of its own: a line of the standard's coded under the area's own
+    /// number (501 for 501.5), named an edge, not dashed and not deprecated;
+    /// of several, the one coded first. ISSprOM's step or edge of paved area
+    /// (501.1) for its paved areas (501.5, 501.11). `None` for an area that
+    /// outlines itself, or has no such line (ISOM's paved area).
+    pub fn edge_of(&self, area: u16) -> Option<u16> {
+        let entry = self.get(area)?;
+        if entry.kind != SymbolKind::Area || entry.outlined {
+            return None;
+        }
+        let number = entry.code.split('.').next()?;
+        let prefix = format!("{number}.");
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                e.kind == SymbolKind::Line
+                    && !e.accepted
+                    && !e.deprecated
+                    && !e.spaced
+                    && e.code.starts_with(&prefix)
+                    && e.name.to_lowercase().contains("edge")
+            })
+            .min_by(|(_, a), (_, b)| a.code.cmp(&b.code))
+            .map(|(id, _)| id as u16)
+    }
+
     /// The coarsest zoom any symbol appears at: above it a tile has no objects,
     /// only coverage.
     pub fn min_object_zoom(&self) -> u8 {
@@ -1919,5 +1947,19 @@ mod tests {
             assert!((l.line_width - 0.65).abs() < 1e-9, "{}", l.line_width);
         }
         assert!(table.widener(table.id_of("501.9").unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_paved_area_is_edged_by_the_step_or_edge_of_paved_area() {
+        let table = SymbolTable::issprom();
+        let edge = table.id_of("501.1");
+        assert!(edge.is_some());
+        for area in ["501.5", "501.11"] {
+            assert_eq!(table.edge_of(table.id_of(area).unwrap()), edge, "{area}");
+        }
+        // A building outlines itself; ISOM has no edge of paved area.
+        assert_eq!(table.edge_of(table.id_of("521").unwrap()), None);
+        let isom = SymbolTable::isom();
+        assert_eq!(isom.edge_of(isom.id_of("501").unwrap()), None);
     }
 }

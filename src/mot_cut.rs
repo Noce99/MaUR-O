@@ -65,6 +65,24 @@
 //! in a colour hiding the line's, so the line goes on as the area): taken away
 //! alone, it would leave a strip or a notch that nothing covers. Less what the
 //! area was cut by itself, which the map draws above both.
+//!
+//! An area with its own outline (a building, a canopy) is not grown so: it
+//! would outline what it grew by. A club's path drawn along a building, or
+//! ending in it, under it in the map, has its middle out of the building and
+//! its infill over it (ISSprOM's 501.6-501.9 and 505.1, in the road infill's
+//! brown, above the building's grey): stored as is, a strip of brown shows
+//! along the wall, or a notch where it ends aslant, past the building's
+//! outline (Ori to-do #60). So where a line the standard edges, painting its
+//! middle in the colour of one of the standard's plain areas which has an
+//! edge of its own (ISSprOM's paved area and its step or edge of paved area,
+//! 501.1), would show past the outline of an area with its own outline that
+//! the map draws over it, it is taken away where its middle is within that
+//! reach of the area: as far as the line's infill is drawn less as far into
+//! the area as its outline is. What it drew is stored in its place
+//! ([`Beside`]): its infill out of the area as that plain area, and its sides
+//! out of the area and its outline as that edge, where the line's outline was.
+//! Not where the map hides that outline under an area over it, or under the
+//! middle of another line (where two paths meet): there the map shows none.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -295,6 +313,28 @@ pub struct Cuts {
     /// footprints of what lay over it. Only of the areas whose symbol draws a
     /// line (its outline, which may be stored apart: [`crate::mot_adapt`]).
     pub clips: BTreeMap<usize, MultiPolygon>,
+    /// The stretches of lines taken away beside an area with its own outline,
+    /// and what is stored in their place ([`Beside`]).
+    pub beside: Vec<Beside>,
+}
+
+/// A stretch of a line which the map hides under an area with its own outline
+/// (a path along a building, or ending in it), taken away where its infill
+/// would show over the area past the area's outline, and what is stored in its
+/// place: its infill out of the area, as the standard's plain area of that
+/// colour, and its sides out of the area and its outline, as the line edging
+/// that plain area, where the map showed the line's outline.
+pub struct Beside {
+    /// The line, by index in [`Map::objects`].
+    pub object: usize,
+    /// The plain area, an id of the table.
+    pub area: u16,
+    /// The line edging it, an id of the table.
+    pub edge: u16,
+    /// The infill out of the area, mm of paper.
+    pub shape: MultiPolygon,
+    /// The sides, mm of paper.
+    pub sides: MultiLineString,
 }
 
 /// Where a symbol stands in both colour orders.
@@ -457,7 +497,7 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
     let mut cuts = Cuts::default();
     // The lines first: what an area grows by where a line it hides is taken
     // away is part of it from then on, and cuts what the area cuts.
-    let added = cut_lines_under_areas(map, table, &fills, &mut cuts);
+    let added = cut_lines_under_areas(map, table, &fills, &covers, &bottoms, &mut cuts);
     // What each area was cut by, by index in `map.objects`.
     let mut clips: BTreeMap<usize, MultiPolygon> = BTreeMap::new();
     if under.is_empty() {
@@ -787,15 +827,52 @@ fn grow(
     }
 }
 
+/// Half the width of the widest line `symbol`, one of `map`'s, draws in a
+/// colour above `priority` (lower is drawn on top): how far from its middle a
+/// line of it hides what the map draws in that colour. 0 for none.
+fn drawn_above(symbol: &Symbol, map: &Map, priority: i32) -> f64 {
+    let mut leaves = Vec::new();
+    symbol_leaves(symbol, map, &mut leaves);
+    leaves
+        .iter()
+        .filter_map(|leaf| match leaf {
+            Symbol::Line(l) if l.color >= 0 && l.color < priority && l.line_width > 0.0 => {
+                Some(l.line_width / 2.0)
+            }
+            _ => None,
+        })
+        .fold(0.0, f64::max)
+}
+
+/// The shortest side of a line stored beside an area that is edged, in mm: a
+/// shorter one is where a side only grazes the area's outline.
+const SHORTEST_EDGE: f64 = 0.05;
+
+/// `line` moved `by` mm to the right of its direction (to its left where
+/// negative), as [`crate::mot_adapt::moved_aside`] moves it.
+fn aside(line: &LineString, by: f64) -> LineString {
+    let coords =
+        crate::mot_adapt::moved_aside(&line_coords(&MultiLineString::new(vec![line.clone()])), by);
+    LineString::from(
+        coords
+            .iter()
+            .map(|c| GeoCoord { x: c.x, y: c.y })
+            .collect::<Vec<_>>(),
+    )
+}
+
 /// Cuts the lines which the map hides under an area and the standard would draw
 /// over it, where the area lies over them (see the module's documentation).
-/// `fills` is what [`cut_hidden`] found each symbol to fill. Returns what each
-/// area (by index in `map.objects`) grows by: the footprints of the pieces taken
-/// away under it.
+/// `fills` is what [`cut_hidden`] found each symbol to fill, `covers` each area
+/// symbol that covers what the map draws under it and `bottoms` the bottommost
+/// colour each symbol paints. Returns what each area (by index in
+/// `map.objects`) grows by: the footprints of the pieces taken away under it.
 fn cut_lines_under_areas(
     map: &Map,
     table: &SymbolTable,
     fills: &[Option<(Order, bool)>],
+    covers: &[Option<i32>],
+    bottoms: &[Option<Order>],
     cuts: &mut Cuts,
 ) -> BTreeMap<usize, Vec<MultiPolygon>> {
     // For each line symbol, the area symbols that hide it in the map and not in
@@ -863,6 +940,63 @@ fn cut_lines_under_areas(
     }
     // What is added to an area: the pieces of lines taken away under it.
     let mut added: BTreeMap<usize, Vec<MultiPolygon>> = BTreeMap::new();
+    // For each line symbol, what a line of it is stored as beside an area with
+    // its own outline: the standard's plain area of its infill and the line
+    // edging that area, with half the width of the infill and of the edge.
+    let beside_of: Vec<Option<(u16, u16, f64, f64)>> = map
+        .symbols
+        .iter()
+        .map(|symbol| {
+            let entry = entry_of(symbol)?;
+            if entry.kind != SymbolKind::Line || !entry.body || !entry.edged {
+                return None;
+            }
+            let area = table.closest_plain_area(entry.body_rgb?)?;
+            let edge = table.edge_of(area)?;
+            Some((area, edge, entry.width / 2.0, table.get(edge)?.width / 2.0))
+        })
+        .collect();
+    // For each area symbol with its own outline in the standard, how far into an
+    // area of it the outline reaches: half its width.
+    let inner: Vec<f64> = map
+        .symbols
+        .iter()
+        .map(|symbol| {
+            entry_of(symbol)
+                .filter(|e| e.outlined)
+                .map_or(0.0, |e| e.width / 2.0)
+        })
+        .collect();
+    // The areas of an opaque plain fill, which may hide a line's outline in the
+    // map: their symbol, their index and their box.
+    let covering: Vec<(usize, usize, geo::Rect)> = map
+        .objects
+        .iter()
+        .enumerate()
+        .filter_map(|(index, object)| {
+            let (Some(s), ObjectKind::Path(_)) = (object.symbol_index, &object.kind) else {
+                return None;
+            };
+            covers[s]?;
+            Some((s, index, coords_box(&object.coords)?))
+        })
+        .collect();
+    // The lines of the map, which may hide another line's outline under their
+    // middle: their symbol, their index and their box.
+    let lined: Vec<(usize, usize, geo::Rect)> = map
+        .objects
+        .iter()
+        .enumerate()
+        .filter_map(|(index, object)| {
+            let (Some(s), ObjectKind::Path(_)) = (object.symbol_index, &object.kind) else {
+                return None;
+            };
+            let symbol = &map.symbols[s];
+            (symbol.is_visible() && SymbolKind::of(symbol, map) == SymbolKind::Line)
+                .then_some(())?;
+            Some((s, index, coords_box(&object.coords)?))
+        })
+        .collect();
 
     let mut cut_by: BTreeMap<usize, (usize, BTreeSet<usize>)> = BTreeMap::new();
     for (index, object) in map.objects.iter().enumerate() {
@@ -897,14 +1031,51 @@ fn cut_lines_under_areas(
         let Some(rect) = lines.bounding_rect() else {
             continue;
         };
+        let beside = beside_of[l];
+        // Beside an area with its own outline, the line's infill shows over it
+        // as far as it reaches past the outline: areas that far away count.
+        let reach = beside.map_or(0.0, |(_, _, body, _)| body);
+        let reached = geo::Rect::new(
+            GeoCoord {
+                x: rect.min().x - reach,
+                y: rect.min().y - reach,
+            },
+            GeoCoord {
+                x: rect.max().x + reach,
+                y: rect.max().y + reach,
+            },
+        );
         let hits: Vec<&(usize, usize, geo::Rect, MultiPolygon)> = areas
             .iter()
-            .filter(|(a, _, r, _)| by.contains(a) && overlap(r, &rect))
+            .filter(|(a, _, r, _)| by.contains(a) && overlap(r, &reached))
             .collect();
         if hits.is_empty() {
             continue;
         }
         let cover = unary_union(hits.iter().map(|(_, _, _, s)| s));
+        let (outlined, plain): (Vec<_>, Vec<_>) = hits
+            .iter()
+            .copied()
+            .partition(|(a, _, _, _)| fills[*a].as_ref().is_some_and(|(_, outlined)| *outlined));
+        // The areas with their own outline, each grown by as far as the line's
+        // infill shows past its outline: where the line's middle is in them, the
+        // line is taken away and stored beside the area.
+        let along = beside
+            .filter(|_| !outlined.is_empty())
+            .map(|(_, _, body, _)| {
+                let grown: Vec<MultiPolygon> = outlined
+                    .iter()
+                    .map(|(a, _, _, s)| {
+                        let by = body - inner[*a];
+                        if by > 0.0 {
+                            s.buffer(by)
+                        } else {
+                            s.clone()
+                        }
+                    })
+                    .collect();
+                unary_union(grown.iter())
+            });
         let length = |m: &MultiLineString| -> f64 {
             m.0.iter()
                 .flat_map(|l| l.lines())
@@ -912,13 +1083,22 @@ fn cut_lines_under_areas(
                 .sum()
         };
         let before = length(&lines);
-        let rest = joined(cover.clip(&lines, true));
+        let rest = match &along {
+            Some(along) => joined(cover.union(along).clip(&lines, true)),
+            None => joined(cover.clip(&lines, true)),
+        };
         if (before - length(&rest)).abs() <= before * 1e-9 + 1e-9 {
             continue;
         }
         cuts.coords.insert(index, line_coords(&rest));
+        // What the areas without an outline of their own hide: all of them where
+        // the line is not stored beside one.
+        let plain_cover = match &along {
+            Some(_) => unary_union(plain.iter().map(|(_, _, _, s)| s)),
+            None => cover.clone(),
+        };
         if half > 0.0 {
-            let taken = joined(cover.clip(&lines, false));
+            let taken = joined(plain_cover.clip(&lines, false));
             let style = BufferStyle::new(half).line_cap(LineCap::Butt);
             let pieces: Vec<MultiPolygon> = taken
                 .0
@@ -937,6 +1117,88 @@ fn cut_lines_under_areas(
                 });
             if let Some((_, area, _, _)) = into {
                 added.entry(*area).or_default().push(footprint);
+            }
+        }
+        if let (Some(along), Some((area, edge, body, edge_half))) = (&along, beside) {
+            let pieces = joined(along.difference(&plain_cover).clip(&lines, false));
+            let outlined_shape = unary_union(outlined.iter().map(|(_, _, _, s)| s));
+            // The infill of the pieces, out of the areas.
+            let style = BufferStyle::new(body).line_cap(LineCap::Butt);
+            let footprints: Vec<MultiPolygon> = pieces
+                .0
+                .iter()
+                .map(|p| p.buffer_with_style(style.clone()))
+                .collect();
+            let shape = unary_union(footprints.iter()).difference(&outlined_shape);
+            // Their sides, where the line's outline was: off the areas and their
+            // outlines, which the edge may overlap, black on black, but not stop
+            // short of.
+            let sides = MultiLineString::new(
+                pieces
+                    .0
+                    .iter()
+                    .flat_map(|p| [-1.0, 1.0].map(|s| aside(p, s * (body + edge_half))))
+                    .collect(),
+            );
+            let off: Vec<MultiPolygon> = outlined
+                .iter()
+                .map(|(a, _, _, s)| {
+                    if inner[*a] > 0.0 {
+                        s.buffer(inner[*a])
+                    } else {
+                        s.clone()
+                    }
+                })
+                .collect();
+            let mut sides = joined(unary_union(off.iter()).clip(&sides, true));
+            // Nor where the map hides the line's outline under an area over it.
+            if let (Some(border), Some(box_)) = (bottoms[l].as_ref(), sides.bounding_rect()) {
+                let over: Vec<MultiPolygon> = covering
+                    .iter()
+                    .filter(|(s, i, r)| {
+                        *i != index
+                            && covers[*s].is_some_and(|fill| fill < border.own)
+                            && overlap(r, &box_)
+                    })
+                    .map(|(_, i, _)| area_shape(&map.objects[*i].coords))
+                    .collect();
+                let mut over = over;
+                // And under the middle of a line over it: another path's infill
+                // where the two meet.
+                for (s, i, r) in &lined {
+                    let half = drawn_above(&map.symbols[*s], map, border.own);
+                    if *i == index || half <= 0.0 || !overlap(r, &box_) {
+                        continue;
+                    }
+                    let style = BufferStyle::new(half).line_cap(LineCap::Butt);
+                    for part in flatten(&map.objects[*i].coords) {
+                        if part.points.len() < 2 {
+                            continue;
+                        }
+                        let line = LineString::from(
+                            part.points
+                                .iter()
+                                .map(|p| GeoCoord { x: p.x, y: p.y })
+                                .collect::<Vec<_>>(),
+                        );
+                        over.push(line.buffer_with_style(style.clone()));
+                    }
+                }
+                if !over.is_empty() {
+                    sides = joined(unary_union(over.iter()).clip(&sides, true));
+                }
+            }
+            sides
+                .0
+                .retain(|side| length(&MultiLineString::new(vec![side.clone()])) >= SHORTEST_EDGE);
+            if shape.unsigned_area() > 1e-6 || !sides.0.is_empty() {
+                cuts.beside.push(Beside {
+                    object: index,
+                    area,
+                    edge,
+                    shape,
+                    sides,
+                });
             }
         }
         let entry = cut_by.entry(l).or_default();
@@ -1958,5 +2220,123 @@ mod tests {
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
         let grown = area_of(&cuts.coords[&0]);
         assert!(grown > 384.0 && grown < 384.5, "{grown}");
+    }
+
+    /// A building (521, outlined) drawn over a path (505.1) along its top edge,
+    /// the path's middle `off` mm out of it, 20 mm long: and, where given, an
+    /// area (`cover`) drawn over both.
+    fn along_a_building(off: f64, cover: Option<&[(f64, f64)]>) -> Map {
+        let building = square(0.0, 0.0, 10.0);
+        let path = [(-5.0, -off), (15.0, -off)];
+        let mut symbols = vec![("521", "outlined", "mid"), ("505.1", "line", "bottom")];
+        let mut objects: Vec<(usize, &[(f64, f64)])> = vec![(0, &building), (1, &path)];
+        if let Some(cover) = cover {
+            symbols.push(("501.5", "area", "top"));
+            objects.push((2, cover));
+        }
+        map(&symbols, &objects)
+    }
+
+    /// Half the width ISSprOM draws 505.1's infill, and how far into a building
+    /// its outline reaches.
+    fn body_and_inner(table: &SymbolTable) -> (f64, f64) {
+        let width = |code| table.get(table.id_of(code).unwrap()).unwrap().width / 2.0;
+        (width("505.1"), width("521"))
+    }
+
+    #[test]
+    fn a_path_along_a_building_showing_past_its_outline_is_stored_beside_it() {
+        // Its middle 0.1 mm out of the building, its infill 0.175 mm wide each
+        // side: it would show over the building past the outline's 0.07 mm.
+        let table = SymbolTable::issprom();
+        let (body, inner) = body_and_inner(&table);
+        let off = 0.1;
+        assert!(off < body - inner);
+        let m = along_a_building(off, None);
+        let cuts = cut_hidden(&m, &table);
+        // Taken away where its middle is within the reach of the building (its
+        // corners grown round, by arcs of a few segments).
+        let along = (body - inner).powi(2) - off * off;
+        let stretch = 10.0 + 2.0 * along.sqrt();
+        let left = line_length(&cuts.coords[&1]);
+        assert!((left - (20.0 - stretch)).abs() < 0.01, "{left}");
+        assert_eq!(cuts.beside.len(), 1);
+        let beside = &cuts.beside[0];
+        assert_eq!(beside.object, 1);
+        assert_eq!(table.get(beside.area).unwrap().code, "501.5");
+        assert_eq!(table.get(beside.edge).unwrap().code, "501.1");
+        // Its infill out of the building: from the building's edge to `body`
+        // past its middle.
+        let area = beside.shape.unsigned_area();
+        let expected = stretch * (body + off);
+        assert!((area - expected).abs() < 0.01, "{area} {expected}");
+        // One side, the outer one, along the stretch: the inner one is in the
+        // building.
+        let edge = table.get(beside.edge).unwrap().width / 2.0;
+        assert_eq!(beside.sides.0.len(), 1, "{:?}", beside.sides);
+        let side = &beside.sides.0[0];
+        assert!(
+            side.points()
+                .all(|p| (p.y() - (-off - body - edge)).abs() < 1e-6),
+            "{side:?}"
+        );
+        let length: f64 = side
+            .lines()
+            .map(|l| (l.end.x - l.start.x).hypot(l.end.y - l.start.y))
+            .sum();
+        assert!((length - stretch).abs() < 0.01, "{length}");
+        // Stored as a paved area and its edge, with a warning saying so.
+        let adapted = crate::mot_adapt::adapt(&m, &table);
+        let codes: Vec<&str> = adapted
+            .extras
+            .iter()
+            .map(|(_, id)| table.get(*id).unwrap().code.as_str())
+            .collect();
+        // First: the test map's line has no outline, so the rest of it is made
+        // an area too (mot_adapt's "made an area").
+        assert_eq!(codes[..2], ["501.5", "501.1"]);
+        assert!(
+            adapted
+                .warnings
+                .iter()
+                .any(|w| w.contains("edged by 501.1")),
+            "{:?}",
+            adapted.warnings
+        );
+    }
+
+    #[test]
+    fn a_path_whose_infill_stops_under_a_buildings_outline_is_left_whole() {
+        // Its infill reaches into the building no further than the outline
+        // does: nothing of it shows over the building.
+        let table = SymbolTable::issprom();
+        let (body, inner) = body_and_inner(&table);
+        let m = along_a_building(body - inner + 0.01, None);
+        let cuts = cut_hidden(&m, &table);
+        assert!(cuts.coords.is_empty());
+        assert!(cuts.beside.is_empty());
+    }
+
+    #[test]
+    fn a_path_beside_a_building_is_not_edged_where_the_map_hides_its_outline() {
+        // A paved area over the outer side of the path (and not its middle):
+        // the map shows no outline there, so the paved area put beside the
+        // building gets no edge either.
+        let cover = [
+            (-5.0, -0.2),
+            (15.0, -0.2),
+            (15.0, -2.0),
+            (-5.0, -2.0),
+            (-5.0, -0.2),
+        ];
+        let m = along_a_building(0.1, Some(&cover));
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        assert_eq!(cuts.beside.len(), 1);
+        assert!(cuts.beside[0].shape.unsigned_area() > 1.0);
+        assert!(
+            cuts.beside[0].sides.0.is_empty(),
+            "{:?}",
+            cuts.beside[0].sides
+        );
     }
 }
