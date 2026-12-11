@@ -2093,13 +2093,28 @@ outlines enclosing fewer than `--min-area` (64) of its pixels are left out. For 
 
 - `<key>.json`: its size, the run, and the mask (`{"base": "none", "ops": [{"op": "add" | "cut",
   "pts": [[x, y], ...]}]}`, in pixels of the picture read, outermost outlines first);
-- `<key>_mask.png`: the mask those shapes draw;
-- `<key>_overlay.png`: the picture, red where there is no terrain;
+- `overlays/<key>.png`: the picture, red where there is no terrain, for one map in
+  `--overlay-every` (1: every map; 0: none);
 
-and `proposals.json`, listing them all.
+plus `proposals.json`, listing them all, and `manifest.json`: the reading (run, weights, long
+side, tolerance, min area), the run's `evaluation.json`, when it started and finished, and the
+pictures that could not be read. The mask the shapes draw is not written; it can always be drawn
+again from `<key>.json`.
 
-Exit codes: 0 success, 1 usage error, 2 the run, a picture or a dataset could not be read, or
-what was found could not be written.
+A reading can be stopped and started again into the same folder: a map whose `<key>.json` is
+there is skipped (each file is written to a `.tmp` and renamed, so it is whole or missing). A
+folder whose `manifest.json` names another reading, or holding proposals with no manifest, is
+refused. A picture that cannot be read is listed and the others are read on; it is tried again
+the next time.
+
+```bash
+# every map of OrMaI's maps-v1, no overlays but one in 500 to look at, resumable
+mauro net terrain image-to-mask trainings/<run> terrain-masks-v1 dataset/maps-v1/images --overlay-every 500
+```
+
+Exit codes: 0 success, 1 usage error (also a folder holding another reading), 2 the run or a
+dataset could not be read, or what was found could not be written, 3 the rest read but some
+pictures could not be (listed in `manifest.json`).
 
 ## Using it as a library
 

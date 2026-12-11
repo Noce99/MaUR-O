@@ -1,6 +1,6 @@
 //! `mauro net terrain image-to-mask`'s screen: a terrain run, the pictures to
 //! read with it (files, a dataset folder, or a folder of pictures), and where
-//! the proposals for OrMaI go.
+//! the proposals for OrMaI go, and of how many maps an overlay is drawn.
 
 use crate::tui::form::{Field, Form, Tool, CHOICE_NOTE};
 use crate::tui::gpu::{Probe, Snapshot};
@@ -14,6 +14,7 @@ const GPU: usize = 4;
 const WEIGHTS: usize = 5;
 const TOLERANCE: usize = 6;
 const MIN_AREA: usize = 7;
+const OVERLAY_EVERY: usize = 8;
 
 /// What the split field offers: every map of a dataset folder, or one split's.
 const SPLITS: [&str; 4] = ["all", "train", "val", "test"];
@@ -42,6 +43,9 @@ impl NetTerrainImageToMask {
                 Field::text("Weights").arg("weights"),
                 Field::text("Tolerance").arg("tolerance").unit("px"),
                 Field::text("Min area").arg("min_area").unit("px"),
+                Field::text("Overlay every")
+                    .arg("overlay_every")
+                    .unit("maps"),
             ],
         );
         let default_gpu = form.default(GPU).unwrap_or("0").to_string();
@@ -122,6 +126,7 @@ impl Tool for NetTerrainImageToMask {
         form.push_option(&mut args, WEIGHTS, "--weights");
         form.push_option(&mut args, TOLERANCE, "--tolerance");
         form.push_option(&mut args, MIN_AREA, "--min-area");
+        form.push_option(&mut args, OVERLAY_EVERY, "--overlay-every");
         Ok(args)
     }
 }
@@ -155,9 +160,17 @@ mod tests {
         );
         press(&mut screen.form, SPLIT, KeyCode::Right);
         type_into(&mut screen.form, MIN_AREA, "100");
+        type_into(&mut screen.form, OVERLAY_EVERY, "0");
         assert_eq!(
             command(&screen).unwrap()[7..],
-            ["--split", "train", "--min-area", "100"]
+            [
+                "--split",
+                "train",
+                "--min-area",
+                "100",
+                "--overlay-every",
+                "0"
+            ]
         );
     }
 }

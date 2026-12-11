@@ -162,6 +162,7 @@ seed = 0
 weights = "best.bpk"
 tolerance = 1.0
 min_area = 64.0
+overlay_every = 1
 gpu = 1
 
 [net.overprint.train]
