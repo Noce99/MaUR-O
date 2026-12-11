@@ -162,6 +162,7 @@ pub mod mot_cut;
 pub mod mot_history;
 pub mod mot_land;
 pub mod mot_lattice;
+pub mod mot_patterns;
 pub mod mot_render;
 pub mod mot_symbols;
 pub mod naming;

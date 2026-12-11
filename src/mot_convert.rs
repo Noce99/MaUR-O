@@ -35,7 +35,7 @@ use crate::mot::{
     ground_angle, Grid, Node, Pattern, Shape, Text, Tile, TileId, TileObject, COVERAGE_SYMBOL,
     WORLD_HALF,
 };
-use crate::mot_adapt::{adapt, Adapted};
+use crate::mot_adapt::Adapted;
 use crate::mot_clip::{self as clip, clip_line, clip_ring, flatten, simplify, Rect, Vertex};
 use crate::mot_lattice::{from_grid, grid_turn, keeps_its_map, nearest_origin};
 use crate::mot_symbols::{Match, SymbolTable, ZoomRule};
@@ -463,7 +463,7 @@ fn work_hidden<'a>(map: &'a Map, table: &SymbolTable) -> std::borrow::Cow<'a, Ma
 /// ([`crate::mot_land::fill_forest`]); none of either where `options` says no
 /// land ([`Options::land`]).
 fn adapt_with_land(map: &Map, table: &SymbolTable, options: &Options) -> (Adapted, MultiPolygon) {
-    let mut adapted = adapt(map, table);
+    let mut adapted = crate::mot_adapt::adapt_with(map, table, options.own_patterns);
     if !options.land {
         return (adapted, MultiPolygon::new(vec![]));
     }
@@ -596,6 +596,13 @@ fn convert_cut(
         Some(read_xml_map_str(table.reference())?.0)
     } else {
         None
+    };
+    // mm of the set's paper to mm of the map's: the same ground.
+    let to_map = match (&template, map.scale_denominator) {
+        (Some(t), m) if t.scale_denominator > 0 && m > 0 => {
+            f64::from(t.scale_denominator) / f64::from(m)
+        }
+        _ => 1.0,
     };
     let mut remapped_symbols = vec![0usize; map.symbols.len()];
     let mut dropped_symbols = vec![0usize; map.symbols.len()];
@@ -740,11 +747,24 @@ fn convert_cut(
                 } else {
                     Point::new(0.0, 0.0)
                 };
+                let stored = if turned { p.pattern_rotation } else { 0.0 };
+                // Where the standard's pattern turned and moved is the map's
+                // ([`crate::mot_patterns`]), laid out so.
+                let fit = adapted
+                    .pattern_fits
+                    .get(&index)
+                    .filter(|_| own && !own_lattice && made.is_none());
+                let (stored, origin) = match fit {
+                    Some(fit) => fit.apply(stored, origin),
+                    None => (stored, origin),
+                };
                 // The lattice the tiles draw it on is that of the set's symbol,
                 // which they lay out turned as the object is: its periods are
                 // what the origin moves by from tile to tile, so that every tile
                 // of the object draws one lattice. The north lines keep their
-                // map's.
+                // map's. The set's periods on the map's paper: at the set's
+                // scale, a map at another (1:15000 in ISOM's 1:10000) has them
+                // shorter or longer on its paper.
                 let drawn: Vec<FillPattern> = match &template {
                     Some(template) if !own_lattice => table
                         .get(id_in_table)
@@ -761,6 +781,11 @@ fn convert_cut(
                                 .into_iter()
                                 .map(|p| FillPattern {
                                     rotatable: true,
+                                    line_spacing: p.line_spacing * to_map,
+                                    line_offset: p.line_offset * to_map,
+                                    offset_along_line: p.offset_along_line * to_map,
+                                    point_distance: p.point_distance * to_map,
+                                    line_width: p.line_width * to_map,
                                     ..p.clone()
                                 })
                                 .collect()
@@ -778,7 +803,6 @@ fn convert_cut(
                     lo = Point::new(lo.x.min(c.x), lo.y.min(c.y));
                     hi = Point::new(hi.x.max(c.x), hi.y.max(c.y));
                 }
-                let stored = if turned { p.pattern_rotation } else { 0.0 };
                 Some(((lo, hi), patterns, drawn, origin, stored))
             }
             _ => None,
@@ -1665,7 +1689,7 @@ mod tests {
         let table = SymbolTable::isom();
         // The forest made, and its area in mm².
         let filled = |map: &Map| {
-            let mut adapted = adapt(map, &table);
+            let mut adapted = crate::mot_adapt::adapt(map, &table);
             let made = crate::mot_land::fill_forest(map, &table, &mut adapted);
             let area: f64 = adapted
                 .extras
@@ -2986,10 +3010,30 @@ mod tests {
     /// not, and is laid out from the paper's origin, square to the paper.
     #[test]
     fn an_area_keeps_its_maps_pattern_where_asked() {
+        keeps_its_maps_pattern(10000);
+    }
+
+    /// The same of a map at 1:15000, whose patterns are ISOM's (at 1:10000)
+    /// two thirds the size on its paper: the origin moves by whole periods of
+    /// the set's lattice on the ground, not on the map's paper.
+    #[test]
+    fn an_area_of_a_map_at_another_scale_keeps_its_maps_pattern() {
+        keeps_its_maps_pattern(15000);
+    }
+
+    fn keeps_its_maps_pattern(scale: i32) {
         let mut map = empty_map();
         if let Some(g) = map.georeferencing.as_mut() {
             g.grivation = 3.0;
             g.grivation_specified = true;
+            g.scale = scale;
+        }
+        map.scale_denominator = scale;
+        let f = 10000.0 / f64::from(scale);
+        for s in 0..map.symbols.len() {
+            if matches!(map.symbols[s], Symbol::Area(_)) {
+                crate::mot_patterns::scale_patterns(&mut map, s, f);
+            }
         }
         // 300 mm, 3 km at 1:10000: across tiles of zoom 14, some 1.7 km.
         let square = |x: f64, y: f64| {

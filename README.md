@@ -852,7 +852,17 @@ its north or turned as the mapper turned it), so that areas of one symbol from
 two maps side by side continue into each other. `--own-patterns` keeps each
 area's pattern where its map lays it out instead (from the object's pattern
 origin, turned as Mapper draws it), dot for dot as in the map, for an archive
-whose maps are edited with each area's pattern placed by hand.
+whose maps are edited with each area's pattern placed by hand. The tiles draw the
+standard's pattern, which is the map's only where the two are one pattern: where
+the standard's turned or moved is the map's (an offset along its lines) it is laid
+out so; where nothing makes it the map's (an older set's boulder field, nine
+triangles of other shapes on another lattice), an area of randomly placed
+triangles or dots (113, 114, 208, 209, 210-212) is stored as the elements its map
+draws, each the standard's single triangle (208.1, or 208.2 where larger) or dot
+(113.1, 210.1) where it is and turned as it is, and the area is not stored; any
+other is drawn with the standard's pattern, and a warning says so. ISSprOM's
+single dots are not standard (113.1.90, 210.1.90), so its broken and stony ground
+stay areas.
 
 | Exit code | Meaning |
 | --- | --- |

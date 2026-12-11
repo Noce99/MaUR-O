@@ -254,6 +254,14 @@ projected reference point at an easting of 0). `tiles build` moves it by whole
 periods of the set's patterns to near each tile, within the object's box, so it
 lays out the same lines and dots; drawn from that far, the slightest difference of
 scale between two tiles (each is drawn at its own latitude's) would move every dot.
+The periods are the set's on the map's paper: a map at another scale than the
+set's (1:15000 in ISOM's 1:10000) has them shorter or longer there.
+
+What is drawn is the set's pattern, from the map's origin. Where the map's own is
+the set's turned or moved, `tiles build` stores the origin and rotation that lay
+the set's out as the map's (`mot_patterns::PatternFit`); where nothing does, an
+area of randomly placed triangles or dots is stored as the set's single triangle
+or dot for each element its map draws, not as an area (see the README).
 The rotation is then the map's turn on the earth plus, for a pattern Mapper turns
 with the object, the object's own: a renderer lays the pattern out from the origin
 at that rotation, since square to a tile's paper (as Mapper draws a pattern that

@@ -230,6 +230,9 @@ pub struct Renderer<'m> {
     seal_object: bool,
     /// Set while an area's plain fill is added, to mark its renderable sealed.
     sealing: bool,
+    /// Where the elements of point patterns are collected instead of drawn
+    /// ([`pattern_elements`]); line patterns are then left out.
+    capture: Option<Vec<PatternElement>>,
 }
 
 impl<'m> Renderer<'m> {
@@ -276,7 +279,16 @@ impl<'m> Renderer<'m> {
     }
 
     fn build(map: &'m Map, window: Option<Rect>, for_tiles: bool) -> Renderer<'m> {
-        let mut renderer = Renderer {
+        let mut renderer = Renderer::empty(map, window, for_tiles);
+        for object in &map.objects {
+            renderer.add_object(object);
+        }
+        renderer
+    }
+
+    /// A renderer of `map` which has added none of its objects yet.
+    fn empty(map: &'m Map, window: Option<Rect>, for_tiles: bool) -> Renderer<'m> {
+        Renderer {
             map,
             renderables: Vec::new(),
             clips: Vec::new(),
@@ -288,11 +300,8 @@ impl<'m> Renderer<'m> {
             seal_areas: for_tiles,
             seal_object: false,
             sealing: false,
-        };
-        for object in &map.objects {
-            renderer.add_object(object);
+            capture: None,
         }
-        renderer
     }
 
     /// The bounding box of everything which will be drawn. Null for a map
@@ -316,19 +325,7 @@ impl<'m> Renderer<'m> {
     /// there all the same. (This renderer folds the two together, since a
     /// hidden symbol contributes nothing to an image either way.)
     pub fn object_extent(map: &'m Map, object: &Object) -> Rect {
-        let mut renderer = Renderer {
-            map,
-            renderables: Vec::new(),
-            clips: Vec::new(),
-            extent: Rect::default(),
-            current_clip: None,
-            current_symbol_id: -1,
-            window: None,
-            at_least_one_per_line: false,
-            seal_areas: false,
-            seal_object: false,
-            sealing: false,
-        };
+        let mut renderer = Renderer::empty(map, None, false);
         if let Some(index) = object.symbol_index {
             let symbol = &map.symbols[index];
             renderer.add_symbol(symbol, object, &object.coords);
@@ -707,9 +704,174 @@ impl<'m> Renderer<'m> {
         }
     }
 
+    /// Collects the elements of a point of a fill pattern as
+    /// [`add_point_checked`](Self::add_point_checked) would draw them, each kept
+    /// or left out by the same test of the outline, whatever `mode`: a clipped
+    /// pattern's element (`mode` 0) is kept where its middle is inside, as its
+    /// part inside is drawn.
+    fn capture_point(
+        &mut self,
+        symbol: &PointSymbol,
+        position: Point,
+        rotation: f64,
+        outline: &EvenOdd,
+        mode: i32,
+    ) {
+        let contains = |p: Point| -> bool { outline.contains(p) };
+        let inside = |points: &[Point]| -> bool {
+            match mode {
+                _ if points.is_empty() => false,
+                1 => points.iter().all(|&p| contains(p)),
+                3 => points.iter().any(|&p| contains(p)),
+                _ => {
+                    let sum = points.iter().fold(Point::ZERO, |a, &p| a + p);
+                    contains(sum / points.len() as f64)
+                }
+            }
+        };
+        let around = |center: Point, r: f64| {
+            [
+                Point::new(center.x - r, center.y),
+                Point::new(center.x, center.y - r),
+                Point::new(center.x + r, center.y),
+                Point::new(center.x, center.y + r),
+            ]
+        };
+        let mut found = Vec::new();
+        if is_color(symbol.inner_color) && symbol.inner_radius > 0.0 {
+            let kept = match mode {
+                1 | 3 => inside(&around(position, symbol.inner_radius)),
+                _ => contains(position),
+            };
+            if kept {
+                found.push(PatternElement::Dot {
+                    middle: position,
+                    radius: symbol.inner_radius,
+                    color: symbol.inner_color,
+                });
+            }
+        }
+        if is_color(symbol.outer_color) && symbol.outer_width > 0.0 && contains(position) {
+            found.push(PatternElement::Other { at: position });
+        }
+        let (cos_r, sin_r) = (rotation.cos(), rotation.sin());
+        for element in &symbol.elements {
+            let mut points: Vec<Point> = element
+                .object
+                .coords
+                .iter()
+                .map(|c| {
+                    Point::new(
+                        c.x * cos_r - c.y * sin_r + position.x,
+                        c.y * cos_r + c.x * sin_r + position.y,
+                    )
+                })
+                .collect();
+            if !inside(&points) {
+                continue;
+            }
+            let curved = element
+                .object
+                .coords
+                .iter()
+                .any(|c| c.flags & coord_flag::CURVE_START != 0);
+            match &element.symbol {
+                Symbol::Area(a) if a.patterns.is_empty() && !curved => {
+                    if !is_color(a.color) {
+                        continue;
+                    }
+                    // A polygon closed by its first corner again: once.
+                    if points.len() > 1 && points.first() == points.last() {
+                        points.pop();
+                    }
+                    found.push(PatternElement::Polygon {
+                        corners: points,
+                        color: a.color,
+                    });
+                }
+                Symbol::Point(p)
+                    if p.elements.is_empty()
+                        && !(is_color(p.outer_color) && p.outer_width > 0.0) =>
+                {
+                    if !is_color(p.inner_color) || p.inner_radius <= 0.0 {
+                        continue;
+                    }
+                    found.push(PatternElement::Dot {
+                        middle: points[0],
+                        radius: p.inner_radius,
+                        color: p.inner_color,
+                    });
+                }
+                _ => {
+                    let sum = points.iter().fold(Point::ZERO, |a, &p| a + p);
+                    found.push(PatternElement::Other {
+                        at: sum / points.len() as f64,
+                    });
+                }
+            }
+        }
+        if let Some(capture) = self.capture.as_mut() {
+            capture.extend(found);
+        }
+    }
+
     fn add_text(&mut self, symbol: &TextSymbol, object: &Object, text_object: &TextObject) {
         text::add_text(self, symbol, object, text_object);
     }
+}
+
+/// An element of an area's fill pattern, as Mapper draws it
+/// ([`pattern_elements`]), in mm on the paper.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PatternElement {
+    /// A filled polygon of straight edges (a boulder field's triangle).
+    Polygon {
+        /// Its corners, each once.
+        corners: Vec<Point>,
+        /// The index of its colour.
+        color: i32,
+    },
+    /// A filled dot (stony ground's).
+    Dot {
+        /// Its middle.
+        middle: Point,
+        /// Its radius, in mm.
+        radius: f64,
+        /// The index of its colour.
+        color: i32,
+    },
+    /// Anything else an element draws (a line, a ring, a curved shape).
+    Other {
+        /// Where it is.
+        at: Point,
+    },
+}
+
+impl PatternElement {
+    /// Where the element is: a polygon's corners' mean, a dot's middle.
+    pub fn middle(&self) -> Point {
+        match self {
+            PatternElement::Polygon { corners, .. } => {
+                let sum = corners.iter().fold(Point::ZERO, |a, &p| a + p);
+                sum / corners.len().max(1) as f64
+            }
+            PatternElement::Dot { middle, .. } => *middle,
+            PatternElement::Other { at } => *at,
+        }
+    }
+}
+
+/// The elements of the point patterns of `object`, an area of one of `map`'s
+/// symbols, as Mapper lays them out and draws them: each where the pattern puts
+/// it, turned as it turns it, and only those it draws for the area (by the
+/// pattern's test of the outline, or, where it clips them, those whose middle
+/// is inside). Line patterns are left out; a symbol with none drawn, or an
+/// object of no area, has none.
+pub fn pattern_elements(map: &Map, object: &Object) -> Vec<PatternElement> {
+    let mut renderer = Renderer::empty(map, None, false);
+    renderer.capture = Some(Vec::new());
+    renderer.add_object(object);
+    renderer.capture.take().unwrap_or_default()
 }
 
 /// Returns the section boundaries of a path part.
@@ -1773,6 +1935,9 @@ impl<'m> Renderer<'m> {
         outline: &EvenOdd,
     ) {
         if pattern.pattern_type == fill_pattern_type::LINE {
+            if self.capture.is_some() {
+                return;
+            }
             let mut line = Path::new();
             line.move_to(first);
             line.line_to(second);
@@ -1813,7 +1978,15 @@ impl<'m> Renderer<'m> {
         let mut coord = first + direction * start;
         let mut current = start;
         while current < length {
-            if pattern.no_clipping != 0 {
+            if self.capture.is_some() {
+                self.capture_point(
+                    point_symbol,
+                    coord,
+                    -delta_rotation,
+                    outline,
+                    pattern.no_clipping,
+                );
+            } else if pattern.no_clipping != 0 {
                 self.add_point_checked(
                     point_symbol,
                     coord,
@@ -1841,7 +2014,7 @@ impl<'m> Renderer<'m> {
         // symbols may grow the clip vector, so it is not borrowed from it);
         // only a pattern that tests its elements needs it.
         let outline = match self.clips.get(clip) {
-            Some(path) if pattern.no_clipping != 0 => EvenOdd::new(path),
+            Some(path) if pattern.no_clipping != 0 || self.capture.is_some() => EvenOdd::new(path),
             _ => EvenOdd::default(),
         };
         if pattern.line_spacing <= 0.0 {

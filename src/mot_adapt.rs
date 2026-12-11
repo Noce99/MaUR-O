@@ -53,6 +53,11 @@
 //!   whose colour is closest to the one the map's symbol paints
 //!   ([`SymbolTable::closest_plain_area`]), where one is close. Again from the
 //!   symbols alone.
+//! - **Laid out as drawn, or made points** ([`crate::mot_patterns`], where each
+//!   area keeps its map's pattern): an area whose pattern is not the
+//!   standard's has the standard's laid out turned and shifted where that makes
+//!   it the map's, or else, of randomly placed triangles or dots, each element
+//!   the map draws stored as the standard's single triangle or dot.
 //! - **Outlined apart**: an area symbol of the map which draws its own outline
 //!   (a club's out-of-bounds area, its hatch and its border in one symbol),
 //!   stored as a standard area which does not, its outline being a line of its
@@ -74,6 +79,7 @@ use crate::map::{
 };
 use crate::mot_convert::SymbolNote;
 use crate::mot_cut::{area_coords, cut_hidden, joined, line_coords, Beside};
+use crate::mot_patterns::{as_drawn, PatternFit};
 use crate::mot_symbols::{SymbolKind, SymbolTable};
 
 /// How far, in mm, a symbol's one-sided parts must reach further on one side
@@ -102,6 +108,11 @@ pub struct Adapted {
     /// it in the symbol's one warning, with what the symbol was stored as
     /// ([`Filled::text`]).
     pub filled: BTreeMap<usize, Filled>,
+    /// How the standard's pattern is laid out to be the map's, by index in
+    /// [`Map::symbols`]: for the map's area symbols whose pattern is the
+    /// standard's turned or shifted ([`crate::mot_patterns`]), with
+    /// [`crate::mot_convert::Options::own_patterns`] only.
+    pub pattern_fits: BTreeMap<usize, PatternFit>,
 }
 
 /// The lines of one of the map's symbols filled under: an area put under each,
@@ -133,7 +144,7 @@ impl Filled {
 
 /// Says, as a warning and as a note, that the objects of the map's symbol `s`
 /// (`n` of them) became `became`.
-fn note(adapted: &mut Adapted, text: String, s: usize, became: Vec<u16>, n: usize) {
+pub(crate) fn note(adapted: &mut Adapted, text: String, s: usize, became: Vec<u16>, n: usize) {
     adapted.warnings.push(text.clone());
     adapted.notes.push(SymbolNote {
         text,
@@ -147,6 +158,15 @@ fn note(adapted: &mut Adapted, text: String, s: usize, became: Vec<u16>, n: usiz
 
 /// Adapts `map`'s objects to `table`'s symbols. See the module's documentation.
 pub fn adapt(map: &Map, table: &SymbolTable) -> Adapted {
+    adapt_with(map, table, false)
+}
+
+/// [`adapt`], and where `own_patterns` (each area's pattern laid out as its map
+/// lays it out: [`crate::mot_convert::Options::own_patterns`]), the areas whose
+/// pattern is not the standard's looked at again ([`crate::mot_patterns`]):
+/// the standard's laid out where it is the map's, or the elements the map draws
+/// stored as points.
+pub fn adapt_with(map: &Map, table: &SymbolTable, own_patterns: bool) -> Adapted {
     let cuts = cut_hidden(map, table);
     let mut adapted = Adapted {
         coords: cuts.coords,
@@ -155,6 +175,7 @@ pub fn adapt(map: &Map, table: &SymbolTable) -> Adapted {
         warnings: cuts.warnings,
         notes: Vec::new(),
         filled: BTreeMap::new(),
+        pattern_fits: BTreeMap::new(),
     };
     store_beside(map, table, &cuts.beside, &mut adapted);
     outline_apart(map, table, &cuts.clips, &mut adapted);
@@ -163,6 +184,14 @@ pub fn adapt(map: &Map, table: &SymbolTable) -> Adapted {
     make_areas(map, table, &mut adapted);
     points_to_areas(map, table, &mut adapted);
     fill_under(map, table, &mut adapted);
+    if own_patterns {
+        match crate::xml_reader::read_xml_map_str(table.reference()) {
+            Ok((template, _)) => as_drawn(map, table, &template, &mut adapted),
+            Err(e) => adapted
+                .warnings
+                .push(format!("the set's own symbols could not be read: {e}")),
+        }
+    }
     adapted
 }
 

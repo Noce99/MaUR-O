@@ -259,7 +259,11 @@ cut by lines where the colour orders disagree; an area whose symbol draws its ow
 standard area whose outline is a line of its own (709), given that line along what is left of its
 edge (`outline_of`); lines reversed where the symbols draw on opposite sides, and a line drawing nothing
 along its middle moved aside where the standard's symbols stand elsewhere; a line with
-no outline stored as the area of its footprint where the standard's outlines it; a point the
+no outline stored as the area of its footprint where the standard's outlines it; with own
+patterns, an area whose pattern is not the standard's laid out turned and moved where that makes
+it the map's, or else, of randomly placed triangles or dots, stored as the standard's single
+triangle or dot for each element its map draws (`mot_patterns.rs`, which lays the two out with
+`renderer::pattern_elements` and compares them at several turns); a point the
 standard has as an area only stored as the area's smallest square, overlapping squares as one; an area
 of the closest plain colour under a line whose middle the standard's symbol leaves empty),
 all worked out from the symbols; `mot_convert.rs` places a `Map` on the earth and stores each
