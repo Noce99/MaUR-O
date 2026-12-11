@@ -141,12 +141,12 @@ long_side = 1024
 seed = 0
 
 [net.terrain.train]
-dataset = "dataset/mask-v1"
+dataset = "dataset/mask-v2"
 trainings = "trainings"
 gpu = 1
-epochs = 60
+epochs = 25
 samples_per_map = 8
-batch_size = 4
+batch_size = 1
 long_side = 1024
 learning_rate = 0.001
 weight_decay = 0.0001
