@@ -77,6 +77,10 @@ struct Stored<'a> {
     entry: &'a SymbolEntry,
     /// The map's symbol it is drawn with.
     symbol: &'a Symbol,
+    /// Half the width it is drawn, its borders out to their outer edges: the
+    /// standard's, as wide as the map's for a path drawn at its own width
+    /// ([`SymbolTable::drawn_footprint`]).
+    half: f64,
 }
 
 /// The objects `map` stores in `table`'s symbols, adapted as `adapted` says,
@@ -95,14 +99,19 @@ fn stored<'a>(map: &'a Map, table: &'a SymbolTable, adapted: &'a Adapted) -> Vec
     let own = map.objects.iter().enumerate().filter_map(|(i, object)| {
         let s = object.symbol_index?;
         let id = mapped[s]?;
-        Some((object, adapted.coords.get(&i).unwrap_or(&object.coords), id))
+        Some((
+            object,
+            adapted.coords.get(&i).unwrap_or(&object.coords),
+            id,
+            true,
+        ))
     });
     let made = adapted
         .extras
         .iter()
-        .map(|(object, id)| (object, &object.coords, *id));
+        .map(|(object, id)| (object, &object.coords, *id, false));
     own.chain(made)
-        .filter_map(|(object, coords, id)| {
+        .filter_map(|(object, coords, id, own)| {
             if matches!(object.kind, ObjectKind::Text(_)) || coords.is_empty() {
                 return None;
             }
@@ -115,6 +124,12 @@ fn stored<'a>(map: &'a Map, table: &'a SymbolTable, adapted: &'a Adapted) -> Vec
                 coords,
                 entry: table.get(id)?,
                 symbol,
+                // What is made for an object is drawn at its symbol's width.
+                half: if own {
+                    table.drawn_footprint(id, symbol, map)
+                } else {
+                    table.get(id)?.footprint
+                },
             })
         })
         .collect()
@@ -176,7 +191,7 @@ fn reach_of(s: &Stored, drawn: bool, out: &mut Vec<[f64; 2]>) {
         }
         ObjectKind::Path(_) => {
             // The standard's width: what the tiles are drawn with.
-            let half = if drawn { s.entry.footprint } else { 0.0 };
+            let half = if drawn { s.half } else { 0.0 };
             for part in flatten(s.coords) {
                 let p = &thinned(&part.points, THIN_MM);
                 if p.is_empty() {

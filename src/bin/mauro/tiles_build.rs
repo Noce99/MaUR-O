@@ -169,7 +169,9 @@ pub struct Args {
     /// of the maps is, for maps whose codes are their own: a `[standard]`
     /// section, then lines of a code (and a name in quotes, for the symbols of
     /// that code it starts), the codes it may become (the one of the same kind
-    /// and closest in line width is taken), or `-` to leave it out. It comes
+    /// and closest in line width is taken; of those drawn at any width, the
+    /// footpaths, the one whose borders are dashed as the map's and whose brown
+    /// is closest), or `-` to leave it out. It comes
     /// before matching by code, for every map not drawn to the standard itself.
     #[arg(long, value_name = "FILE")]
     symbol_map: Option<PathBuf>,

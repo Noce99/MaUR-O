@@ -224,7 +224,7 @@ rotation (rotatable symbols only), geometry, and the extras a symbol kind needs:
 | Kind | Geometry | Extras |
 | --- | --- | --- |
 | Point | one position | rotation |
-| Line | path | its width, only where its symbol draws each object at a width of its own (a stairway) and this one is not the symbol's |
+| Line | path | its width, only where its symbol draws each object at a width of its own (a stairway, a footpath) and this one is not the symbol's |
 | Area | path with holes | pattern rotation and origin, only where the symbol has a pattern |
 | Text | one or two anchors | text, horizontal/vertical alignment, box size |
 
@@ -234,8 +234,12 @@ generalized manner", 0.4 mm at least. A map's stairways, at whatever widths it h
 them (one of the club's at five), are all one symbol, each stored with the width of
 the line its map drew it with, in micrometres as Mapper measures a line, and drawn
 that wide, its steps as far into its borders as the symbol has them
-(`mot_symbols::at_width`); none where it is the symbol's own, the narrowest. In the
-meta byte, bit 4 says it is there, and it follows the object's other extras.
+(`mot_symbols::at_width`); none where it is the symbol's own, the narrowest. So are
+ISSprOM's footpaths, 0.35 mm at least (505: "minimum width 0.35 mm"), one symbol
+for each brown and border (501.6 and 501.16 paved, 505 and 505.11 unpaved, in the
+brown of light and of heavy traffic), each stored as wide as its map drew it up to
+2.5 mm (a footprint of 10 m), its borders at its edges. In the meta byte, bit 4
+says it is there, and it follows the object's other extras.
 
 An area's pattern is laid out, when a tile is drawn, on the **world's lattice**
 (`mot_lattice`): the UTM grid of the zone, at the symbol set's scale, square to

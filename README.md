@@ -494,11 +494,26 @@ of whatever it does with the map's other objects (adapting, cutting, the land).
 `maps/tools/work_symbols.py` adds them to a set.
 
 Its colours are the IOF's, in their order, but for one: the outline of the
-footpaths and tracks drawn as lines (501.6–501.9, 501.16–501.19, 505.1, 505.2)
-is a black of its own under the paved areas, so a paved area covers it where a
-path runs into or across it, as mappers using OCAD cut it by hand. The paths'
-infill stays above, so where two paths meet each still covers the other's
-outline.
+footpaths and tracks drawn as lines (501.6, 501.16, 505, 505.11, and Mapper's
+footprints of before) is a black of its own under the paved areas, so a paved
+area covers it where a path runs into or across it, as mappers using OCAD cut it
+by hand. The paths' infill stays above, so where two paths meet each still
+covers the other's outline.
+
+The **stairway (532) and the footpaths are drawn as wide as they are**: ISSprOM
+gives them a minimum width only (0.4 mm for a stairway; 0.35 mm, a footprint of
+1.4 m, for 505, whose colour is "the same as for the symbol Paved area (501)"),
+and maps draw them at widths of their own. So each is one symbol whose every
+object has its own width in a world map (`mot_symbols::free_width`,
+`TileObject::width`), not Mapper's footprints: the stairway, and four footpaths,
+one for each brown and border, from 0.35 mm to 2.5 mm (a footprint of 10 m; a
+wider way is a paved area): 501.6 and 501.16, paved in the brown of light and of
+heavy traffic, and 505 (Mapper's 505.1) and 505.11, unpaved (dashed borders) in
+the same two (`mot_symbols::FOOTPATHS`; 505.11, which Mapper's set has not, is
+the set's last symbol). Mapper's other footprints (532.7–532.9, 501.7–501.9,
+501.17–501.19, 505.2) are deprecated: kept for the objects stored with them, and
+a map's symbol of their code becomes the one they are now, as wide as it was
+(`SymbolEntry::replaced_by`).
 
 The features:
 
@@ -511,9 +526,11 @@ The features:
   501.11 for primary and secondary roads) as wide as each street: its
   `width`, or `lanes` at 3.25 m, or what is usual for its kind, plus 1.5 m
   pavements where its `sidewalk` tags say, or on both sides of a street in
-  town where they say nothing; paths and unpaved roads as footprints (`501.6`
-  for a paved footway, `505.x`/506/507); in ISOM, ISOM's road lines (502 to
-  507); stairways (532);
+  town where they say nothing; paths and unpaved roads as Mapper's footprints
+  (`501.6` for a paved footway, 501.7–501.9 and 501.18–501.19 for roads, `505`
+  and 505.2, 506, 507: a Mapper file has no width of its own for each object,
+  and a world map stores each as the footpath it is, as wide); in ISOM, ISOM's
+  road lines (502 to 507); stairways (532);
 - squares, pedestrian areas, parkings and platforms as paved areas;
 - water, watercourses and marshes; woods (405, or by `wood:density`), scrub,
   parks as open land with scattered trees (402) with their lawns as open land,
@@ -769,16 +786,19 @@ Maps whose codes are their own (a club's set, an older edition, ISSOM codes)
 are matched first by a cross-reference table, `--symbol-map`. Each line names
 a code of the maps (and, in quotes, the start of a name, for the symbols of that
 code it fits) and the codes of the standard it may become: of those, the one of
-the same kind (point, line, area) whose line is closest in width, so a road or a
-stairway becomes its footprint; `-` leaves the symbol out. Lines go under a
+the same kind (point, line, area) whose line is closest in width, so a road
+becomes its footprint. A symbol drawn as wide as each object is (the stairway,
+the footpaths) is as close at any width it draws; of several, the one whose
+borders are dashed as the map's are or not, then whose middle is of the closest
+colour, so a club's path is paved or not, of light or heavy traffic, as its map
+draws it. `-` leaves the symbol out. Lines go under a
 `[ISSprOM 2019-2]` or `[ISOM 2017-2]` section, and a map that says it is drawn
 to that standard is matched by its codes only:
 
 ```text
 [ISSprOM 2019-2]
 501.2               512.3                   # Mapper 2019's multilevel stripes
-501.0.5 "Traffico"  501.16 501.17 501.18 501.19
-501.0.5             501.6 501.7 501.8 501.9
+501.0.5             501.6 501.16 505 505.11 # a path: by its borders and brown
 602                 -
 ```
 

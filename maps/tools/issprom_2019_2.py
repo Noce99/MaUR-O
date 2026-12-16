@@ -475,6 +475,54 @@ set_desc('532', 'Steps of a stairway shall be represented in a generalized manne
     '1.6 m); each object says how wide it is, and its steps reach its borders as '
     'they do here.')
 
+# Paved paths and roads drawn as lines, and unpaved footpaths or tracks (505), as
+# the stairway: the standard gives 505 a minimum width only (0.35 mm, a footprint
+# of 1.4 m), its colour "the same as for the symbol Paved area (501)", whose browns
+# say how much traffic there is; Mapper's set had footprints of its own (1.4, 2, 3
+# and 4 m), which no map's widths need be. So four symbols, one for each brown and
+# border, each object of which is drawn at its own width, from 0.35 mm to 2.5 mm (a
+# footprint of 10 m; MaUR-O's SymbolEntry::free_width and max_width): 501.6 and
+# 501.16 (paved, light and heavy traffic), 505 (Mapper's 505.1) and 505.11 (unpaved
+# in the heavy traffic's brown, which Mapper's set has not, made at the end below).
+# The other footprints stay for the objects stored with them before, deprecated.
+def unescaped_desc(code):
+    text = re.search(r'<description>(.*?)</description>', o.get(code), re.S).group(1)
+    return text.replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&')
+
+PAVED_DESC = unescaped_desc('501.6') + '\n'
+UNPAVED_DESC = ('An unpaved footpath or rough vehicle track is a way for passing mainly by foot, '
+    'without a smooth, hard surface. The colour shall be the same as for the symbol Paved area '
+    '(501).\nMinimum length (isolated): two black dashes (4 mm - footprint 16 m).\n'
+    'Minimum width: 0.35 mm (IM).\n')
+WIDE_DESC = ('Drawn as wide as it is: this is the narrowest, 0.35 mm (footprint 1.4 m), and the '
+    'widest is 2.5 mm (footprint 10 m); each object says how wide it is. ')
+FAMILY_DESC = ('One of four: paved, light traffic (501.6) or heavy traffic (501.16); unpaved, light '
+    'traffic (505) or heavy traffic (505.11).')
+for code, footprint, what, now in [
+        ('501.7', '2', 'Paved area, light traffic', '501.6'),
+        ('501.8', '3', 'Paved area, light traffic', '501.6'),
+        ('501.9', '4', 'Paved area, light traffic', '501.6'),
+        ('501.17', '2', 'Paved area, heavy traffic', '501.16'),
+        ('501.18', '3', 'Paved area, heavy traffic', '501.16'),
+        ('501.19', '4', 'Paved area, heavy traffic', '501.16'),
+        ('505.2', '2', 'Unpaved footpath or track', '505')]:
+    rename(code, f'{what}, footprint: {footprint} m [DEPRECATED: a path is {now}, as wide as it is]')
+rename('501.6', 'Paved path or road, light traffic')
+set_desc('501.6', PAVED_DESC + 'A paved path or road drawn as a line, in the brown of light '
+    'traffic. ' + WIDE_DESC + FAMILY_DESC)
+rename('501.16', 'Paved path or road, heavy traffic')
+set_desc('501.16', PAVED_DESC + 'A paved path or road drawn as a line, in the brown of heavy '
+    'traffic. ' + WIDE_DESC + FAMILY_DESC)
+recode('505.1', '505', 'Unpaved footpath or track')
+set_desc('505', UNPAVED_DESC + 'In the brown of light traffic. ' + WIDE_DESC + FAMILY_DESC)
+UNPAVED_HEAVY = re.sub(r'code="505" name="[^"]*"',
+    'code="505.11" name="Unpaved footpath or track, heavy traffic"', o.get('505'), count=1)
+UNPAVED_HEAVY = UNPAVED_HEAVY.replace(f'<line_symbol color="{C("Brown 30% for road infill")}"',
+    f'<line_symbol color="{C("Brown 50% for road infill")}"', 1)
+UNPAVED_HEAVY = re.sub(r'<description>.*?</description>',
+    lambda m: desc(UNPAVED_DESC + 'In the brown of heavy traffic. ' + WIDE_DESC + FAMILY_DESC),
+    UNPAVED_HEAVY, count=1, flags=re.S)
+
 # 533 Area with obstacles (new): black 50% dots 0.55, 0.75 apart at 45°;
 # minimum area 65 m² (4.06 mm²).
 dot = f'<symbol type="1" code=""><point_symbol rotatable="false" inner_radius="275" inner_color="{BLACK50}" outer_width="0" outer_color="-1" elements="0"/></symbol>'
@@ -693,6 +741,9 @@ for s in accepted:
     assert int(code.split('.')[-1]) >= 90 and code.count('.') == 2, code
     o.insert_after(last, s)
     last = code
+# 505.11, unpaved in the heavy traffic's brown (see 505 above): the set has it last,
+# after the work symbols and the single dots (id 185, none renumbered).
+o.insert_after(last, UNPAVED_HEAVY)
 
 # The set names itself as the standard it is.
 o.t = re.sub(r'(<symbols count="\d+") id="ISSprOM 2019"', r'\1 id="ISSprOM 2019-2"', o.t)

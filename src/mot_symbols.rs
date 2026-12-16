@@ -241,13 +241,61 @@ pub struct SymbolEntry {
     /// ISSprOM draws "in a generalized manner" and as wide as it is, 0.4 mm at
     /// least, with no widths of its own ([`free_width`]). The symbol draws the
     /// narrowest, [`width`](Self::width); [`SymbolTable::widened_xml`] the others.
+    /// ISSprOM's footpaths too, paved and not ([`FOOTPATHS`]), which it gives a
+    /// minimum width only.
     pub free_width: bool,
+    /// For a symbol drawn at each object's own width, the widest it is drawn at, in
+    /// millimetres: [`FOOTPATH_WIDEST`] for a footpath; `None` for a stairway, as
+    /// wide as it is, and for any other symbol.
+    pub max_width: Option<f64>,
+    /// For a line, whether its borders are dashed (an unpaved footpath's): with
+    /// the colour of its middle, what tells the footpaths apart where a
+    /// [`SymbolMap`] offers them all at any width.
+    pub dashed: bool,
+    /// For a deprecated symbol, the one it is now (`replaced_by`): Mapper's
+    /// footprints of a stairway or of a path are the stairway or the path, drawn
+    /// as wide as they were. A map's symbol of its code becomes that one.
+    pub replaced_by: Option<u16>,
     /// Whether it is a work symbol ([`work`]): what the mappers draw for themselves
     /// while they make the map (a gauge dot, a line to survey the contours by), not
     /// part of it. Its objects are stored, but it is hidden in the set, so never
     /// drawn, and a symbol of a map becomes it only by its code, in a map of the
     /// set's own, or where a [`SymbolMap`] says so.
     pub work: bool,
+}
+
+impl SymbolEntry {
+    /// The width an object drawn `width` µm wide is stored at, in µm
+    /// ([`TileObject::width`](crate::mot::TileObject::width)): for a symbol drawn at
+    /// each object's own width, `width`, no narrower than its own and no wider than
+    /// its [`max_width`](Self::max_width), 0 where that is its own; 0 for any other.
+    pub fn stored_width(&self, width: u32) -> u32 {
+        if !self.free_width {
+            return 0;
+        }
+        let own = micrometres(self.width);
+        let mut width = width.max(own);
+        if let Some(max) = self.max_width {
+            width = width.min(micrometres(max));
+        }
+        if width == own {
+            0
+        } else {
+            width
+        }
+    }
+
+    /// How far, in mm, a line `width` mm wide is from the widths it draws: from its
+    /// own, or for a symbol drawn at each object's own width from the nearest
+    /// between its own and its [`max_width`](Self::max_width) (none for a width
+    /// between).
+    fn off_width(&self, width: f64) -> f64 {
+        if !self.free_width {
+            return (self.width - width).abs();
+        }
+        let max = self.max_width.unwrap_or(f64::INFINITY);
+        (self.width - width).max(width - max).max(0.0)
+    }
 }
 
 /// Whether a code is one of the symbols a set ships beside the standard's,
@@ -281,8 +329,48 @@ pub fn deprecated(name: &str) -> bool {
 /// draw their stairways as wide as they are, at as many widths as they like (one of
 /// the club's at five); Mapper's set had four footprints of its own, 532.6 to 532.9,
 /// which no map's widths need be.
+///
+/// And ISSprOM's footpaths ([`FOOTPATHS`]): 505 has a minimum width only (0.35 mm)
+/// and "the same colour as for the symbol Paved area (501)", whose browns say how
+/// much traffic there is, and maps draw their paths and roads as wide as they are;
+/// Mapper's set had footprints of its own (1.4, 2, 3 and 4 m), 501.6 to 501.9,
+/// 501.16 to 501.19, 505.1 and 505.2, which no map's widths need be.
 fn free_width(which: Standard, code: &str) -> bool {
-    which == Standard::Issprom && (code == "532" || code.starts_with("532."))
+    which == Standard::Issprom
+        && (code == "532" || code.starts_with("532.") || FOOTPATHS.contains(&code))
+}
+
+/// ISSprOM's footpaths, each drawn at each object's own width from 0.35 mm to
+/// [`FOOTPATH_WIDEST`] ([`SymbolEntry::free_width`]), one for each brown and
+/// border: paved in the brown of light traffic and of heavy traffic, then unpaved
+/// (dashed borders) in the same two. An editor offers them as one, the brown and
+/// the border to choose.
+pub const FOOTPATHS: [&str; 4] = ["501.6", "501.16", "505", "505.11"];
+
+/// The widest a footpath ([`FOOTPATHS`]) is drawn, in mm: a footprint of 10 m at
+/// the set's 1:4000. A wider way is a paved area (501).
+pub const FOOTPATH_WIDEST: f64 = 2.5;
+
+/// [`SymbolEntry::max_width`] of the symbol `code` of the standard `which`.
+fn max_width(which: Standard, code: &str) -> Option<f64> {
+    (which == Standard::Issprom && FOOTPATHS.contains(&code)).then_some(FOOTPATH_WIDEST)
+}
+
+/// The code of the symbol a deprecated one of the standard `which` is now
+/// ([`SymbolEntry::replaced_by`]): Mapper's footprints of ISSprOM's stairway and
+/// paths, which are the one symbol each, drawn as wide as they are
+/// ([`free_width`]).
+fn replaced_by(which: Standard, code: &str) -> Option<&'static str> {
+    if which != Standard::Issprom {
+        return None;
+    }
+    Some(match code {
+        "532.7" | "532.8" | "532.9" => "532",
+        "501.7" | "501.8" | "501.9" => "501.6",
+        "501.17" | "501.18" | "501.19" => "501.16",
+        "505.2" => "505",
+        _ => return None,
+    })
 }
 
 /// The `<symbol>` element `xml` (a line symbol, as a Mapper file spells it, `width`
@@ -510,8 +598,8 @@ struct Chosen {
 /// # The symbols of our maps, in ISSprOM 2019-2
 /// [ISSprOM 2019-2]
 /// 501.2                501.2 512.3      # an area becomes 512.3, a line 501.2
-/// 501.0.5 "Traffico"   501.18
-/// 501.0.5              501.6 501.7 501.8 501.9
+/// 501.0.5 "Traffico"   501.16
+/// 501.0.5              501.6 501.16 505 505.11
 /// 602                  -
 /// ```
 ///
@@ -520,7 +608,11 @@ struct Chosen {
 /// becomes, or `-` for a symbol to leave out. Of those codes, the ones that
 /// draw the same [kind](SymbolKind) of thing count, and of them the one whose
 /// widest line is closest in width to the map's symbol's: a road becomes the
-/// footprint it is drawn at. Where none is of the right kind, the symbol is
+/// footprint it is drawn at. A symbol drawn at each object's own width
+/// ([`SymbolEntry::free_width`]) is as close as can be at any width it draws;
+/// of several as close, the one that looks like the map's: its borders dashed
+/// as the map's are or not, then its middle of the closest colour (a path
+/// paved or not, of light traffic or heavy). Where none is of the right kind, the symbol is
 /// matched as if the line were not there. A name says the line is for the
 /// symbols of that code whose name starts with it (ignoring case), and comes
 /// before a line for the code alone. A map drawn to the standard itself, as it
@@ -708,8 +800,20 @@ impl SymbolTable {
                 free_width: kind == SymbolKind::Line
                     && free_width(which, code)
                     && !deprecated(symbol.name()),
+                max_width: if kind == SymbolKind::Line && !deprecated(symbol.name()) {
+                    max_width(which, code)
+                } else {
+                    None
+                },
+                dashed: kind == SymbolKind::Line && crate::mot_adapt::dashed_edge(symbol, &map),
+                replaced_by: None,
                 work: work(symbol.name()),
             });
+        }
+        for entry in &mut entries {
+            entry.replaced_by = replaced_by(which, &entry.code)
+                .filter(|_| entry.deprecated)
+                .and_then(|code| by_code.get(code).copied());
         }
         SymbolTable {
             standard: which.name(),
@@ -887,19 +991,37 @@ impl SymbolTable {
     /// The width an object of `symbol`, one of `map`'s, is stored at once it is
     /// the table's `id` ([`TileObject::width`](crate::mot::TileObject::width)):
     /// for a symbol drawn at each object's own width, the width of the widest
-    /// line `symbol` draws, in micrometres, as narrow as `id` draws at least; 0
-    /// where that is `id`'s own, and for any other symbol.
+    /// line `symbol` draws, in micrometres, as narrow as `id` draws at least and as
+    /// wide as it draws at most ([`SymbolEntry::max_width`]); 0 where that is `id`'s
+    /// own, and for any other symbol.
     pub fn object_width(&self, id: u16, symbol: &Symbol, map: &Map) -> u32 {
-        let Some(entry) = self.get(id).filter(|e| e.free_width) else {
+        let Some(entry) = self.get(id) else {
             return 0;
         };
-        let own = micrometres(entry.width);
-        let width = micrometres(widest_line(symbol, map)).max(own);
-        if width == own {
-            0
-        } else {
-            width
+        entry.stored_width(micrometres(widest_line(symbol, map)))
+    }
+
+    /// How wide, in mm, the table's `id` draws an object of `symbol`, one of `map`'s:
+    /// as wide as its line is in the map for a symbol drawn at each object's own
+    /// width ([`object_width`](Self::object_width)), else its own width.
+    pub fn drawn_width(&self, id: u16, symbol: &Symbol, map: &Map) -> f64 {
+        let Some(entry) = self.get(id) else {
+            return 0.0;
+        };
+        match self.object_width(id, symbol, map) {
+            0 => entry.width,
+            width => f64::from(width) / 1000.0,
         }
+    }
+
+    /// Half the width, in mm, the table's `id` draws an object of `symbol`, one of
+    /// `map`'s, its borders out to their outer edges: [`SymbolEntry::footprint`] at
+    /// the width it is drawn ([`drawn_width`](Self::drawn_width)).
+    pub fn drawn_footprint(&self, id: u16, symbol: &Symbol, map: &Map) -> f64 {
+        let Some(entry) = self.get(id) else {
+            return 0.0;
+        };
+        entry.footprint + (self.drawn_width(id, symbol, map) - entry.width).max(0.0) / 2.0
     }
 
     /// The `<symbol>` element of the table's `id`, as the reference map spells
@@ -1144,11 +1266,15 @@ impl SymbolTable {
         // A symbol the standard only accepts, or a work symbol, by a symbol map's
         // line alone, or by its code in a map of the set's own.
         let standard = |id: u16| self.get(id).is_some_and(|e| !e.accepted && !e.work);
+        // A deprecated symbol another one is now (Mapper's 501.8, a path 3 m wide)
+        // is that one (501.6, as wide as the map draws it).
+        let now = |id: u16| self.get(id).and_then(|e| e.replaced_by).unwrap_or(id);
 
         // Chosen for the map: that or nothing.
         if let Some(c) = self.chosen_for(symbol) {
             return c
                 .target
+                .map(now)
                 .filter(|&id| fits(id))
                 .map(|id| (id, Match::Chosen));
         }
@@ -1157,14 +1283,36 @@ impl SymbolTable {
                 return None;
             }
             let width = widest_line(symbol, map);
+            // The map's look, where several draw a line that wide (the footpaths,
+            // at any width): borders dashed or not, then the colour of the middle.
+            let dashed = crate::mot_adapt::dashed_edge(symbol, map);
+            let body = crate::mot_adapt::body(symbol, map)
+                .and_then(|(color, _, _)| map.color(color))
+                .map(|c| c.rgb);
+            let unlike = |e: &SymbolEntry| -> (bool, f32) {
+                let colour = match (e.body_rgb, body) {
+                    (Some(a), Some(b)) => {
+                        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt()
+                    }
+                    (None, None) => 0.0,
+                    _ => f32::INFINITY,
+                };
+                (e.dashed != dashed, colour)
+            };
             let nearest = rule
                 .targets
                 .iter()
                 .copied()
+                .map(now)
                 .filter(|&id| fits(id))
                 .min_by(|&a, &b| {
-                    let off = |id: u16| (self.entries[usize::from(id)].width - width).abs();
-                    off(a).total_cmp(&off(b))
+                    let (a, b) = (&self.entries[usize::from(a)], &self.entries[usize::from(b)]);
+                    let (off_a, off_b) = (a.off_width(width), b.off_width(width));
+                    if (off_a - off_b).abs() > 1e-9 {
+                        return off_a.total_cmp(&off_b);
+                    }
+                    let (a, b) = (unlike(a), unlike(b));
+                    a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
                 });
             if let Some(id) = nearest {
                 return Some((id, Match::Table));
@@ -1177,6 +1325,7 @@ impl SymbolTable {
         let mut code = symbol.code();
         if let Some(id) = self
             .id_of(code)
+            .map(now)
             .filter(|&id| fits(id) && (standard(id) || own))
         {
             return Some((id, Match::Code));
@@ -1534,8 +1683,9 @@ mod tests {
     const CLUB: &str = "
         # a club's set
         [ISSprOM 2019-2]
-        501.0.5 \"Traffico\"  501.16 501.17 501.18 501.19
-        501.0.5             501.6 501.7 501.8 501.9   # by width
+        501.0.5 \"Traffico\"  501.16
+        501.0.5             501.6 501.16 505 505.11   # by look, at any width
+        501.0.9             501.6 501.7 501.8 501.9   # Mapper's old footprints
         501.2               512.3
         602                 -
         708                 710.1
@@ -1555,19 +1705,67 @@ mod tests {
             .map(|(id, how)| (table.get(id).unwrap().code.clone(), how))
     }
 
+    /// The club's paths (Bololecchio's): a paved one in brown 30% with solid
+    /// borders, "Traffico" in brown 50% with none, an unpaved one in brown 30%
+    /// with dashed borders, and the same in brown 50%; each `width` mm wide.
+    fn club_paths(width: f64) -> Map {
+        let w = (width * 1000.0).round() as i64;
+        let line = |id: usize, name: &str, color: usize, border: &str| {
+            format!(
+                r#"<symbol type="2" id="{id}" code="501.0.5" name="{name}"><line_symbol color="{color}" line_width="{w}" minimum_length="0" join_style="1" cap_style="0" start_offset="0" end_offset="0" segment_length="4000" end_length="0" dash_length="4000" break_length="1000" dashes_in_group="1" in_group_break_length="500" mid_symbols_per_spot="1" mid_symbol_distance="0">{border}</line_symbol></symbol>"#
+            )
+        };
+        let solid = r#"<borders><border color="0" width="100" shift="50"/></borders>"#;
+        let dashed = r#"<borders><border color="0" width="100" shift="50" dashed="true" dash_length="2000" break_length="250"/></borders>"#;
+        let symbols = [
+            line(0, "Paved road, footpath or track, urban", 1, solid),
+            line(1, "Traffico", 2, ""),
+            line(2, "Unpaved, footpath", 1, dashed),
+            line(3, "Unpaved, footpath, heavy", 2, dashed),
+        ];
+        let xml = format!(
+            r#"<map><colors count="3"><color priority="0" name="Nero" c="0" m="0" y="0" k="1" opacity="1"/><color priority="1" name="Marrone 30%" c="0" m="0.168" y="0.3" k="0.054" opacity="1"/><color priority="2" name="Marrone 50%" c="0" m="0.28" y="0.5" k="0.09" opacity="1"/></colors><symbols count="4">{}</symbols><parts count="1" current="0"><part name="default"><objects count="0"></objects></part></parts></map>"#,
+            symbols.concat()
+        );
+        read_xml_map_str(&xml).unwrap().0
+    }
+
+    #[test]
+    fn a_symbol_map_picks_the_footpath_that_looks_like_the_maps() {
+        // All four are as wide as can be at any width from 0.35 to 2.5 mm: the
+        // borders dashed or not, then the brown, say which.
+        let table = club_table();
+        for width in [0.35, 0.45, 0.7, 1.2, 2.5] {
+            let map = club_paths(width);
+            for (symbol, code) in map.symbols.iter().zip(["501.6", "501.16", "505", "505.11"]) {
+                assert_eq!(
+                    code_of(&table, symbol, &map),
+                    Some((code.to_string(), Match::Table)),
+                    "{} at {width}",
+                    symbol.name()
+                );
+            }
+        }
+        // A footprint of Mapper's in a line is the path it is now.
+        let road = line("501.0.9", "Paved road", 0.75);
+        assert_eq!(
+            code_of(&table, &road, &Map::default()),
+            Some(("501.6".to_string(), Match::Table))
+        );
+    }
+
     #[test]
     fn a_symbol_map_picks_the_footprint_closest_in_width() {
-        let table = club_table();
+        // Of symbols drawn at one width, the closest: the boundary of an area not
+        // to enter, the standard's 0.1 mm or the 0.14 mm it accepts.
+        let table = SymbolTable::issprom()
+            .with_symbol_map(&SymbolMap::parse("[ISSprOM 2019-2]\n520.0 520.1 520.1.90\n").unwrap())
+            .unwrap();
         let map = Map::default();
-        for (width, code) in [
-            (0.35, "501.6"),
-            (0.45, "501.7"),
-            (0.7, "501.8"),
-            (1.4, "501.9"),
-        ] {
-            let road = line("501.0.5", "Paved road, urban", width);
+        for (width, code) in [(0.1, "520.1"), (0.15, "520.1.90")] {
+            let boundary = line("520.0", "Boundary", width);
             assert_eq!(
-                code_of(&table, &road, &map),
+                code_of(&table, &boundary, &map),
                 Some((code.to_string(), Match::Table)),
                 "{width}"
             );
@@ -1580,7 +1778,7 @@ mod tests {
         let road = line("501.0.5", "traffico intenso", 0.7);
         assert_eq!(
             code_of(&table, &road, &Map::default()),
-            Some(("501.18".to_string(), Match::Table))
+            Some(("501.16".to_string(), Match::Table))
         );
     }
 
@@ -1798,8 +1996,8 @@ mod tests {
         };
         let paved = fill("501.5").min(fill("501.11"));
         for code in [
-            "501.6", "501.7", "501.8", "501.9", "501.16", "501.17", "501.18", "501.19", "505.1",
-            "505.2",
+            "501.6", "501.7", "501.8", "501.9", "501.16", "501.17", "501.18", "501.19", "505",
+            "505.2", "505.11",
         ] {
             let (infill, left, right) = line(code);
             assert!(infill < paved, "{code}'s infill above the paved areas");
@@ -1829,7 +2027,7 @@ mod tests {
         for code in ["520.1", "520.1.90"] {
             let boundary = line(code);
             assert_eq!(boundary, black, "{code} in Black 100%");
-            for over in ["411.1", "501.6", "501.16", "505.1"] {
+            for over in ["411.1", "501.6", "501.16", "505", "505.11"] {
                 assert!(boundary < line(over), "{over} covers {code}");
             }
         }
@@ -1894,11 +2092,12 @@ mod tests {
         for code in ["532.7", "532.8", "532.9"] {
             let e = table.get(table.id_of(code).unwrap()).unwrap();
             assert!(e.deprecated && !e.free_width, "{code}");
+            assert_eq!(e.replaced_by, Some(stairway), "{code}");
             let theirs = line(code, &e.name, e.width);
             for m in [&map, &own] {
                 assert_eq!(
                     code_of(&table, &theirs, m),
-                    Some(("532".to_string(), Match::Parent)),
+                    Some(("532".to_string(), Match::Code)),
                     "{code}"
                 );
             }
@@ -1920,8 +2119,8 @@ mod tests {
             1400
         );
         // Any other symbol has the width it draws.
-        let road = table.id_of("501.9").unwrap();
-        assert_eq!(table.object_width(road, &line("501.9", "", 1.4), &map), 0);
+        let edge = table.id_of("501.1").unwrap();
+        assert_eq!(table.object_width(edge, &line("501.1", "", 1.4), &map), 0);
         let isom = SymbolTable::isom();
         assert!(!isom.get(isom.id_of("532").unwrap()).unwrap().free_width);
     }
@@ -1949,7 +2148,95 @@ mod tests {
             };
             assert!((l.line_width - 0.65).abs() < 1e-9, "{}", l.line_width);
         }
-        assert!(table.widener(table.id_of("501.9").unwrap()).is_none());
+        assert!(table.widener(table.id_of("501.1").unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_footpath_is_one_symbol_for_each_brown_and_border_drawn_as_wide_as_it_is() {
+        let table = SymbolTable::issprom();
+        let map = Map::default();
+        let own = Map {
+            symbol_set: Some("ISSprOM 2019-2".into()),
+            ..Map::default()
+        };
+        let looks: Vec<(bool, (f32, f32, f32))> = FOOTPATHS
+            .iter()
+            .map(|code| {
+                let e = table.get(table.id_of(code).unwrap()).unwrap();
+                assert!(e.free_width && !e.deprecated && !e.accepted, "{code}");
+                assert_eq!(e.max_width, Some(FOOTPATH_WIDEST), "{code}");
+                assert!((e.width - 0.35).abs() < 1e-9, "{code}: {}", e.width);
+                (e.dashed, e.body_rgb.unwrap())
+            })
+            .collect();
+        // Paved, then unpaved; light traffic, then heavy: two browns, two borders.
+        assert_eq!(
+            looks.iter().map(|l| l.0).collect::<Vec<_>>(),
+            [false, false, true, true]
+        );
+        assert_eq!(looks[0].1, looks[2].1);
+        assert_eq!(looks[1].1, looks[3].1);
+        assert_ne!(looks[0].1, looks[1].1);
+        // As wide as the map draws it, from 0.35 mm to 2.5 mm (a footprint of 10 m).
+        let path = table.id_of("505").unwrap();
+        for (width, stored) in [(0.3, 0), (0.35, 0), (0.55, 550), (2.5, 2500), (3.0, 2500)] {
+            assert_eq!(
+                table.object_width(path, &line("505.1.2", "", width), &map),
+                stored,
+                "{width}"
+            );
+        }
+        assert!((table.drawn_width(path, &line("505.1.2", "", 3.0), &map) - 2.5).abs() < 1e-9);
+        // Mapper's footprints, and its 505.1, are the path they are now, in a map
+        // of the set itself too, as wide as they were.
+        for (code, now) in [
+            ("501.7", "501.6"),
+            ("501.8", "501.6"),
+            ("501.9", "501.6"),
+            ("501.17", "501.16"),
+            ("501.18", "501.16"),
+            ("501.19", "501.16"),
+            ("505.2", "505"),
+        ] {
+            let e = table.get(table.id_of(code).unwrap()).unwrap();
+            assert!(
+                e.deprecated && !e.free_width && e.max_width.is_none(),
+                "{code}"
+            );
+            let theirs = line(code, &e.name, e.width);
+            for m in [&map, &own] {
+                assert_eq!(
+                    code_of(&table, &theirs, m),
+                    Some((now.to_string(), Match::Code)),
+                    "{code}"
+                );
+            }
+            let now = table.id_of(now).unwrap();
+            assert_eq!(table.object_width(now, &theirs, &map), micrometres(e.width));
+        }
+        assert!(table.id_of("505.1").is_none());
+        assert_eq!(
+            code_of(
+                &table,
+                &line("505.1", "Unpaved footpath or track", 0.35),
+                &map
+            ),
+            Some(("505".to_string(), Match::Parent))
+        );
+        // Drawn wider, the line is wider and its borders stay at its edges.
+        let widener = table.widener(path).unwrap();
+        let Some(Symbol::Line(l)) = widener.symbol(1200) else {
+            panic!("505 is a line");
+        };
+        assert!((l.line_width - 1.2).abs() < 1e-9, "{}", l.line_width);
+        assert!(
+            l.border.dashed && (l.border.shift - 0.06).abs() < 1e-9,
+            "{}",
+            l.border.shift
+        );
+        // ISOM has none of it.
+        let isom = SymbolTable::isom();
+        assert!(!isom.get(isom.id_of("505").unwrap()).unwrap().free_width);
     }
 
     #[test]

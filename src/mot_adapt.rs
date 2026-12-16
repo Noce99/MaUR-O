@@ -888,6 +888,19 @@ pub(crate) fn edged(symbol: &Symbol, map: &Map) -> bool {
     })
 }
 
+/// Whether a line `symbol`, one of `map`'s, draws a dashed outline: a dashed
+/// border on either side (an unpaved footpath's, ISSprOM's 505).
+pub(crate) fn dashed_edge(symbol: &Symbol, map: &Map) -> bool {
+    let mut leaves = Vec::new();
+    symbol_leaves(symbol, map, &mut leaves);
+    leaves.iter().any(|leaf| match leaf {
+        Symbol::Line(l) => [&l.border, &l.right_border]
+            .iter()
+            .any(|b| b.is_visible() && b.dashed),
+        _ => false,
+    })
+}
+
 /// Whether a line `symbol`, one of `map`'s, lays anything out along it: dashes,
 /// or symbols at its ends or along it.
 fn spaced(symbol: &Symbol, map: &Map) -> bool {

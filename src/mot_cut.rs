@@ -11,8 +11,7 @@
 //! below it. An area's footprint is the area; a line's, the line at its width.
 //! That is so too of a line the map draws wholly above the area and the standard
 //! only in part, its outline under it: a club's paths on its paved area, which
-//! is ISSprOM's 501.5, drawn over the outline of 501.6-501.9 (their infill
-//! above). Such a line cuts as wide as the standard draws it, so that its outline
+//! is ISSprOM's 501.5, drawn over the outline of 501.6 (its infill above). Such a line cuts as wide as the standard draws it, so that its outline
 //! shows whole.
 //! Points cut nothing, and nor do objects of fills that are only patterns. What
 //! an area shows is its fill and its patterns: open land with scattered trees,
@@ -69,7 +68,7 @@
 //! An area with its own outline (a building, a canopy) is not grown so: it
 //! would outline what it grew by. A club's path drawn along a building, or
 //! ending in it, under it in the map, has its middle out of the building and
-//! its infill over it (ISSprOM's 501.6-501.9 and 505.1, in the road infill's
+//! its infill over it (ISSprOM's 501.6 and 505, in the road infill's
 //! brown, above the building's grey): stored as is, a strip of brown shows
 //! along the wall, or a notch where it ends aslant, past the building's
 //! outline (Ori to-do #60). So where a line the standard edges, painting its
@@ -379,12 +378,12 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
     // run on through every other symbol: it cuts no course area.
     let mut contour: Vec<bool> = Vec::with_capacity(map.symbols.len());
     for symbol in &map.symbols {
-        let entry = symbol
+        let id = symbol
             .is_visible()
             .then(|| table.closest(symbol, map))
             .flatten()
-            .and_then(|(id, _)| table.get(id));
-        let Some(entry) = entry else {
+            .map(|(id, _)| id);
+        let Some((id, entry)) = id.and_then(|id| Some((id, table.get(id)?))) else {
             fills.push(None);
             tops.push(None);
             paints.push(None);
@@ -398,7 +397,8 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
             contour.push(false);
             continue;
         };
-        drawn.push(entry.footprint);
+        // A path drawn at its own width is drawn as wide as the map's.
+        drawn.push(table.drawn_footprint(id, symbol, map));
         fills.push(match (entry.kind, fill_priority(symbol, map), entry.fill) {
             (SymbolKind::Area, Some(own), Some(standard)) => {
                 Some((Order { own, standard }, entry.outlined))
@@ -544,7 +544,7 @@ pub fn cut_hidden(map: &Map, table: &SymbolTable) -> Cuts {
                 // its outline shows, as wide as the standard draws it: the
                 // line covers what it cuts, and cut narrower, its outline would
                 // be half under the area (a club's 0.9 mm path is ISSprOM's
-                // 1.0 mm 501.9).
+                // 501.6, drawn 0.9 mm wide, its borders 1.1 mm).
                 let mut half = footprint_half(&map.symbols[s], map);
                 if drawn[s] > 0.0 {
                     half = if wholly_cutters.contains(&s) {
@@ -953,7 +953,10 @@ fn cut_lines_under_areas(
             }
             let area = table.closest_plain_area(entry.body_rgb?)?;
             let edge = table.edge_of(area)?;
-            Some((area, edge, entry.width / 2.0, table.get(edge)?.width / 2.0))
+            // A path drawn at its own width: its infill as wide as the map's.
+            let (id, _) = table.closest(symbol, map)?;
+            let width = table.drawn_width(id, symbol, map);
+            Some((area, edge, width / 2.0, table.get(edge)?.width / 2.0))
         })
         .collect();
     // For each area symbol with its own outline in the standard, how far into an
@@ -2036,11 +2039,11 @@ mod tests {
     #[test]
     fn a_road_the_map_hides_under_a_paved_area_is_cut_where_it_lies() {
         // The map covers a junction with a paved area above the road; ISSprOM
-        // draws the road's infill (501.7, brown 30%) above a paved area of
+        // draws the road's infill (501.6, brown 30%) above a paved area of
         // heavy traffic (501.11, brown 50%), which would show it.
         let road = [(-10.0, 5.0), (0.0, 5.0), (20.0, 5.0)];
         let m = map(
-            &[("501.11", "area", "top"), ("501.7", "line", "bottom")],
+            &[("501.11", "area", "top"), ("501.6", "line", "bottom")],
             &[(0, &square(0.0, 0.0, 10.0)), (1, &road)],
         );
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
@@ -2058,7 +2061,7 @@ mod tests {
         assert!(cuts
             .warnings
             .iter()
-            .any(|w| w.contains("lines of symbol 501.7")));
+            .any(|w| w.contains("lines of symbol 501.6")));
     }
 
     #[test]
@@ -2069,7 +2072,7 @@ mod tests {
         let road = [(-10.0, -5.0), (5.0, 10.0)];
         let paved = square(0.0, 0.0, 10.0);
         let m = map(
-            &[("501.11", "area", "top"), ("501.7", "line", "bottom")],
+            &[("501.11", "area", "top"), ("501.6", "line", "bottom")],
             &[(0, &paved), (1, &road)],
         );
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
@@ -2085,13 +2088,13 @@ mod tests {
         // to the area rather than left uncovered.
         let road = [(-10.0, 0.1), (20.0, 0.1)];
         let m = map(
-            &[("501.11", "area", "top"), ("501.7", "line", "bottom")],
+            &[("501.11", "area", "top"), ("501.6", "line", "bottom")],
             &[(0, &square(0.0, 0.0, 10.0)), (1, &road)],
         );
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
         assert!(cuts.coords.contains_key(&1));
         // The map's line is 0.4 wide: 0.1 of its 0.2 above the middle is out of
-        // the area, along the 10 under it (the standard's 501.7 is wider still).
+        // the area, along the 10 under it (the standard's 501.6 is as wide).
         let grown = area_of(&cuts.coords[&0]);
         assert!(grown > 101.0 - 1e-6, "{grown}");
     }
@@ -2110,7 +2113,7 @@ mod tests {
             &[
                 ("405", "area", "bottom"),
                 ("501.11", "area", "top"),
-                ("501.7", "line", "mid"),
+                ("501.6", "line", "mid"),
             ],
             &[(0, &forest), (1, &paved), (2, &road)],
         );
@@ -2125,11 +2128,11 @@ mod tests {
 
     #[test]
     fn a_path_with_dashed_borders_the_map_hides_is_cut_too() {
-        // ISSprOM's 505.1 has dashed borders, nothing laid out along its
+        // ISSprOM's 505 has dashed borders, nothing laid out along its
         // middle: a piece of it is still the path.
         let path = [(-10.0, 5.0), (20.0, 5.0)];
         let m = map(
-            &[("501.11", "area", "top"), ("505.1", "line", "bottom")],
+            &[("501.11", "area", "top"), ("505", "line", "bottom")],
             &[(0, &square(0.0, 0.0, 10.0)), (1, &path)],
         );
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
@@ -2138,13 +2141,13 @@ mod tests {
 
     #[test]
     fn a_path_the_standard_outlines_under_the_paved_area_hiding_it_is_left_whole() {
-        // ISSprOM's 501.7 on 501.5: its infill is the paved area's brown, its
+        // ISSprOM's 501.6 on 501.5: its infill is the paved area's brown, its
         // outline under the paved area, so the paved area hides it as the map
         // does. Cut, a piece running along the area's edge would lose the
         // outline the map drew outside the area.
         let road = [(-10.0, 0.1), (20.0, 0.1)];
         let m = map(
-            &[("501.5", "area", "top"), ("501.7", "line", "bottom")],
+            &[("501.5", "area", "top"), ("501.6", "line", "bottom")],
             &[(0, &square(0.0, 0.0, 10.0)), (1, &road)],
         );
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
@@ -2155,18 +2158,19 @@ mod tests {
     #[test]
     fn a_paved_area_under_a_path_is_cut_where_the_paths_outline_lies() {
         // A club's paved area under everything, its path drawn over it; ISSprOM
-        // draws 501.7's outline under 501.5, which is cut where the path lies,
-        // as wide as the standard draws the path (0.70 mm, wider than the map's
-        // 0.40 mm line), or the path's outline would be under it.
+        // draws 501.6's outline under 501.5, which is cut where the path lies,
+        // as wide as the standard draws the path: as wide as the map's 0.40 mm
+        // line, with its borders 0.60 mm (Mapper's 501.7, a footprint of 2 m, was
+        // 0.70 mm), or the path's outline would be under it.
         let road = [(0.0, 5.0), (10.0, 5.0)];
         let m = map(
-            &[("501.5", "area", "bottom"), ("501.7", "line", "top")],
+            &[("501.5", "area", "bottom"), ("501.6", "line", "top")],
             &[(0, &square(0.0, 0.0, 10.0)), (1, &road)],
         );
         let cuts = cut_hidden(&m, &SymbolTable::issprom());
         let cut = &cuts.coords[&0];
         assert!(
-            (area_of(cut) - (100.0 - 10.0 * 0.7)).abs() < 1e-6,
+            (area_of(cut) - (100.0 - 10.0 * 0.6)).abs() < 1e-6,
             "{}",
             area_of(cut)
         );
@@ -2177,7 +2181,7 @@ mod tests {
     fn a_road_the_map_draws_over_a_paved_area_is_left_whole() {
         let road = [(-10.0, 5.0), (20.0, 5.0)];
         let m = map(
-            &[("501.5", "area", "bottom"), ("501.7", "line", "top")],
+            &[("501.5", "area", "bottom"), ("501.6", "line", "top")],
             &[(0, &square(0.0, 0.0, 10.0)), (1, &road)],
         );
         assert!(!cut_hidden(&m, &SymbolTable::issprom())
@@ -2198,7 +2202,7 @@ mod tests {
         ];
         let road = [(-10.0, 5.0), (5.0, 20.0)];
         let mut m = map(
-            &[("501.11", "area", "top"), ("501.7", "line", "bottom")],
+            &[("501.11", "area", "top"), ("501.6", "line", "bottom")],
             &[(0, &paved), (1, &road)],
         );
         // The hole, as a second closed part of the same area.
@@ -2222,13 +2226,13 @@ mod tests {
         assert!(grown > 384.0 && grown < 384.5, "{grown}");
     }
 
-    /// A building (521, outlined) drawn over a path (505.1) along its top edge,
+    /// A building (521, outlined) drawn over a path (505) along its top edge,
     /// the path's middle `off` mm out of it, 20 mm long: and, where given, an
     /// area (`cover`) drawn over both.
     fn along_a_building(off: f64, cover: Option<&[(f64, f64)]>) -> Map {
         let building = square(0.0, 0.0, 10.0);
         let path = [(-5.0, -off), (15.0, -off)];
-        let mut symbols = vec![("521", "outlined", "mid"), ("505.1", "line", "bottom")];
+        let mut symbols = vec![("521", "outlined", "mid"), ("505", "line", "bottom")];
         let mut objects: Vec<(usize, &[(f64, f64)])> = vec![(0, &building), (1, &path)];
         if let Some(cover) = cover {
             symbols.push(("501.5", "area", "top"));
@@ -2237,16 +2241,21 @@ mod tests {
         map(&symbols, &objects)
     }
 
-    /// Half the width ISSprOM draws 505.1's infill, and how far into a building
-    /// its outline reaches.
+    /// Half the width ISSprOM draws 505's infill, as wide as the test map's line
+    /// (0.40 mm: 505 is drawn at each path's own width), and how far into a
+    /// building its outline reaches.
     fn body_and_inner(table: &SymbolTable) -> (f64, f64) {
         let width = |code| table.get(table.id_of(code).unwrap()).unwrap().width / 2.0;
-        (width("505.1"), width("521"))
+        let m = along_a_building(0.0, None);
+        let path = table.id_of("505").unwrap();
+        let body = table.drawn_width(path, &m.symbols[1], &m) / 2.0;
+        assert!((body - 0.2).abs() < 1e-9, "{body}");
+        (body, width("521"))
     }
 
     #[test]
     fn a_path_along_a_building_showing_past_its_outline_is_stored_beside_it() {
-        // Its middle 0.1 mm out of the building, its infill 0.175 mm wide each
+        // Its middle 0.1 mm out of the building, its infill 0.2 mm wide each
         // side: it would show over the building past the outline's 0.07 mm.
         let table = SymbolTable::issprom();
         let (body, inner) = body_and_inner(&table);
@@ -2266,9 +2275,10 @@ mod tests {
         assert_eq!(table.get(beside.area).unwrap().code, "501.5");
         assert_eq!(table.get(beside.edge).unwrap().code, "501.1");
         // Its infill out of the building: from the building's edge to `body`
-        // past its middle.
+        // past its middle, and past the building's corners (`along` each side)
+        // all of it, `body` on both sides of its middle.
         let area = beside.shape.unsigned_area();
-        let expected = stretch * (body + off);
+        let expected = stretch * (body + off) + 2.0 * along.sqrt() * (body - off);
         assert!((area - expected).abs() < 0.01, "{area} {expected}");
         // One side, the outer one, along the stretch: the inner one is in the
         // building.

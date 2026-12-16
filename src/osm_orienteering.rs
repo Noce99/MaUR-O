@@ -446,13 +446,13 @@ impl OrienteeringStyle {
             },
             "track" => match (get("tracktype"), paved) {
                 ("grade1", _) | (_, Surface::Paved) => self.pick("501.7", "503"),
-                ("grade4" | "grade5", _) => self.pick("505.1", "505"),
+                ("grade4" | "grade5", _) => self.pick("505", "505"),
                 _ => self.pick("505.2", "504"),
             },
             // A crossing is drawn by the street it crosses.
             "footway" if tags.is("footway", "crossing") => return None,
             "footway" | "cycleway" => match paved {
-                Surface::Unpaved => self.pick("505.1", "505"),
+                Surface::Unpaved => self.pick("505", "505"),
                 _ => self.pick("501.6", "505"),
             },
             "bridleway" => self.pick("506", "505"),
