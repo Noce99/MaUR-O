@@ -17,7 +17,12 @@
 //!
 //! A feature gets a symbol by its *code*, the standard's number for it
 //! (`"521"` is a building in both), so a rule reads like the standard
-//! does. They start from the cross-reference tables Mapper ships for
+//! does. Each rule has an id too, what it takes a feature for (`"building"`,
+//! `"road.minor"`, `"street"`), the same in both standards: [`OSM_RULES`]
+//! lists them, and [`OrienteeringStyle::area_rule`],
+//! [`OrienteeringStyle::line_rule`] and [`OrienteeringStyle::strip_rule`] say
+//! which a feature is drawn by, for a tool that treats features by what they
+//! are. They start from the cross-reference tables Mapper ships for
 //! OpenStreetMap (`OSM-ISSprOM 2019.crt`, `OSM-ISOM 2017-2.crt`), and depart
 //! from them where a sprint map wants more: paved squares and parkings,
 //! roads by how much traffic they carry, stairways, canopies.
@@ -119,6 +124,375 @@ fn attribute<'a>(element: &'a str, name: &str) -> Option<&'a str> {
     Some(&tag[start..end])
 }
 
+/// A rule of [`OSM_RULES`], by its id: `"building"`, `"road.minor"`.
+pub type RuleId = &'static str;
+
+/// What a rule draws a feature as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleKind {
+    /// An area, of a closed way or a multipolygon
+    /// ([`OrienteeringStyle::area_rule`]).
+    Area,
+    /// A line, of a way ([`OrienteeringStyle::line_rule`]).
+    Line,
+    /// An area's symbol as wide as the feature along a way: a street, a
+    /// portico ([`OrienteeringStyle::strip_rule`]).
+    Strip,
+}
+
+/// One of the rules OpenStreetMap features are drawn by: what a feature is
+/// taken for, whatever symbol a standard then draws it with. For a tool that
+/// wants to treat features by what they are (a dataset's classes) the way
+/// this module draws them.
+#[derive(Clone, Copy, Debug)]
+pub struct RuleInfo {
+    /// What a feature is taken for, the same in both standards.
+    pub id: RuleId,
+    /// What it draws the feature as.
+    pub kind: RuleKind,
+    /// What it is, in a few words, with the tags it takes.
+    pub label: &'static str,
+    /// The tags of a feature it is the rule of (see
+    /// [`OrienteeringStyle::rule_code`]).
+    pub example: &'static [(&'static str, &'static str)],
+}
+
+const fn rule(
+    id: RuleId,
+    kind: RuleKind,
+    label: &'static str,
+    example: &'static [(&'static str, &'static str)],
+) -> RuleInfo {
+    RuleInfo {
+        id,
+        kind,
+        label,
+        example,
+    }
+}
+
+/// Every rule features are drawn by, in the order they are tried in (of
+/// each kind): every id [`OrienteeringStyle::area_rule`],
+/// [`OrienteeringStyle::line_rule`] and [`OrienteeringStyle::strip_rule`]
+/// give is one of these, and each example is taken by its own rule (the
+/// tests try both).
+pub const OSM_RULES: &[RuleInfo] = {
+    use RuleKind::{Area, Line, Strip};
+    &[
+        rule("building", Area, "Building (building=*)", &[("building", "yes")]),
+        rule(
+            "building.roof",
+            Area,
+            "Roof, carport (building=roof|carport)",
+            &[("building", "roof")],
+        ),
+        rule("canopy", Area, "Canopy (man_made=canopy)", &[("man_made", "canopy")]),
+        rule(
+            "water",
+            Area,
+            "Water (natural=water, riverbank, reservoir, basin, swimming pool)",
+            &[("natural", "water")],
+        ),
+        rule(
+            "water.intermittent",
+            Area,
+            "Water, intermittent (intermittent=yes)",
+            &[("natural", "water"), ("intermittent", "yes")],
+        ),
+        rule("wetland", Area, "Marsh (natural=wetland)", &[("natural", "wetland")]),
+        rule(
+            "paved.street_area",
+            Area,
+            "Street or pedestrian area (highway=* area, area:highway=*)",
+            &[("highway", "pedestrian"), ("area", "yes")],
+        ),
+        rule(
+            "paved.parking",
+            Area,
+            "Parking, in the open (amenity=parking)",
+            &[("amenity", "parking")],
+        ),
+        rule(
+            "paved.platform",
+            Area,
+            "Platform (railway=platform, public_transport=platform)",
+            &[("railway", "platform")],
+        ),
+        rule("paved.square", Area, "Square (place=square)", &[("place", "square")]),
+        rule(
+            "pitch.paved",
+            Area,
+            "Pitch or track, paved (leisure=pitch|track, surface paved)",
+            &[("leisure", "pitch"), ("surface", "asphalt")],
+        ),
+        rule(
+            "pitch",
+            Area,
+            "Pitch or track (leisure=pitch|track)",
+            &[("leisure", "pitch")],
+        ),
+        rule(
+            "closed.residential",
+            Area,
+            "Residential land (landuse=residential)",
+            &[("landuse", "residential")],
+        ),
+        rule(
+            "closed.commercial",
+            Area,
+            "Commercial land (landuse=commercial|retail)",
+            &[("landuse", "commercial")],
+        ),
+        rule(
+            "closed.industrial",
+            Area,
+            "Industrial land (landuse=industrial, garages, military, railway, construction, landfill)",
+            &[("landuse", "industrial")],
+        ),
+        rule(
+            "closed.agricultural",
+            Area,
+            "Allotments, farmyard (landuse=allotments|farmyard)",
+            &[("landuse", "farmyard")],
+        ),
+        rule(
+            "closed.cemetery",
+            Area,
+            "Cemetery (landuse=cemetery, amenity=grave_yard)",
+            &[("landuse", "cemetery")],
+        ),
+        rule("closed.prison", Area, "Prison (amenity=prison)", &[("amenity", "prison")]),
+        rule(
+            "closed.private_garden",
+            Area,
+            "Private garden (leisure=garden, access=private|no)",
+            &[("leisure", "garden"), ("access", "private")],
+        ),
+        rule(
+            "wood.sparse",
+            Area,
+            "Wood, sparse (wood:density=sparse)",
+            &[("natural", "wood"), ("wood:density", "sparse")],
+        ),
+        rule(
+            "wood.dense",
+            Area,
+            "Wood, dense (wood:density=dense)",
+            &[("natural", "wood"), ("wood:density", "dense")],
+        ),
+        rule(
+            "wood.young",
+            Area,
+            "Wood, young (wood:age=young)",
+            &[("natural", "wood"), ("wood:age", "young")],
+        ),
+        rule(
+            "wood",
+            Area,
+            "Wood, forest (natural=wood, landuse=forest)",
+            &[("natural", "wood")],
+        ),
+        rule("scrub", Area, "Scrub (natural=scrub)", &[("natural", "scrub")]),
+        rule(
+            "heath",
+            Area,
+            "Heath, grassland (natural=heath|grassland)",
+            &[("natural", "heath")],
+        ),
+        rule("park", Area, "Park (leisure=park)", &[("leisure", "park")]),
+        rule(
+            "grass",
+            Area,
+            "Grass, meadow (landuse=grass, meadow, village_green, recreation_ground)",
+            &[("landuse", "grass")],
+        ),
+        rule(
+            "open.leisure",
+            Area,
+            "Garden, playground, golf course, common, dog park (leisure=*)",
+            &[("leisure", "playground")],
+        ),
+        rule("farmland", Area, "Farmland (landuse=farmland)", &[("landuse", "farmland")]),
+        rule("orchard", Area, "Orchard (landuse=orchard)", &[("landuse", "orchard")]),
+        rule("vineyard", Area, "Vineyard (landuse=vineyard)", &[("landuse", "vineyard")]),
+        rule("sand", Area, "Sand, beach, dune (natural=sand|beach|dune)", &[("natural", "sand")]),
+        rule("bare_rock", Area, "Bare rock (natural=bare_rock)", &[("natural", "bare_rock")]),
+        rule("scree", Area, "Scree, shingle (natural=scree|shingle)", &[("natural", "scree")]),
+        rule(
+            "portico",
+            Strip,
+            "Portico, 4 m wide (covered=arcade|colonnade)",
+            &[("highway", "footway"), ("covered", "arcade")],
+        ),
+        rule(
+            "street.major",
+            Strip,
+            "Main street, as wide as it is (highway=motorway…secondary, paved; ISSprOM)",
+            &[("highway", "primary")],
+        ),
+        rule(
+            "street",
+            Strip,
+            "Street, as wide as it is (highway=tertiary…service, paved; ISSprOM)",
+            &[("highway", "residential")],
+        ),
+        rule(
+            "road.major",
+            Line,
+            "Main road (highway=motorway, trunk, primary, secondary)",
+            &[("highway", "primary")],
+        ),
+        rule(
+            "road.major_link",
+            Line,
+            "Main road's link (highway=*_link)",
+            &[("highway", "primary_link")],
+        ),
+        rule(
+            "road.tertiary",
+            Line,
+            "Tertiary road (highway=tertiary)",
+            &[("highway", "tertiary")],
+        ),
+        rule(
+            "road.tertiary_link",
+            Line,
+            "Tertiary road's link (highway=tertiary_link)",
+            &[("highway", "tertiary_link")],
+        ),
+        rule(
+            "road.minor",
+            Line,
+            "Minor road (highway=residential, unclassified, living_street, pedestrian)",
+            &[("highway", "residential")],
+        ),
+        rule(
+            "road.minor.unpaved",
+            Line,
+            "Minor road, unpaved",
+            &[("highway", "residential"), ("surface", "gravel")],
+        ),
+        rule(
+            "service",
+            Line,
+            "Service road (highway=service)",
+            &[("highway", "service")],
+        ),
+        rule(
+            "service.minor",
+            Line,
+            "Driveway, parking aisle, alley (service=*)",
+            &[("highway", "service"), ("service", "driveway")],
+        ),
+        rule(
+            "service.unpaved",
+            Line,
+            "Service road, unpaved",
+            &[("highway", "service"), ("surface", "gravel")],
+        ),
+        rule(
+            "track.paved",
+            Line,
+            "Track, paved (tracktype=grade1)",
+            &[("highway", "track"), ("tracktype", "grade1")],
+        ),
+        rule(
+            "track.rough",
+            Line,
+            "Track, rough (tracktype=grade4|grade5)",
+            &[("highway", "track"), ("tracktype", "grade5")],
+        ),
+        rule("track", Line, "Track (highway=track)", &[("highway", "track")]),
+        rule(
+            "footway",
+            Line,
+            "Footway, cycleway (highway=footway|cycleway)",
+            &[("highway", "footway")],
+        ),
+        rule(
+            "footway.unpaved",
+            Line,
+            "Footway, cycleway, unpaved",
+            &[("highway", "footway"), ("surface", "gravel")],
+        ),
+        rule("bridleway", Line, "Bridleway (highway=bridleway)", &[("highway", "bridleway")]),
+        rule(
+            "path.faint",
+            Line,
+            "Path, faint (trail_visibility, smoothness)",
+            &[("highway", "path"), ("trail_visibility", "bad")],
+        ),
+        rule(
+            "path.paved",
+            Line,
+            "Path, paved",
+            &[("highway", "path"), ("surface", "asphalt")],
+        ),
+        rule("path", Line, "Path (highway=path)", &[("highway", "path")]),
+        rule("steps", Line, "Stairway (highway=steps)", &[("highway", "steps")]),
+        rule("railway", Line, "Railway (railway=rail, subway…)", &[("railway", "rail")]),
+        rule("tram", Line, "Tramway (railway=tram; ISSprOM)", &[("railway", "tram")]),
+        rule("river", Line, "River, canal (waterway=river|canal)", &[("waterway", "river")]),
+        rule("stream", Line, "Stream (waterway=stream)", &[("waterway", "stream")]),
+        rule(
+            "waterway.intermittent",
+            Line,
+            "Ditch, drain, intermittent stream",
+            &[("waterway", "ditch")],
+        ),
+        rule(
+            "wall.low",
+            Line,
+            "Wall, low (height under 1.5 m)",
+            &[("barrier", "wall"), ("height", "1")],
+        ),
+        rule("wall", Line, "Wall (barrier=wall|city_wall)", &[("barrier", "wall")]),
+        rule(
+            "retaining_wall",
+            Line,
+            "Retaining wall (barrier=retaining_wall)",
+            &[("barrier", "retaining_wall")],
+        ),
+        rule(
+            "fence.low",
+            Line,
+            "Fence, low (height under 1.5 m)",
+            &[("barrier", "fence"), ("height", "1")],
+        ),
+        rule("fence", Line, "Fence (barrier=fence|wire_fence)", &[("barrier", "fence")]),
+        rule(
+            "railing",
+            Line,
+            "Railing, guard rail (barrier=railing|guard_rail)",
+            &[("barrier", "railing")],
+        ),
+        rule("hedge", Line, "Hedge (barrier=hedge)", &[("barrier", "hedge")]),
+        rule("ditch", Line, "Ditch (barrier=ditch)", &[("barrier", "ditch")]),
+        rule("power.line", Line, "Power line (power=line)", &[("power", "line")]),
+        rule(
+            "power.minor_line",
+            Line,
+            "Minor power line (power=minor_line)",
+            &[("power", "minor_line")],
+        ),
+        rule("aerialway", Line, "Aerialway (aerialway=*)", &[("aerialway", "chair_lift")]),
+        rule("cliff", Line, "Cliff (natural=cliff)", &[("natural", "cliff")]),
+        rule(
+            "pipeline.overhead",
+            Line,
+            "Pipeline, overhead",
+            &[("man_made", "pipeline"), ("location", "overhead")],
+        ),
+        rule(
+            "pipeline.overground",
+            Line,
+            "Pipeline, on the ground",
+            &[("man_made", "pipeline"), ("location", "overground")],
+        ),
+        rule("cutline", Line, "Cutline (man_made=cutline)", &[("man_made", "cutline")]),
+    ]
+};
+
 /// The codes of the area symbols which are not land cover: drawn over it,
 /// rather than cutting it.
 const OVER_GROUND: &[&str] = &[
@@ -194,8 +568,17 @@ impl OrienteeringStyle {
     /// The codes of the area symbols a closed way or a multipolygon is
     /// drawn with. See [`OsmRules::area_symbols`].
     pub fn area_codes(&self, tags: &Tags, multipolygon: bool) -> Vec<&'static str> {
+        self.area_rule(tags, multipolygon)
+            .map(|(_, code)| code)
+            .into_iter()
+            .collect()
+    }
+
+    /// The rule of [`OSM_RULES`] a closed way or a multipolygon is drawn by,
+    /// and the code of its area symbol.
+    pub fn area_rule(&self, tags: &Tags, multipolygon: bool) -> Option<(RuleId, &'static str)> {
         if underground(tags) {
-            return Vec::new();
+            return None;
         }
         let get = |key: &str| tags.get(key).unwrap_or("");
         let private = matches!(get("access"), "private" | "no");
@@ -203,12 +586,12 @@ impl OrienteeringStyle {
         // Buildings and roofs.
         match get("building") {
             "" | "no" => {}
-            "roof" | "carport" => return vec!["522"],
-            "ruins" => return Vec::new(),
-            _ => return vec!["521"],
+            "roof" | "carport" => return Some(("building.roof", "522")),
+            "ruins" => return None,
+            _ => return Some(("building", "521")),
         }
         if tags.is("man_made", "canopy") {
-            return vec!["522"];
+            return Some(("canopy", "522"));
         }
 
         // Water.
@@ -217,14 +600,14 @@ impl OrienteeringStyle {
             || matches!(get("landuse"), "reservoir" | "basin")
             || tags.is("leisure", "swimming_pool");
         if water {
-            return if tags.is("intermittent", "yes") {
-                vec!["302"]
+            return Some(if tags.is("intermittent", "yes") {
+                ("water.intermittent", "302")
             } else {
-                vec!["301"]
-            };
+                ("water", "301")
+            });
         }
         if tags.is("natural", "wetland") {
-            return vec!["308"];
+            return Some(("wetland", "308"));
         }
 
         // Paved ground: squares, pedestrian areas, parkings, platforms.
@@ -232,108 +615,126 @@ impl OrienteeringStyle {
         let highway_area = tags.get("highway").is_some()
             && (multipolygon || tags.is("area", "yes"))
             || tags.get("area:highway").is_some();
+        if highway_area {
+            return Some(("paved.street_area", paved));
+        }
         let parking = tags.is("amenity", "parking")
             && !matches!(get("parking"), "underground" | "multi-storey" | "rooftop");
-        let platform = tags.is("railway", "platform") || tags.is("public_transport", "platform");
-        if highway_area || parking || platform || tags.is("place", "square") {
-            return vec![paved];
+        if parking {
+            return Some(("paved.parking", paved));
+        }
+        if tags.is("railway", "platform") || tags.is("public_transport", "platform") {
+            return Some(("paved.platform", paved));
+        }
+        if tags.is("place", "square") {
+            return Some(("paved.square", paved));
         }
         if matches!(get("leisure"), "pitch" | "track") {
-            return if surface(tags) == Surface::Paved {
-                vec![paved]
+            return Some(if surface(tags) == Surface::Paved {
+                ("pitch.paved", paved)
             } else {
-                vec!["401"]
-            };
+                ("pitch", "401")
+            });
         }
 
         // Land closed to runners.
-        let forbidden = matches!(
-            get("landuse"),
-            "residential"
-                | "commercial"
-                | "retail"
-                | "industrial"
-                | "garages"
-                | "allotments"
-                | "cemetery"
-                | "farmyard"
-                | "military"
-                | "railway"
-                | "construction"
-                | "landfill"
-        ) || tags.is("amenity", "prison")
-            || tags.is("amenity", "grave_yard")
-            || (tags.is("leisure", "garden") && private);
-        if forbidden {
-            return vec!["520"];
+        let closed = match get("landuse") {
+            "residential" => Some("closed.residential"),
+            "commercial" | "retail" => Some("closed.commercial"),
+            "industrial" | "garages" | "military" | "railway" | "construction" | "landfill" => {
+                Some("closed.industrial")
+            }
+            "allotments" | "farmyard" => Some("closed.agricultural"),
+            "cemetery" => Some("closed.cemetery"),
+            _ => None,
+        }
+        .or_else(|| match get("amenity") {
+            "prison" => Some("closed.prison"),
+            "grave_yard" => Some("closed.cemetery"),
+            _ => None,
+        })
+        .or_else(|| (tags.is("leisure", "garden") && private).then_some("closed.private_garden"));
+        if let Some(rule) = closed {
+            return Some((rule, "520"));
         }
 
         // Vegetation.
         let wood = matches!(get("landuse"), "forest") || tags.is("natural", "wood");
         if wood {
             let young = matches!(get("wood:age"), "young" | "very_young");
-            return match get("wood:density") {
-                "sparse" => vec!["404"],
-                "dense" => vec!["408"],
-                _ if young => vec!["408"],
-                _ => vec!["405"],
-            };
+            return Some(match get("wood:density") {
+                "sparse" => ("wood.sparse", "404"),
+                "dense" => ("wood.dense", "408"),
+                _ if young => ("wood.young", "408"),
+                _ => ("wood", "405"),
+            });
         }
         if tags.is("natural", "scrub") {
-            return vec!["408"];
+            return Some(("scrub", "408"));
         }
         if matches!(get("natural"), "heath" | "grassland") {
-            return vec!["403"];
+            return Some(("heath", "403"));
         }
         // A park is lawns and trees: open land with scattered trees, its
         // lawns, where mapped on their own, open land lying on it.
         if tags.is("leisure", "park") {
-            return vec!["402"];
+            return Some(("park", "402"));
         }
-        let open = matches!(
+        if matches!(
             get("landuse"),
             "grass" | "meadow" | "village_green" | "recreation_ground"
-        ) || matches!(
+        ) {
+            return Some(("grass", "401"));
+        }
+        if matches!(
             get("leisure"),
             "garden" | "playground" | "golf_course" | "common" | "dog_park"
-        );
-        if open {
-            return vec!["401"];
+        ) {
+            return Some(("open.leisure", "401"));
         }
         match get("landuse") {
-            "farmland" => return vec!["412"],
-            "orchard" => return vec!["413"],
-            "vineyard" => return vec!["414"],
+            "farmland" => return Some(("farmland", "412")),
+            "orchard" => return Some(("orchard", "413")),
+            "vineyard" => return Some(("vineyard", "414")),
             _ => {}
         }
 
         // Bare ground.
         match get("natural") {
-            "sand" | "beach" | "dune" => vec!["213"],
-            "bare_rock" => vec!["214"],
-            "scree" | "shingle" => vec!["210"],
-            _ => Vec::new(),
+            "sand" | "beach" | "dune" => Some(("sand", "213")),
+            "bare_rock" => Some(("bare_rock", "214")),
+            "scree" | "shingle" => Some(("scree", "210")),
+            _ => None,
         }
     }
 
     /// The codes of the line symbols a way is drawn with. See
     /// [`OsmRules::line_symbols`].
     pub fn line_codes(&self, tags: &Tags) -> Vec<&'static str> {
+        self.line_rule(tags)
+            .map(|(_, code)| code)
+            .into_iter()
+            .collect()
+    }
+
+    /// The rule of [`OSM_RULES`] a way is drawn by as a line, and the code of
+    /// its line symbol.
+    pub fn line_rule(&self, tags: &Tags) -> Option<(RuleId, &'static str)> {
         if underground(tags) {
-            return Vec::new();
+            return None;
         }
         let get = |key: &str| tags.get(key).unwrap_or("");
-        let code = if let Some(highway) = tags.get("highway") {
-            if tags.is("area", "yes") || self.strip_code(tags).is_some() {
-                return Vec::new();
+        if let Some(highway) = tags.get("highway") {
+            if tags.is("area", "yes") || self.strip_rule(tags).is_some() {
+                return None;
             }
             self.road(highway, tags)
         } else if let Some(railway) = tags.get("railway") {
             match railway {
                 "rail" | "light_rail" | "narrow_gauge" | "subway" | "preserved" | "monorail"
-                | "funicular" => Some(self.pick("509.1", "509")),
+                | "funicular" => Some(("railway", self.pick("509.1", "509"))),
                 "tram" => match self.standard {
-                    Standard::Issprom => Some("509.2"),
+                    Standard::Issprom => Some(("tram", "509.2")),
                     // A tram runs in the street: at forest scales the
                     // street is all there is to draw.
                     Standard::Isom => None,
@@ -343,47 +744,48 @@ impl OrienteeringStyle {
         } else if let Some(waterway) = tags.get("waterway") {
             let intermittent = tags.is("intermittent", "yes");
             match waterway {
-                "river" | "canal" if !intermittent => Some(self.pick("305", "304")),
-                "stream" if !intermittent => Some("305"),
-                "river" | "canal" | "stream" | "ditch" | "drain" => Some("306"),
+                "river" | "canal" if !intermittent => Some(("river", self.pick("305", "304"))),
+                "stream" if !intermittent => Some(("stream", "305")),
+                "river" | "canal" | "stream" | "ditch" | "drain" => {
+                    Some(("waterway.intermittent", "306"))
+                }
                 _ => None,
             }
         } else if let Some(barrier) = tags.get("barrier") {
             let low = height(tags).is_some_and(|h| h < 1.5);
             match barrier {
-                "wall" | "city_wall" if low => Some("513.1"),
-                "wall" | "city_wall" => Some("515"),
-                "retaining_wall" => Some("513.2"),
-                "fence" | "wire_fence" | "railing" if low => Some("516"),
-                "fence" | "wire_fence" => Some("518"),
-                "railing" | "guard_rail" => Some("516"),
+                "wall" | "city_wall" if low => Some(("wall.low", "513.1")),
+                "wall" | "city_wall" => Some(("wall", "515")),
+                "retaining_wall" => Some(("retaining_wall", "513.2")),
+                "fence" | "wire_fence" | "railing" if low => Some(("fence.low", "516")),
+                "fence" | "wire_fence" => Some(("fence", "518")),
+                "railing" | "guard_rail" => Some(("railing", "516")),
                 "hedge" if tags.is("area", "yes") => None,
-                "hedge" => Some(self.pick("411.1", "410.4")),
-                "ditch" => Some("306"),
+                "hedge" => Some(("hedge", self.pick("411.1", "410.4"))),
+                "ditch" => Some(("ditch", "306")),
                 _ => None,
             }
         } else if let Some(power) = tags.get("power") {
             match power {
-                "line" => Some(self.pick("511", "511.1")),
-                "minor_line" => Some("510"),
+                "line" => Some(("power.line", self.pick("511", "511.1"))),
+                "minor_line" => Some(("power.minor_line", "510")),
                 _ => None,
             }
         } else if tags.get("aerialway").is_some() {
             match get("aerialway") {
                 "no" | "station" | "pylon" | "goods" => None,
-                _ => Some("510"),
+                _ => Some(("aerialway", "510")),
             }
         } else if tags.is("natural", "cliff") {
-            Some("201")
+            Some(("cliff", "201"))
         } else {
             match (get("man_made"), get("location")) {
-                ("pipeline", "overhead") => Some("528"),
-                ("pipeline", "overground") => Some("529"),
-                ("cutline", _) => Some("508"),
+                ("pipeline", "overhead") => Some(("pipeline.overhead", "528")),
+                ("pipeline", "overground") => Some(("pipeline.overground", "529")),
+                ("cutline", _) => Some(("cutline", "508")),
                 _ => None,
             }
-        };
-        code.into_iter().collect()
+        }
     }
 
     /// The code and width of the strip a way is drawn as (see
@@ -397,12 +799,19 @@ impl OrienteeringStyle {
     /// houses is not left to whatever area the street runs through — most
     /// often land not to be entered.
     pub fn strip_code(&self, tags: &Tags) -> Option<(&'static str, f64, bool)> {
+        self.strip_rule(tags)
+            .map(|(_, code, width, cuts)| (code, width, cuts))
+    }
+
+    /// [`Self::strip_code`], with the rule of [`OSM_RULES`] it is drawn by
+    /// first.
+    pub fn strip_rule(&self, tags: &Tags) -> Option<(RuleId, &'static str, f64, bool)> {
         let highway = tags.get("highway")?;
         if underground(tags) || tags.is("area", "yes") {
             return None;
         }
         if matches!(tags.get("covered"), Some("arcade" | "colonnade")) && highway != "steps" {
-            return Some(("522", PORTICO_WIDTH, true));
+            return Some(("portico", "522", PORTICO_WIDTH, true));
         }
         if self.standard != Standard::Issprom || surface(tags) == Surface::Unpaved {
             return None;
@@ -419,59 +828,85 @@ impl OrienteeringStyle {
                 | "secondary_link"
         );
         let width = street_width(highway, tags)?;
-        Some((if heavy { "501.11" } else { "501.5" }, width, false))
+        Some(if heavy {
+            ("street.major", "501.11", width, false)
+        } else {
+            ("street", "501.5", width, false)
+        })
     }
 
-    /// The code of a road, a path or a stairway.
-    fn road(&self, highway: &str, tags: &Tags) -> Option<&'static str> {
+    /// The rule and the code of a road, a path or a stairway.
+    fn road(&self, highway: &str, tags: &Tags) -> Option<(RuleId, &'static str)> {
         let get = |key: &str| tags.get(key).unwrap_or("");
         let paved = surface(tags);
         let sprint = self.standard == Standard::Issprom;
-        let code = match highway {
-            "motorway" | "trunk" | "primary" | "secondary" => self.pick("501.19", "502"),
-            "motorway_link" | "trunk_link" | "primary_link" | "secondary_link" => {
-                self.pick("501.18", "502")
+        let rule = match highway {
+            "motorway" | "trunk" | "primary" | "secondary" => {
+                ("road.major", self.pick("501.19", "502"))
             }
-            "tertiary" => self.pick("501.9", "503"),
-            "tertiary_link" => self.pick("501.8", "503"),
+            "motorway_link" | "trunk_link" | "primary_link" | "secondary_link" => {
+                ("road.major_link", self.pick("501.18", "502"))
+            }
+            "tertiary" => ("road.tertiary", self.pick("501.9", "503")),
+            "tertiary_link" => ("road.tertiary_link", self.pick("501.8", "503")),
             "unclassified" | "residential" | "living_street" | "road" | "pedestrian" => match paved
             {
-                Surface::Unpaved => self.pick("505.2", "504"),
-                _ => self.pick("501.8", "503"),
+                Surface::Unpaved => ("road.minor.unpaved", self.pick("505.2", "504")),
+                _ => ("road.minor", self.pick("501.8", "503")),
             },
             "service" => match (paved, get("service")) {
-                (Surface::Unpaved, _) => self.pick("505.2", "504"),
-                (_, "parking_aisle" | "driveway" | "alley") => self.pick("501.7", "503"),
-                _ => self.pick("501.8", "503"),
+                (Surface::Unpaved, _) => ("service.unpaved", self.pick("505.2", "504")),
+                (_, "parking_aisle" | "driveway" | "alley") => {
+                    ("service.minor", self.pick("501.7", "503"))
+                }
+                _ => ("service", self.pick("501.8", "503")),
             },
             "track" => match (get("tracktype"), paved) {
-                ("grade1", _) | (_, Surface::Paved) => self.pick("501.7", "503"),
-                ("grade4" | "grade5", _) => self.pick("505", "505"),
-                _ => self.pick("505.2", "504"),
+                ("grade1", _) | (_, Surface::Paved) => ("track.paved", self.pick("501.7", "503")),
+                ("grade4" | "grade5", _) => ("track.rough", "505"),
+                _ => ("track", self.pick("505.2", "504")),
             },
             // A crossing is drawn by the street it crosses.
             "footway" if tags.is("footway", "crossing") => return None,
             "footway" | "cycleway" => match paved {
-                Surface::Unpaved => self.pick("505", "505"),
-                _ => self.pick("501.6", "505"),
+                Surface::Unpaved => ("footway.unpaved", "505"),
+                _ => ("footway", self.pick("501.6", "505")),
             },
-            "bridleway" => self.pick("506", "505"),
+            "bridleway" => ("bridleway", self.pick("506", "505")),
             "path" => {
                 let faint = matches!(
                     get("trail_visibility"),
                     "bad" | "horrible" | "no" | "intermediate"
                 ) || matches!(get("smoothness"), "horrible" | "very_horrible");
                 match paved {
-                    _ if faint => "507",
-                    Surface::Paved if sprint => "501.6",
-                    Surface::Paved => "505",
-                    _ => "506",
+                    _ if faint => ("path.faint", "507"),
+                    Surface::Paved if sprint => ("path.paved", "501.6"),
+                    Surface::Paved => ("path.paved", "505"),
+                    _ => ("path", "506"),
                 }
             }
-            "steps" => "532",
+            "steps" => ("steps", "532"),
             _ => return None,
         };
-        Some(code)
+        Some(rule)
+    }
+
+    /// The code the rule `rule` gives its example in this standard: what a
+    /// feature it is taken for is drawn with. `None` where the standard draws
+    /// none by it (ISOM has no strips of street, nor trams).
+    pub fn rule_code(&self, rule: &RuleInfo) -> Option<&'static str> {
+        let tags = Tags(
+            rule.example
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        );
+        let (id, code) = match rule.kind {
+            RuleKind::Area => self.area_rule(&tags, false)?,
+            RuleKind::Line => self.line_rule(&tags)?,
+            RuleKind::Strip => self.strip_rule(&tags).map(|(id, code, _, _)| (id, code))?,
+        };
+        (id == rule.id).then_some(code)
     }
 
     /// The codes of the point symbols a tagged node is drawn with. See
@@ -824,6 +1259,57 @@ mod tests {
                 style.strip(&tags);
             }
         }
+    }
+
+    #[test]
+    fn every_rule_is_listed_and_takes_its_own_example() {
+        let listed =
+            |id: RuleId, kind: RuleKind| OSM_RULES.iter().any(|r| r.id == id && r.kind == kind);
+        let mut ids = HashSet::new();
+        for r in OSM_RULES {
+            assert!(ids.insert(r.id), "{} twice", r.id);
+        }
+        for standard in [Standard::Issprom, Standard::Isom] {
+            let style = OrienteeringStyle::new(standard);
+            for tags in every_feature() {
+                for multipolygon in [false, true] {
+                    if let Some((id, _)) = style.area_rule(&tags, multipolygon) {
+                        assert!(listed(id, RuleKind::Area), "{id} is not listed");
+                    }
+                }
+                if let Some((id, _)) = style.line_rule(&tags) {
+                    assert!(listed(id, RuleKind::Line), "{id} is not listed");
+                }
+                if let Some((id, ..)) = style.strip_rule(&tags) {
+                    assert!(listed(id, RuleKind::Strip), "{id} is not listed");
+                }
+            }
+        }
+        let sprint = OrienteeringStyle::new(Standard::Issprom);
+        let forest = OrienteeringStyle::new(Standard::Isom);
+        for r in OSM_RULES {
+            let codes = [sprint.rule_code(r), forest.rule_code(r)];
+            assert!(
+                codes.iter().any(Option::is_some),
+                "{}: its example is another's",
+                r.id
+            );
+            // `id` panics on a code the standard does not have.
+            if let Some(code) = codes[0] {
+                sprint.id(code);
+            }
+            if let Some(code) = codes[1] {
+                forest.id(code);
+            }
+        }
+        // A paved street is a strip in sprint, a road in the forest.
+        let street = OSM_RULES.iter().find(|r| r.id == "road.minor").unwrap();
+        assert_eq!(
+            (sprint.rule_code(street), forest.rule_code(street)),
+            (None, Some("503"))
+        );
+        let street = OSM_RULES.iter().find(|r| r.id == "street").unwrap();
+        assert_eq!(sprint.rule_code(street), Some("501.5"));
     }
 
     #[test]
