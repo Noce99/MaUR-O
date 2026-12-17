@@ -16,9 +16,9 @@ photo. Planned on 2026-12-17.
 | OSM corruption and modality dropout | `src/net/photo/osm_augment.rs`, `data.rs` | done |
 | OSM branch and fusion by sum | `src/net/photo/osm.rs`, `unet.rs` | done |
 | Skipping the encoders of switched-off inputs | `unet.rs` | done |
-| Validation in three modes, OSM-copy baseline | `training.rs` | to do |
-| Warm start from a photo-only run | `training.rs` | to do |
-| Score per photo source | `training.rs` (after the run) | to do |
+| Validation in three modes, OSM-copy baseline | `training.rs` | done |
+| Warm start from a photo-only run | `training.rs` | done |
+| Score per photo source | `training.rs` (after the run) | done |
 | Flags, defaults, TUI screen, docs | `src/bin/mauro/net_photo_train.rs`, `config/defaults.toml`, `tests/data/defaults.toml`, `tui/screens/`, `README.md` | to do |
 | Descriptor | `networks/photo_to_map/resnet_unet/0.4.json` | done |
 | Inference: runs with an OSM branch still load and read photos (OSM off) | `predict.rs` | to do |
@@ -177,7 +177,8 @@ the chosen checkpoint has to work without either input. Frames without OSM have 
 mode alone.
 
 The metrics per mode are the loss, mIoU and per-class IoU (metrics that filter the batch by its
-mode tag).
+mode tag), named `[photo+osm] Loss`, `[photo] Mean IoU`, `[osm] IoU <class>`: the mode first, so
+that the TUI's monitor does not take them for the run's loss or for a class.
 
 The **OSM-copy baseline** is computed once at the start: IoU and mIoU of `osm-classi.png`
 against `classi.png` on the validation frames. It is written to the run folder
@@ -189,7 +190,8 @@ mode. A run that only matches it has learnt to copy.
 `--warm-start <run>` starts from a photo-only run's best weights:
 
 1. read the run's `training.json`. Its backbone, full channels, decoder widths, pyramid and
-   classes (names, in order) must match this run's, or the run refuses to start (usage error);
+   classes (names, in order) must match this run's, or the run refuses to start (usage error).
+   A run that already has an OSM branch is fine too: its branch is kept;
 2. build that network without the OSM branch and load the weights into it;
 3. attach a freshly built OSM branch whose projections are at zero.
 
@@ -199,8 +201,9 @@ decoder's group.
 
 ### Score per photo source
 
-After the run, the best epoch is scored on validation per `source`, in the photo + OSM and
-photo-only modes, as `scores_by_source.csv`. This tells us whether some source (old years,
+After the run, the best epoch reads **every photo** of every validation frame (not only the fixed
+one), in the photo + OSM and photo-only modes, and is scored per `source` as
+`scores_by_source.csv`. This tells us whether some source (old years,
 other sensors) reads worse.
 
 ## Compatibility

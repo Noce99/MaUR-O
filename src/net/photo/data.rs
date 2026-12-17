@@ -994,11 +994,31 @@ pub struct PhotoDataset {
     fixed_photo: bool,
     /// How often an input is switched off and OpenStreetMap spoilt.
     osm_augment: OsmAugment,
-    /// Whether each frame is read once in every mode it has.
-    every_mode: bool,
-    /// The items, as the frame and the inputs of each, where
-    /// [`every_mode`](Self::every_mode): built by [`PhotoDataset::modes`].
-    entries: Vec<(usize, Inputs)>,
+    /// How the items are laid out over the frames.
+    layout: Layout,
+    /// The items, where the layout lists them: built by
+    /// [`PhotoDataset::modes`].
+    entries: Vec<Entry>,
+}
+
+/// How a [`PhotoDataset`]'s items are laid out over its frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    /// One item a frame.
+    Frames,
+    /// One item for every mode of every frame.
+    EveryMode,
+    /// One item for every photo of every frame, in every mode with a photo.
+    EveryPhoto,
+}
+
+/// One item, where the layout lists them: which frame, which of its photos
+/// (`None` for the one the dataset picks), with which inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Entry {
+    frame: usize,
+    photo: Option<usize>,
+    inputs: Inputs,
 }
 
 impl PhotoDataset {
@@ -1015,7 +1035,7 @@ impl PhotoDataset {
             sources: SourceWeights::default(),
             fixed_photo: false,
             osm_augment: OsmAugment::none(),
-            every_mode: false,
+            layout: Layout::Frames,
             entries: Vec::new(),
         }
     }
@@ -1055,36 +1075,60 @@ impl PhotoDataset {
     /// otherwise. What a validation half wants, so that the checkpoint kept
     /// is one which reads either input alone too.
     pub fn with_every_mode(mut self) -> PhotoDataset {
-        self.every_mode = true;
+        self.layout = Layout::EveryMode;
         self.modes();
         self
     }
 
-    /// Lays out [`entries`](Self::entries) where every mode is read.
+    /// Each photo of each frame read once in every mode with a photo: with
+    /// OpenStreetMap and without where OpenStreetMap is read and the frame
+    /// has it, without otherwise. What scoring each photo source wants.
+    pub fn with_every_photo(mut self) -> PhotoDataset {
+        self.layout = Layout::EveryPhoto;
+        self.modes();
+        self
+    }
+
+    /// Lays out [`entries`](Self::entries) for the layout.
     fn modes(&mut self) {
-        self.entries = if self.every_mode {
-            (0..self.frames.len())
-                .flat_map(|i| {
-                    let modes: &[Inputs] = if self.osm && self.frames[i].osm.is_some() {
-                        &Inputs::ALL
+        let mut entries = Vec::new();
+        for (frame, data) in self.frames.iter().enumerate() {
+            let osm = self.osm && data.osm.is_some();
+            match self.layout {
+                Layout::Frames => {}
+                Layout::EveryMode => {
+                    let modes: &[Inputs] = if osm { &Inputs::ALL } else { &[Inputs::Photo] };
+                    entries.extend(modes.iter().map(|&inputs| Entry {
+                        frame,
+                        photo: None,
+                        inputs,
+                    }));
+                }
+                Layout::EveryPhoto => {
+                    let modes: &[Inputs] = if osm {
+                        &[Inputs::Both, Inputs::Photo]
                     } else {
                         &[Inputs::Photo]
                     };
-                    modes.iter().map(move |&inputs| (i, inputs))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+                    for photo in 0..data.photos.len() {
+                        entries.extend(modes.iter().map(|&inputs| Entry {
+                            frame,
+                            photo: Some(photo),
+                            inputs,
+                        }));
+                    }
+                }
+            }
+        }
+        self.entries = entries;
     }
 
-    /// How many items there are: a frame each, or a frame in each of its
-    /// modes.
+    /// How many items there are: a frame each, or as many as the layout
+    /// lists.
     pub fn len(&self) -> usize {
-        if self.every_mode {
-            self.entries.len()
-        } else {
-            self.frames.len()
+        match self.layout {
+            Layout::Frames => self.frames.len(),
+            _ => self.entries.len(),
         }
     }
 
@@ -1152,43 +1196,59 @@ impl PhotoDataset {
 
     /// The item at `index`, or an error naming what could not be read.
     ///
-    /// Where every mode is read it is the frame and mode at `index`; else
-    /// it is the frame at `index`, with the inputs
+    /// Where the layout lists the items it is the one listed at `index`;
+    /// else it is the frame at `index`, with the inputs
     /// [`inputs_of`](Self::inputs_of) says, some switched off as
     /// [`with_osm_augment`](Self::with_osm_augment) says.
     pub fn item(&self, index: usize) -> Result<PhotoItem, String> {
-        if self.every_mode {
-            let &(frame, inputs) = self
+        if self.layout != Layout::Frames {
+            let entry = *self
                 .entries
                 .get(index)
                 .ok_or_else(|| format!("no item {index}"))?;
-            return self.item_with(frame, inputs);
+            return self.read(
+                entry.frame,
+                entry.photo,
+                entry.inputs,
+                self.random(entry.frame),
+            );
         }
         let mut random = self.random(index);
         let inputs = match self.inputs_of(index) {
             Inputs::Both => self.osm_augment.draw(true, &mut random),
             other => other,
         };
-        self.read(index, inputs, random)
+        self.read(index, None, inputs, random)
     }
 
     /// The item of the frame at `index` with `inputs`, or an error naming
     /// what could not be read (OpenStreetMap asked of a frame without it
     /// among them).
     pub fn item_with(&self, index: usize, inputs: Inputs) -> Result<PhotoItem, String> {
-        self.read(index, inputs, self.random(index))
+        self.read(index, None, inputs, self.random(index))
     }
 
-    /// The item of the frame at `index` with `inputs`, drawing what it
-    /// draws from `random`.
-    fn read(&self, index: usize, inputs: Inputs, mut random: Random) -> Result<PhotoItem, String> {
+    /// The item of the frame at `index` with `inputs`, of its photo `photo`
+    /// or of the one the dataset picks, drawing what it draws from
+    /// `random`.
+    fn read(
+        &self,
+        index: usize,
+        photo: Option<usize>,
+        inputs: Inputs,
+        mut random: Random,
+    ) -> Result<PhotoItem, String> {
         let frame = self
             .frames
             .get(index)
             .ok_or_else(|| format!("no frame {index}"))?;
         let labels = read_labels(&frame.labels)?;
         let dims = labels.dimensions();
-        let chosen = &frame.photos[self.photo_of(index, &mut random)];
+        let pick = self.photo_of(index, &mut random);
+        let chosen = frame
+            .photos
+            .get(photo.unwrap_or(pick))
+            .ok_or_else(|| format!("frame {index} has no photo {photo:?}"))?;
         let photo = if inputs.photo() {
             let photo = image::open(&chosen.path)
                 .map_err(|e| format!("cannot read {}: {e}", chosen.path.display()))?
@@ -1850,6 +1910,18 @@ mod tests {
         assert!(valid.get(4).is_err());
         // Without OpenStreetMap read, a frame has one mode.
         let (frames, _) = load_frames(dir.path(), &LabelChoice::Only).unwrap();
-        assert_eq!(PhotoDataset::new(frames, 2).with_every_mode().len(), 2);
+        assert_eq!(
+            PhotoDataset::new(frames.clone(), 2).with_every_mode().len(),
+            2
+        );
+        // Every photo: the first frame with and without OpenStreetMap, the
+        // second without.
+        let every = PhotoDataset::new(frames, 2)
+            .with_osm(true)
+            .with_every_photo();
+        let modes: Vec<Inputs> = (0..every.len())
+            .map(|i| every.item(i).unwrap().inputs)
+            .collect();
+        assert_eq!(modes, [Inputs::Both, Inputs::Photo, Inputs::Photo]);
     }
 }

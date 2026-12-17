@@ -423,6 +423,24 @@ impl PhotoUNet {
         self.osm.is_some()
     }
 
+    /// This network with the OpenStreetMap branch `config` asks for: its
+    /// own where it has one and `config` wants one, a new one (which
+    /// changes nothing it answers, see [`crate::net::photo::osm`]) where it
+    /// has none, none where `config` wants none. What a warm start from
+    /// another run is built with.
+    pub fn with_osm_branch(mut self, config: &PhotoUNetConfig, device: &Device) -> PhotoUNet {
+        self.osm = if config.osm {
+            Some(
+                self.osm
+                    .take()
+                    .unwrap_or_else(|| config.osm_config().init(device)),
+            )
+        } else {
+            None
+        };
+        self
+    }
+
     /// The encoder alone: what a learning rate of its own is set for.
     pub fn encoder(&self) -> &ResNet {
         &self.encoder
