@@ -845,7 +845,7 @@ OCAD map has to be saved as `.omap` in Mapper first.
 | `--pixel-size` | the service's own | The image's ground resolution, in meters. Not with `google`. |
 | `--zoom` | the service's (`19` for Google) | With a tile service only (`--service google`, `it-bologna-2026`…): the tiles' zoom level, up to the service's highest (22 for Google, 21 for Bologna), each level up halving the pixel. |
 | `--margin` | `50` | How far beyond the map's objects to download, in meters. |
-| `--image` | `<map>_<service id>.jpg` | Where to write the image, beside the output map by default. Its world file (`.jgw`) goes beside it. |
+| `--image` | `<map>_<service id>.jpg` | Where to write the image, beside the output map by default. Its world file (`.jgw`) goes beside it, and a `.prj` naming its CRS where that is longitude and latitude, Web Mercator or UTM. |
 
 The output map defaults to the input map, rewritten in place, and only its
 template list and saved view change. The view is updated so the photo shows
@@ -860,7 +860,7 @@ in memory at a time. A map straddling two regions gets the one with photos of mo
 of it, with a warning, and black where it has none.
 
 ```bash
-mauro ortho casalecchio.omap   # writes casalecchio_it-emilia-romagna-2023.jpg + .jgw and adds the template
+mauro ortho casalecchio.omap   # writes casalecchio_it-emilia-romagna-2023.jpg + .jgw + .prj and adds the template
 ```
 
 The photos belong to the agency serving them, and the tool prints who to
@@ -2352,13 +2352,41 @@ world file beside the photo (`.jgw`, `.pgw`, `.tfw` or `.wld`, as
 what the run was trained at. A photo at another density than the run's is
 resampled to it before it is read. A run from before training recorded its
 density reads the photo as it is, and needs `--pixel-size` or a world file.
+A world file together with a `.prj` beside the photo (`photo.prj`, the
+coordinate system as WKT, as `mauro ortho`, GDAL and QGIS write it) gives the
+pixel's ground size before a world file alone does. The `.prj` is read by its
+EPSG code, or else by what it describes: longitude and latitude, Web Mercator
+and UTM (on WGS 84, ETRS89 or RDN2008) are read, anything else is refused.
 The map is written at `--scale` (1:10000) in local coordinates, centred on
-the photo; it is not georeferenced. A run which reads OpenStreetMap reads the
-photo alone here, as it was trained to as well; OpenStreetMap at this step is
-still to come. `--weights` picks a checkpoint instead
+the photo; it is not georeferenced. `--weights` picks a checkpoint instead
 of `best.bpk`, and `--gpu` the GPU, as for training.
 
-Exit codes: 0 success, 1 usage error, 2 the map could not be made.
+A run trained with OpenStreetMap reads it beside the photo where it is
+given (without, it reads the photo alone, as it was trained to as well):
+
+| Flag | What |
+| --- | --- |
+| `--osm <file.osm>` | OpenStreetMap data of the photo's ground. |
+| `--osm-download` | The same, downloaded from Overpass (`--overpass-url`) for the photo's box and 50 m round it; `--osm-save <file>` keeps it. |
+| `--osm-grid <png>` | OpenStreetMap already drawn in the run's classes, one byte a pixel at the photo's size (a dataset frame's `osm-classi.png`). |
+| `--no-photo` | Read OpenStreetMap alone; the photo gives only the grid. |
+| `--osm-image <png>` | Also write OpenStreetMap as it was read, in the classes' colours. |
+
+`--osm` and `--osm-download` draw it in the run's classes exactly as the
+dataset drew `osm-classi.png` (`src/osm_classes.rs`), on the grid the photo
+is read on, which wants a world file and a `.prj` beside the photo and a
+`classes.json` in the run that says the symbol set and each class's
+OpenStreetMap rules (training copies them from the dataset's; for a run
+from before, copy the dataset's `classes.json` in).
+
+```bash
+mauro ortho park.omap   # park_it-emilia-romagna-2023.jpg + .jgw + .prj
+mauro net photo image-to-map trainings/PhotoUNet_2026_12_17__13_04_11 park_it-emilia-romagna-2023.jpg \
+    --osm-download --osm-save park.osm --osm-image park_osm.png
+```
+
+Exit codes: 0 success, 1 usage error, 2 the map could not be made, or the
+OpenStreetMap data read, 3 OpenStreetMap could not be downloaded.
 
 ## Finding printed courses: `mauro net overprint`
 

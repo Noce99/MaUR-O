@@ -219,6 +219,7 @@ scale = 10000
 tile = 512
 tolerance = 1
 gpu = 0
+overpass_url = "https://overpass-api.de/api/interpreter"
 
 [net.image-to-map]
 same_angle = 0.05

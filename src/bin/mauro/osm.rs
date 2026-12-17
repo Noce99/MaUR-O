@@ -736,7 +736,7 @@ const RETRY_AFTER: [u64; 2] = [5, 15];
 /// is asked again, [`RETRY_AFTER`]; one which cannot be reached at all is
 /// not. Exit code 3 where there is no answer, or one that says the query
 /// failed.
-fn download(url: &str, area: &BBox, routes: bool) -> Result<String, (ExitCode, String)> {
+pub(crate) fn download(url: &str, area: &BBox, routes: bool) -> Result<String, (ExitCode, String)> {
     let failed = |e: String| {
         (
             ExitCode::from(3),

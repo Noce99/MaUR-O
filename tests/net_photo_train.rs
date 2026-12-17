@@ -379,6 +379,7 @@ fn a_run_with_openstreetmap_warm_starts_and_scores_every_mode_and_source() {
         .args(["--pixel-size", "0.5"])
         .assert()
         .success();
+    openstreetmap_is_read_beside_the_photo(dir.path(), &run, &first, &photo);
 
     // A warm start from a run of another backbone is a usage error.
     let refused = dir.path().join("refused");
@@ -392,4 +393,147 @@ fn a_run_with_openstreetmap_warm_starts_and_scores_every_mode_and_source() {
         .code(1)
         .stderr(predicates::str::contains("backbone"));
     assert!(!refused.exists());
+}
+
+/// `mauro net photo image-to-map` with OpenStreetMap: a grid of classes as
+/// it is, or a file of data drawn in the run's classes where the photo is
+/// on the earth (its world file and `.prj`); each refused where what it
+/// wants is missing.
+fn openstreetmap_is_read_beside_the_photo(dir: &Path, run: &Path, photo_only: &Path, photo: &Path) {
+    let read = |run: &Path| {
+        let mut command = mauro();
+        command
+            .args(["net", "photo", "image-to-map"])
+            .arg(run)
+            .arg(photo)
+            .arg(dir.join("simple.omap"));
+        command
+    };
+
+    // A grid of OpenStreetMap's classes, read with the photo or alone.
+    let grid = dir.join("osm-classi.png");
+    GrayImage::from_fn(64, 64, |x, _| Luma([if x < 32 { 1 } else { 2 }]))
+        .save(&grid)
+        .unwrap();
+    read(run)
+        .arg("--osm-grid")
+        .arg(&grid)
+        .args(["--pixel-size", "0.5"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("reading photo+osm"));
+    let shown = dir.join("osm.png");
+    read(run)
+        .arg("--osm-grid")
+        .arg(&grid)
+        .args(["--pixel-size", "0.5", "--no-photo", "--osm-image"])
+        .arg(&shown)
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("reading osm"));
+    assert_eq!(image::open(&shown).unwrap().dimensions(), (64, 64));
+    // A grid of another size than the photo's; a photo-only run; nothing
+    // to read alone.
+    let small = dir.join("small.png");
+    GrayImage::new(8, 8).save(&small).unwrap();
+    read(run)
+        .arg("--osm-grid")
+        .arg(&small)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("the photo's"));
+    read(photo_only)
+        .arg("--osm-grid")
+        .arg(&grid)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("trained without OpenStreetMap"));
+    read(run)
+        .arg("--no-photo")
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("--osm-grid"));
+
+    // OpenStreetMap data: a building 10 m square, on a photo in UTM 32N.
+    let place = maur_o::world_file::RasterPlace {
+        world: maur_o::world_file::WorldFile {
+            a: 0.5,
+            d: 0.0,
+            b: 0.0,
+            e: -0.5,
+            c: 686_000.25,
+            f: 4_931_000.0 - 0.25,
+        },
+        crs: maur_o::world_file::Crs::Utm {
+            zone: 32,
+            south: false,
+        },
+    };
+    let nodes: String = [(20.0, 20.0), (40.0, 20.0), (40.0, 40.0), (20.0, 40.0)]
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, y))| {
+            let (lon, lat) = place.lon_lat((x, y));
+            format!(r#"<node id="{}" lat="{lat}" lon="{lon}"/>"#, i + 1)
+        })
+        .collect();
+    let osm = dir.join("ortho.osm");
+    std::fs::write(
+        &osm,
+        format!(
+            r#"<?xml version="1.0"?><osm version="0.6">{nodes}
+            <way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+              <tag k="building" v="yes"/></way></osm>"#
+        ),
+    )
+    .unwrap();
+    // The run's classes.json says nothing of OpenStreetMap yet.
+    read(run)
+        .arg("--osm")
+        .arg(&osm)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("classes.json"));
+    let classes = run.join("classes.json");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&classes).unwrap()).unwrap();
+    value["symbol_set"] = serde_json::json!({"key": "issprom", "name": "ISSprOM 2019-2"});
+    value["classes"][0]["osm"] = serde_json::json!(["building"]);
+    std::fs::write(&classes, value.to_string()).unwrap();
+    // No world file nor .prj yet.
+    read(run)
+        .arg("--osm")
+        .arg(&osm)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("neither a world file nor a .prj"));
+    std::fs::write(
+        photo.with_extension("pgw"),
+        "0.5\n0\n0\n-0.5\n686000.25\n4930999.75\n",
+    )
+    .unwrap();
+    std::fs::write(photo.with_extension("prj"), place.crs.to_wkt()).unwrap();
+    let drawn = dir.join("drawn.png");
+    read(run)
+        .arg("--osm")
+        .arg(&osm)
+        .arg("--osm-image")
+        .arg(&drawn)
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("UTM zone 32N"))
+        .stdout(predicates::str::contains("1 ways"))
+        .stdout(predicates::str::contains("reading photo+osm"));
+    // The building where it is, in its class's colour; the rest the
+    // background's.
+    let drawn = image::open(&drawn).unwrap().to_rgb8();
+    let colour = |hex: &str| {
+        let v = u32::from_str_radix(&hex[1..], 16).unwrap();
+        [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+    };
+    let building = colour(value["classes"][0]["color"].as_str().unwrap());
+    let background = colour(value["background"]["color"].as_str().unwrap());
+    assert_eq!(drawn.get_pixel(30, 30).0, building);
+    assert_eq!(drawn.get_pixel(5, 5).0, background);
+    assert_eq!(drawn.get_pixel(50, 50).0, background);
 }

@@ -24,6 +24,13 @@ const TILE: usize = 7;
 const OVERLAP: usize = 8;
 const TOLERANCE: usize = 9;
 const CLASSES_IMAGE: usize = 10;
+const OSM: usize = 11;
+const OSM_DOWNLOAD: usize = 12;
+const OSM_SAVE: usize = 13;
+const OVERPASS_URL: usize = 14;
+const OSM_GRID: usize = 15;
+const NO_PHOTO: usize = 16;
+const OSM_IMAGE: usize = 17;
 
 /// What a photo run folder says about itself, without loading its weights.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +39,8 @@ struct RunLook {
     classes: PhotoClasses,
     ground_resolution: Option<f64>,
     best: bool,
+    /// Whether the network reads OpenStreetMap beside the photo.
+    osm: bool,
 }
 
 impl RunLook {
@@ -52,6 +61,7 @@ impl RunLook {
             classes,
             ground_resolution: config.ground_resolution,
             best: run.join("best.bpk").is_file(),
+            osm: config.osm,
         })
     }
 }
@@ -88,6 +98,13 @@ impl NetPhotoImageToMap {
                 Field::text("Overlap").arg("overlap").unit("px"),
                 Field::text("Tolerance").arg("tolerance").unit("px"),
                 Field::text("Classes image").arg("classes_image"),
+                Field::path("OSM file", Pick::Files(&["osm"])).arg("osm"),
+                Field::toggle("Download OSM").arg("osm_download"),
+                Field::text("Save OSM").arg("osm_save"),
+                Field::text("Overpass URL").arg("overpass_url"),
+                Field::path("OSM grid", Pick::Files(&["png"])).arg("osm_grid"),
+                Field::toggle("No photo").arg("no_photo"),
+                Field::text("OSM image").arg("osm_image"),
             ],
         );
         let default_gpu = form.default(GPU).unwrap_or("0").to_string();
@@ -100,6 +117,7 @@ impl NetPhotoImageToMap {
             gpus: Snapshot::default(),
             look: None,
         };
+        screen.show_osm();
         screen.tick();
         screen
     }
@@ -115,6 +133,19 @@ impl NetPhotoImageToMap {
         };
         self.look = look;
         self.form.set_problem(RUN, problem);
+        self.show_osm();
+    }
+
+    /// The OpenStreetMap fields, for a run that reads it (or one not yet
+    /// picked); the download's own while downloading.
+    fn show_osm(&mut self) {
+        let reads = self.look.as_ref().is_none_or(|look| look.osm);
+        for field in [OSM, OSM_DOWNLOAD, OSM_GRID, NO_PHOTO, OSM_IMAGE] {
+            self.form.show(field, reads);
+        }
+        let downloading = reads && self.form.on(OSM_DOWNLOAD);
+        self.form.show(OSM_SAVE, downloading);
+        self.form.show(OVERPASS_URL, downloading);
     }
 }
 
@@ -134,6 +165,9 @@ impl Tool for NetPhotoImageToMap {
     fn changed(&mut self, field: usize) {
         if field == RUN {
             self.read_run();
+        }
+        if field == OSM_DOWNLOAD {
+            self.show_osm();
         }
     }
 
@@ -165,6 +199,16 @@ impl Tool for NetPhotoImageToMap {
                 },
             ),
         ];
+        lines.push(pair(
+            "OSM",
+            if !look.osm {
+                "not read: photo only".to_string()
+            } else if look.classes.draws_osm() {
+                "read beside the photo".to_string()
+            } else {
+                "read, but classes.json has no OSM rules: OSM grid only".to_string()
+            },
+        ));
         if !look.best {
             lines.push(pair("Weights", "no best.bpk yet".to_string()).yellow());
         }
@@ -202,6 +246,13 @@ impl Tool for NetPhotoImageToMap {
         form.push_option(&mut args, OVERLAP, "--overlap");
         form.push_option(&mut args, TOLERANCE, "--tolerance");
         form.push_option(&mut args, CLASSES_IMAGE, "--classes-image");
+        form.push_option(&mut args, OSM, "--osm");
+        form.push_flag(&mut args, OSM_DOWNLOAD, "--osm-download");
+        form.push_option(&mut args, OSM_SAVE, "--osm-save");
+        form.push_option(&mut args, OVERPASS_URL, "--overpass-url");
+        form.push_option(&mut args, OSM_GRID, "--osm-grid");
+        form.push_flag(&mut args, NO_PHOTO, "--no-photo");
+        form.push_option(&mut args, OSM_IMAGE, "--osm-image");
         Ok(args)
     }
 }
@@ -210,7 +261,8 @@ impl Tool for NetPhotoImageToMap {
 mod tests {
     use super::*;
     use crate::tui::form::command;
-    use crate::tui::form::tests::type_into;
+    use crate::tui::form::tests::{press, type_into};
+    use ratatui::crossterm::event::KeyCode;
 
     fn screen() -> NetPhotoImageToMap {
         NetPhotoImageToMap::with(Probe::fixed(Snapshot::default()), false)
@@ -231,6 +283,23 @@ mod tests {
         assert_eq!(
             command(&screen).unwrap()[5..],
             ["--pixel-size", "0.5", "--classes-image", "classes.png"]
+        );
+    }
+
+    #[test]
+    fn openstreetmap_is_downloaded_and_read_alone() {
+        let mut screen = screen();
+        type_into(&mut screen.form, RUN, "trainings/run");
+        type_into(&mut screen.form, PHOTO, "ortho.jpg");
+        assert!(!screen.form.shown(OSM_SAVE));
+        press(&mut screen.form, OSM_DOWNLOAD, KeyCode::Char(' '));
+        screen.changed(OSM_DOWNLOAD);
+        assert!(screen.form.shown(OSM_SAVE) && screen.form.shown(OVERPASS_URL));
+        type_into(&mut screen.form, OSM_SAVE, "ortho.osm");
+        press(&mut screen.form, NO_PHOTO, KeyCode::Char(' '));
+        assert_eq!(
+            command(&screen).unwrap()[5..],
+            ["--osm-download", "--osm-save", "ortho.osm", "--no-photo"]
         );
     }
 

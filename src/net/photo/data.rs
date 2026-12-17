@@ -97,13 +97,21 @@ pub const BACKGROUND: u8 = 0;
 pub const IGNORE: u8 = 255;
 
 /// The classes of a dataset: a name and a colour each, the background's
-/// first.
-#[derive(Clone, Debug, PartialEq)]
+/// first, and how OpenStreetMap is drawn in them.
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct PhotoClasses {
     /// The name of class `i`, `names[0]` the background's.
     pub names: Vec<String>,
     /// What class `i` is drawn in, as RGB.
     pub colors: Vec<[u8; 3]>,
+    /// The symbol set the classes are of (`symbol_set.name` of
+    /// `classes.json`, "ISSprOM 2019-2"): the standard OpenStreetMap is drawn
+    /// to ([`crate::osm_classes`]). `None` where the file does not say.
+    pub symbol_set: Option<String>,
+    /// The OpenStreetMap rules (ids of [`crate::osm_orienteering::OSM_RULES`])
+    /// whose features class `i` is (`classes[].osm`); `osm[0]`, the
+    /// background's, always empty. As long as `names`.
+    pub osm: Vec<Vec<String>>,
 }
 
 /// One class as `classes.json` writes it.
@@ -113,6 +121,14 @@ struct ClassEntry {
     name: String,
     #[serde(default)]
     color: Option<String>,
+    #[serde(default)]
+    osm: Vec<String>,
+}
+
+/// `symbol_set` of `classes.json`.
+#[derive(Deserialize)]
+struct SymbolSetEntry {
+    name: String,
 }
 
 /// `classes.json`, as much of it as is read.
@@ -121,6 +137,8 @@ struct ClassesFile {
     #[serde(default)]
     background: Option<ClassEntry>,
     classes: Vec<ClassEntry>,
+    #[serde(default)]
+    symbol_set: Option<SymbolSetEntry>,
 }
 
 /// `#rrggbb` as RGB.
@@ -169,6 +187,7 @@ impl PhotoClasses {
             ));
         }
         let mut classes = PhotoClasses::numbered(count);
+        classes.symbol_set = file.symbol_set.map(|s| s.name);
         if let Some(background) = &file.background {
             classes.names[0] = background.name.clone();
             if let Some(color) = background.color.as_deref().and_then(parse_color) {
@@ -186,6 +205,7 @@ impl PhotoClasses {
             if let Some(color) = class.color.as_deref().and_then(parse_color) {
                 classes.colors[class.index] = color;
             }
+            classes.osm[class.index] = class.osm.clone();
         }
         Ok(classes)
     }
@@ -204,6 +224,8 @@ impl PhotoClasses {
                 })
                 .collect(),
             colors: (0..count).map(fallback_color).collect(),
+            symbol_set: None,
+            osm: vec![Vec::new(); count],
         }
     }
 
@@ -227,20 +249,33 @@ impl PhotoClasses {
                 format!("class {index}")
             });
             self.colors.push(fallback_color(index));
+            self.osm.push(Vec::new());
         }
         self
     }
 
-    /// Writes them as `classes.json` is written, for a run folder.
+    /// Whether OpenStreetMap can be drawn in them: their symbol set is
+    /// known and some class has OpenStreetMap rules.
+    pub fn draws_osm(&self) -> bool {
+        self.symbol_set.is_some() && self.osm.iter().any(|rules| !rules.is_empty())
+    }
+
+    /// Writes them as `classes.json` is written, for a run folder: with the
+    /// symbol set and each class's OpenStreetMap rules, so that a run can
+    /// draw OpenStreetMap as its dataset did.
     pub fn write(&self, path: &Path) -> Result<(), String> {
         let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
-        let value = serde_json::json!({
+        let mut value = serde_json::json!({
             "background": { "index": 0, "name": self.names[0], "color": hex(self.colors[0]) },
             "ignore": { "index": IGNORE, "name": "ignore" },
             "classes": (1..self.len()).map(|i| serde_json::json!({
                 "index": i, "name": self.names[i], "color": hex(self.colors[i]),
+                "osm": self.osm.get(i).cloned().unwrap_or_default(),
             })).collect::<Vec<_>>(),
         });
+        if let Some(name) = &self.symbol_set {
+            value["symbol_set"] = serde_json::json!({ "name": name });
+        }
         let text = serde_json::to_string_pretty(&value)
             .map_err(|e| format!("cannot write the classes: {e}"))?;
         std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
@@ -1667,7 +1702,9 @@ mod tests {
         std::fs::write(
             &path,
             r##"{"background": {"index": 0, "name": "background", "color": "#ffffff"},
-                "classes": [{"index": 1, "name": "buildings", "color": "#808080"},
+                "symbol_set": {"key": "issprom", "name": "ISSprOM 2019-2"},
+                "classes": [{"index": 1, "name": "buildings", "color": "#808080",
+                             "osm": ["building", "canopy"]},
                             {"index": 2, "name": "water", "color": "#1e90ff"}]}"##,
         )
         .unwrap();
@@ -1677,6 +1714,10 @@ mod tests {
             ["background", "buildings", "water", "class 3"]
         );
         assert_eq!(classes.colors[2], [0x1e, 0x90, 0xff]);
+        assert_eq!(classes.symbol_set.as_deref(), Some("ISSprOM 2019-2"));
+        assert_eq!(classes.osm[1], ["building", "canopy"]);
+        assert!(classes.osm[0].is_empty() && classes.osm[3].is_empty());
+        assert!(classes.draws_osm());
         let again = dir.path().join("again.json");
         classes.write(&again).unwrap();
         assert_eq!(PhotoClasses::read(&again).unwrap(), classes);

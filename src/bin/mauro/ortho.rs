@@ -43,7 +43,9 @@
 //! The image is a JPEG beside the output map, named after it with the
 //! service's id (`forest.omap` → `forest_it-emilia-romagna-2023.jpg`) unless
 //! `--image` says otherwise, with the world file Mapper places it by
-//! (`.jgw`). It is added as the map's bottom-most template and made visible
+//! (`.jgw`) and, where its CRS is one of longitude and latitude, Web
+//! Mercator or UTM, a `.prj` saying which (as WKT on WGS 84), so that other
+//! tools can place it too (`mauro net photo image-to-map`). It is added as the map's bottom-most template and made visible
 //! in the map's saved view. The output map defaults to the input map itself:
 //! nothing but its template list and view change. Running it again
 //! re-downloads the image and leaves the map's templates as they are.
@@ -83,6 +85,7 @@ use maur_o::orthophoto::{
 use maur_o::orthophoto_services::{tile_service, GOOGLE, SERVICES, TILE_SERVICES};
 use maur_o::progress::Progress;
 use maur_o::stats::coordinate_bounds;
+use maur_o::world_file::{prj_of, Crs};
 use maur_o::xml_reader::read_xml_map_str;
 
 /// The most pixels one stitched image may have: 900 MB of RGB in memory.
@@ -399,7 +402,23 @@ fn run(args: Args) -> Result<(), Failure> {
         let world_file = world_file_path(&path);
         std::fs::write(&world_file, piece_grid.world_file())
             .map_err(|e| fail(4, format!("cannot write {}: {e}", world_file.display())))?;
-        println!("Wrote {} and {}", path.display(), world_file.display());
+        // What the world file's numbers are in, for tools other than
+        // Mapper (which takes it from the map): `mauro net photo
+        // image-to-map` places the photo on the earth by it.
+        match Crs::from_epsg(i64::from(epsg)) {
+            Some(crs) => {
+                let prj = prj_of(&path);
+                std::fs::write(&prj, crs.to_wkt())
+                    .map_err(|e| fail(4, format!("cannot write {}: {e}", prj.display())))?;
+                println!(
+                    "Wrote {}, {} and {}",
+                    path.display(),
+                    world_file.display(),
+                    prj.display()
+                );
+            }
+            None => println!("Wrote {} and {}", path.display(), world_file.display()),
+        }
 
         let absolute = std::path::absolute(&path)
             .map_err(|e| fail(4, format!("cannot place {}: {e}", path.display())))?;

@@ -21,8 +21,8 @@ photo. Planned on 2026-12-17.
 | Score per photo source | `training.rs` (after the run) | done |
 | Flags, defaults, TUI screen, docs | `src/bin/mauro/net_photo_train.rs`, `config/defaults.toml`, `tests/data/defaults.toml`, `tui/screens/`, `README.md` | done |
 | Descriptor | `networks/photo_to_map/resnet_unet/0.4.json` | done |
-| Inference: runs with an OSM branch still load and read photos (OSM off) | `predict.rs` | done |
-| **Later:** OSM at inference (download, rasterize to classes as the dataset did) | — | next to-do, not in this plan |
+| Inference: runs with an OSM branch read photos with OSM, without, or OSM alone | `predict.rs`, `osm_classes.rs`, `world_file.rs` | done |
+| **Later:** OSM at inference (download, rasterize to classes as the dataset did) | `mds/PhotoOsmInference.md` | done |
 | **Later:** loss weighted up where OSM disagrees with the ground truth | — | future idea |
 
 ## The dataset
