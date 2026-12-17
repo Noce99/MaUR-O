@@ -1,0 +1,244 @@
+# The defaults of every `mauro` option, one table per subcommand
+# (`[net.train]` is `mauro net train`), one key per clap argument id.
+#
+# This file is where they come from: the clap definitions in src/bin/mauro/
+# carry none of their own, and `mauro` applies these when it builds its parser
+# (src/bin/mauro/defaults.rs). It is read at run time when it is found -- the
+# file named by $MAURO_DEFAULTS, else this one, in the source tree the binary
+# was built from -- and the copy compiled into the binary is used otherwise.
+#
+# The terminal interface writes here too: Ctrl+D on a field makes what it holds
+# that option's default. Kept in git, so the history of a default is this
+# file's.
+
+[render]
+resolution = 3
+frame = 50
+
+[benchmark.create]
+resolution = 3
+frame = 50
+filter = ""
+
+[benchmark.run]
+results = "Results"
+tolerance = 3
+crops = 0
+crop_size = 128
+zoom = 512
+overview = 2000
+filter = ""
+
+[dem]
+results = "Results"
+config = "config/contours_to_raster.conf"
+equidistance = 5
+
+[dem-eval]
+results = "Results"
+
+[osm]
+size = "1km"
+overpass_url = "https://overpass-api.de/api/interpreter"
+max_area = 25
+standard = "issprom"
+details = 3
+bundle_width = 12
+stop_merge = 3
+
+[ortho]
+margin = 50
+
+[terrain]
+margin = 50
+
+[contours]
+equidistance = 5
+index = 5
+smooth = 2
+min_length = 20
+
+[tiles.build]
+standard = "auto"
+zoom = 14
+min_zoom = 0
+buffer = 0.03125
+grid_cm = 5
+
+[tiles.query]
+size = "1km"
+
+[tiles.serve]
+host = "127.0.0.1"
+port = 8080
+
+[net.dataset]
+folder = "dataset/map_to_omap_datasets/almost_issprom_10000"
+layout_size = 4
+background_cell_size = 40
+maps = 10000
+empty_sides = 0.5
+interior_lines = "1.0"
+transparent_areas = 0.1
+point_symbols = 0.8
+content = "areas-lines-points"
+resolution = 3
+frame = 5
+seed = 0
+min_resolution = 1
+max_resolution = 4
+symbol_set = "symbols_sets/almost_ISSprOM.omap"
+
+[net.describe]
+model = "all"
+networks_dir = "networks"
+
+[net.grid-to-map]
+tolerance = 0
+same_angle = 0.01
+layout_size = 3
+background_cell_size = 150
+frame = 50
+resolution = 3
+
+[net.train]
+trainings = "trainings"
+gpu = 1
+model = "unet"
+epochs = 60
+batch_size = 13
+crop = 96
+crops_per_map = 6
+base_channels = 64
+learning_rate = 0.0003
+angle_weight = 0.2
+line_weight = 15
+point_weight = 1
+scale_weight = 1
+weight_decay = 0.1
+patience = 10
+train_share = 0.8
+workers = 4
+image_valid = 3
+seed = 0
+size = 64
+depth = 4
+control_points = 8
+samples = 24
+temperature_start = 0.08
+temperature_end = 0.012
+dataset = "dataset/map_to_omap_datasets/almost_issprom_10000"
+
+[net.photo.train]
+trainings = "trainings"
+gpu = 1
+backbone = "resnet34"
+full_channels = 32
+epochs = 30
+batch_size = 8
+learning_rate = 0.0005
+encoder_lr_share = 0.1
+weight_decay = 0.0001
+split_block = 2000
+valid_share = 0.15
+color_jitter = 0.2
+blur_chance = 0.3
+patience = 8
+workers = 4
+seed = 0
+osm_dropout = 0.3
+photo_dropout = 0.15
+osm_corruption = 0.5
+osm_shift = 2
+
+[net.overprint.show]
+dataset = "dataset/overprint-v1"
+into = "overprint_samples"
+count = 16
+split = "train"
+course = "any"
+seed = 0
+
+[net.terrain.show]
+dataset = "dataset/mask-v1"
+into = "terrain_samples"
+count = 16
+split = "train"
+long_side = 1024
+seed = 0
+
+[net.terrain.train]
+dataset = "dataset/mask-v2"
+trainings = "trainings"
+gpu = 1
+epochs = 25
+samples_per_map = 8
+batch_size = 1
+long_side = 1024
+learning_rate = 0.001
+weight_decay = 0.0001
+dice_weight = 1.0
+train_split = "train"
+valid_split = "val"
+valid_share = 0.2
+patience = 15
+workers = 4
+seed = 0
+
+[net.terrain.image-to-mask]
+weights = "best.bpk"
+tolerance = 1.0
+min_area = 64.0
+overlay_every = 1
+gpu = 1
+
+[net.overprint.train]
+dataset = "dataset/overprint-v1"
+trainings = "trainings"
+gpu = 1
+epochs = 40
+batch_size = 6
+batch_pixels = 6000000
+max_pixels = 5000000
+learning_rate = 0.001
+weight_decay = 0.0001
+min_scale = 0.8
+max_scale = 1.1
+color_jitter = 0.1
+course_weight = 2.0
+positive_cell_weight = 5.0
+cell_loss_weight = 1.0
+sharpness = 8.0
+recall = 0.98
+patience = 10
+workers = 4
+seed = 0
+
+[net.photo.image-to-map]
+scale = 10000
+tile = 512
+tolerance = 1
+gpu = 0
+
+[net.image-to-map]
+same_angle = 0.05
+line_threshold = 0.5
+min_line = 6
+point_threshold = 0.3
+outline_cover = 0.6
+
+[net.web]
+runs = "trainings"
+bind = "0.0.0.0"
+port = 8080
+
+[net.show-batches]
+into = "batches"
+batches = 2
+batch_size = 4
+crop = 256
+crops_per_map = 8
+train_share = 0.8
+split = "valid"
+seed = 0
+margin = 0

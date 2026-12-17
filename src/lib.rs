@@ -24,7 +24,9 @@
 //! is drawn to? And [`dem`] shades a model of the ground, so that terrain
 //! can be seen at all, while [`dem_geo_tiff_evaluator`] scores a predicted
 //! one against a ground truth. [`course`] lays a course out over a map: where the
-//! circles, the lines between them and the numbers beside them go. And
+//! circles, the lines between them and the numbers beside them go;
+//! [`overprint`] draws one onto a picture of a map, in a different look each
+//! time, for a network to learn to find courses on. And
 //! [`svg`] writes the same drawing the renderer makes out as vector paths
 //! rather than pixels. [`stats`] counts what a map holds — its objects, the
 //! symbols it uses, how far its lines run and how much ground it covers —
@@ -126,12 +128,76 @@
 //! pixel that disagrees; and [`archive_info`], [`progress`] and [`report`] are
 //! the small pieces the `mauro benchmark create` and `mauro benchmark run` tools are assembled
 //! from.
+//!
+//! # Generating maps
+//!
+//! The maps which exist are never enough, and never put a symbol next to the
+//! symbol which breaks it. [`dataset`] generates new ones out of nothing but
+//! an existing symbol set, and is what the `mauro net dataset` tool is
+//! built on: [`symbol_kinds`] sorts a symbol set into what its symbols are
+//! for and works out what may be drawn over what and still be seen,
+//! [`layout`] divides a square of ground into cells with wandering
+//! boundaries — which are then filled with the set's opaque areas, lined
+//! along their sides, covered with see-through areas and scattered with
+//! point symbols — [`path_builder`] turns a shape in meters into the
+//! coordinates a file holds, and [`random`] is where every choice any of
+//! them makes comes from — seeded by hand, so that a generated map can be
+//! generated again.
+//!
+//! A generated map is also the one map whose answer is known, which makes a
+//! folder of them a training set: [`ground_truth`] writes down what each
+//! pixel of a generated map's image is, as the tensor a model is scored
+//! against, out of the very decisions the map was drawn from;
+//! [`line_truth`] and [`point_truth`] are the layers over it — the lines as a
+//! yes-or-no per line symbol, the point symbols as a heatmap per symbol
+//! peaking where each point is — rebuilt from the map file itself.
+//! [`label_set`] says what the classes of those answers are: a class per
+//! symbol, or — where a table comes with the set — the fewer things a
+//! picture shows, a building as its fill and its outline, a road as a strip
+//! of paved area and its borders, two symbols which look alike as one.
+//!
+//! # Reading an answer back
+//!
+//! [`vectorize`] closes the loop. An answer about a map — the labels a
+//! dataset holds, or what a model said when it was shown the picture — is a
+//! grid of symbols, and this turns that grid back into the map it describes:
+//! the regions its cells form, as bezier paths with the corners rounded off
+//! the staircase, drawn with an existing symbol set and written out by
+//! [`xml_writer`]. It is what the `mauro net grid-to-map` tool is built on.
+//! [`line_vector`] and [`point_vector`] do the same for the layers over the
+//! ground: a line symbol's band thinned and traced into paths, a point
+//! symbol's heatmap read at its peaks.
+//! [`tree_vector`] is the same step for an answer which is already vector: a
+//! tree of cuts, which it turns into polygons directly, with no grid between.
+//! [`assemble`] comes before them where the classes are a table's parts:
+//! it runs the table backwards on the grids, so a fill and the outline round
+//! it are written as the one symbol that drew them, a strip of paved area
+//! and its borders as a road of its width.
+//!
+//! # Answering for itself
+//!
+//! [`net`] is where the answer comes from when nobody wrote one down: a
+//! U-Net shown a rendered map and asked which of the symbol set's opaque
+//! areas each pixel is, trained on the folders [`dataset`] wrote and scored
+//! against the tensors [`ground_truth`] holds. It is what the `train` and
+//! `mauro net image-to-map` tools are built on, and the backend it is built against —
+//! pure Rust by default, `--features wgpu` or `--features cuda` otherwise —
+//! is a Cargo feature, since burn takes its backend as a type parameter.
+//! [`net::photo`] is its other network, which reads aerial photos rather than
+//! drawings: a U-Net on a ResNet pretrained on ImageNet, answering a class of
+//! a simplified map for every pixel, behind `mauro net photo train`, and
+//! read back into a map by `mauro net photo image-to-map`
+//! ([`net::photo::predict`]). Where a dataset has OpenStreetMap's own idea
+//! of the classes it reads that too, through a light branch of its own
+//! ([`net::photo::osm`]), trained to read either input alone as well
+//! ([`net::photo::osm_augment`]).
 
 // Every public item carries a doc comment; this keeps it that way.
 #![warn(missing_docs)]
 
 pub mod all_symbols;
 pub mod archive_info;
+pub mod assemble;
 pub mod bundle;
 pub mod bus;
 pub mod contour_geometry;
@@ -142,6 +208,7 @@ pub mod contours_to_raster_config;
 pub mod contours_to_raster_svg;
 pub mod course;
 pub(crate) mod curve_fit;
+pub mod dataset;
 pub mod dem;
 pub mod dem_from_contours;
 pub mod dem_geo_tiff_evaluator;
@@ -149,7 +216,12 @@ pub mod differences;
 pub mod geometry;
 pub mod geotiff;
 pub mod gravity_model;
+pub mod ground_truth;
 pub mod image_template;
+pub mod label_set;
+pub mod layout;
+pub mod line_truth;
+pub mod line_vector;
 pub mod map;
 pub mod map_areas;
 pub mod mot;
@@ -166,6 +238,7 @@ pub mod mot_patterns;
 pub mod mot_render;
 pub mod mot_symbols;
 pub mod naming;
+pub mod net;
 pub mod ocd;
 pub mod ocd_crs;
 pub mod orthophoto;
@@ -175,8 +248,13 @@ pub mod osm_convert;
 pub mod osm_download;
 pub mod osm_orienteering;
 pub mod osm_style;
+pub mod overprint;
+pub mod path_builder;
+pub mod point_truth;
+pub mod point_vector;
 pub mod progress;
 pub mod qbezier;
+pub mod random;
 pub mod render;
 pub mod renderer;
 pub mod report;
@@ -192,9 +270,12 @@ pub mod step4_elevation;
 pub mod step5_elevation_raster;
 pub mod step5_gravity_raster;
 pub mod svg;
+pub mod symbol_kinds;
 pub mod terrain;
 pub mod terrain_services;
 pub mod text;
+pub mod tree_vector;
 pub mod validate;
+pub mod vectorize;
 pub mod xml_reader;
 pub mod xml_writer;

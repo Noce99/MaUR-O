@@ -62,11 +62,11 @@ pub struct Args {
     archives: Vec<PathBuf>,
 
     /// The address to listen on.
-    #[arg(long, default_value = "127.0.0.1")]
+    #[arg(long)]
     host: String,
 
     /// The port to listen on; 0 picks a free one.
-    #[arg(long, default_value_t = 8080)]
+    #[arg(long)]
     port: u16,
 
     /// How many threads draw tiles; one per core by default.

@@ -4,11 +4,13 @@
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
+
+mod common;
 use maur_o::orthophoto::Grid;
 use maur_o::terrain::ElevationGrid;
 
 fn contours() -> Command {
-    let mut command = Command::cargo_bin("mauro").unwrap();
+    let mut command = common::mauro().unwrap();
     command.arg("contours");
     command
 }

@@ -49,7 +49,7 @@ pub struct Args {
     around: Option<String>,
 
     /// The side of the square around --around: 2km, 500m or metres.
-    #[arg(long, default_value = "1km", value_name = "SIZE")]
+    #[arg(long, value_name = "SIZE")]
     size: String,
 
     /// The area as min_lon,min_lat,max_lon,max_lat in degrees.

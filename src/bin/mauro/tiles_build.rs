@@ -136,22 +136,22 @@ pub struct Args {
     /// what it says and what its symbols are (`auto`), or all in one. One
     /// archive holds one symbol set: with several, the archives are written as
     /// FILE with `.isom` or `.issprom` before its extension.
-    #[arg(long, value_enum, default_value = "auto")]
+    #[arg(long, value_enum)]
     standard: StandardArg,
 
     /// The finest zoom level, where every object is kept as drawn.
-    #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u8).range(1..=20))]
+    #[arg(long, value_parser = clap::value_parser!(u8).range(1..=20))]
     zoom: u8,
 
     /// The coarsest zoom level. The levels between are generalised by the
     /// symbols' own rules, and those too coarse for any symbol to appear at have
     /// only the area each map covers.
-    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=20), value_name = "ZOOM")]
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=20), value_name = "ZOOM")]
     min_zoom: u8,
 
     /// How far past its edge a tile keeps what it holds, as a fraction of the
     /// tile's side (0 to 0.5).
-    #[arg(long, default_value_t = 0.03125, value_parser = parse_buffer, value_name = "FRACTION")]
+    #[arg(long, value_parser = parse_buffer, value_name = "FRACTION")]
     buffer: f64,
 
     /// Keep each area's fill pattern where its map lays it out (from the
@@ -162,7 +162,7 @@ pub struct Args {
     own_patterns: bool,
 
     /// Resolution of the nodes, in centimetres of Mercator.
-    #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=100), value_name = "CM")]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100), value_name = "CM")]
     grid_cm: u32,
 
     /// A cross-reference table saying which symbol of the standard each symbol

@@ -74,12 +74,12 @@ pub struct Args {
     dtm: PathBuf,
 
     /// The vertical distance between two contours, in meters.
-    #[arg(long, short, value_name = "METERS", default_value_t = 5.0)]
+    #[arg(long, short, value_name = "METERS")]
     equidistance: f64,
 
     /// Every how many contours, counted from 0 m, one is an index contour;
     /// 0 for none.
-    #[arg(long, value_name = "N", default_value_t = 5)]
+    #[arg(long, value_name = "N")]
     index: u32,
 
     /// Draws form lines halfway between two contours.
@@ -88,16 +88,11 @@ pub struct Args {
 
     /// How much to smooth the model first: a Gaussian's standard deviation,
     /// in meters on the ground; 0 for none.
-    #[arg(long, value_name = "METERS", default_value_t = 2.0)]
+    #[arg(long, value_name = "METERS")]
     smooth: f64,
 
     /// The shortest line drawn, in meters on the ground.
-    #[arg(
-        long,
-        value_name = "METERS",
-        default_value_t = 20.0,
-        alias = "min_length"
-    )]
+    #[arg(long, value_name = "METERS", alias = "min_length")]
     min_length: f64,
 
     /// Where to write the map (.omap or .xmap). Defaults to the map's name

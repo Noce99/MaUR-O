@@ -2,8 +2,9 @@
 name = "maur-o"
 version = "1.0.0"
 edition = "2021"
-# The floor set by the `image` crate; everything else asks for less.
-rust-version = "1.88"
+# The floor set by `burn`, which declares 1.95 (0.22). The renderer's own
+# dependencies stop at 1.88, set by the `image` crate.
+rust-version = "1.95"
 description = "Renders OpenOrienteering Mapper maps to raster images"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/Noce99/MaUR-O"
@@ -28,7 +29,7 @@ path = "src/bin/mauro/main.rs"
 
 [dependencies]
 quick-xml = "0.37"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "string"] }
 image = { version = "0.25", default-features = false, features = ["png", "bmp", "tiff", "jpeg"] }
 tiny-skia = "0.11"
 fontdb = "0.21"
@@ -60,6 +61,28 @@ spade = "2"
 # "## Visualization"). Depends only on geo-types, which this crate's `geo` uses too.
 geo-svg = "0.8"
 
+# `train` is the learner and its metrics, `vision` nothing this uses -- the
+# dataset here is the one `generate_maps_dataset` wrote. A backend is picked
+# by feature below rather than taken from the defaults, which would pull in
+# every one of them. `tui` is the ratatui dashboard `train --dashboard`
+# switches to; built in always, since which renderer runs is a runtime
+# choice, not one worth a build for.
+# What a network is *described* with (`net::describe`, `net::registry`): the
+# JSON a visualizer reads. Both were already in the build through burn.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# `safetensors` reads the ImageNet weights the photo network's encoder starts
+# from (`net::photo::resnet::load_pretrained`).
+burn = { version = "0.22", default-features = false, features = ["std", "train", "autodiff", "tui", "safetensors"] }
+# What `experiment.log` is written with (`net::training::QuietFileLogger`):
+# burn's own file logger less its line per training step. Already in the
+# build through burn's `train`, at these versions.
+tracing-appender = "0.2.5"
+tracing-core = { version = "0.1.36", default-features = false }
+tracing-subscriber = "0.3.23"
+log = { version = "0.4.34", default-features = false }
+
 # The real fontconfig rather than `fontdb`'s bundled parser: only it resolves a
 # generic family ("Sans Serif") the way Qt and Mapper do. See `crate::text`.
 #
@@ -80,6 +103,9 @@ fontconfig = { version = "0.11", features = ["dlopen"] }
 # the wasm build o-mnia makes of this crate is kept clear of it.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq = "3"
+# The HTTP server `mauro net web` serves its test page with: blocking, a
+# thread per request, nothing else. Native-only like ureq.
+tiny_http = "0.12"
 # The terminal user interface a bare `mauro` opens. Native-only like ureq:
 # the library never uses it, and o-mnia's wasm build never sees it.
 # crossterm comes with it, re-exported as ratatui::crossterm.
@@ -89,6 +115,34 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 # gzip, which the crate always has. Native only, like `ureq`, so the wasm build
 # never sees it.
 pmtiles = { version = "0.28", default-features = false, features = ["write"] }
+# The options' defaults, config/defaults.toml (src/bin/mauro/defaults.rs):
+# read when `mauro` builds its parser, and written back, comments kept, when
+# the terminal interface sets one. Already in the build through burn.
+toml_edit = "0.25"
+
+# Which backend the `net` module and its two binaries are built against.
+[features]
+# The pure Rust backend: no GPU, no system library, and it builds and runs
+# anywhere the renderer does. Slow, and right for a first run and for CI.
+# Not really optional despite the name: `net::training` names it outright for
+# the backend its metrics are computed on, whatever the model is trained with.
+default = ["flex"]
+flex = ["burn/flex"]
+# The two below are additive on top of it rather than alternatives to it --
+# what they change is the device `train` and `image_to_map` ask for, so
+# `--features wgpu` is the whole of what a GPU run needs.
+#
+# Any GPU with a Vulkan/Metal/DX12 driver, which is what a real run wants.
+#
+# Both GPU features turn on burn's `autotune` and `fusion`, which the
+# `default-features = false` above otherwise leaves off. Without autotune every
+# convolution is burn's naive direct kernel, and without fusion every
+# elementwise op is a kernel launch of its own. `persistence` keeps autotune's
+# results and the compiled kernels on disk between runs, so only the first run
+# at a given batch shape pays for the tuning.
+wgpu = ["burn/wgpu", "burn/autotune", "burn/fusion", "burn/persistence"]
+# NVIDIA, through CUDA, which is faster again where there is one.
+cuda = ["burn/cuda", "burn/autotune", "burn/fusion", "burn/persistence"]
 
 [dev-dependencies]
 assert_cmd = "2"

@@ -5,7 +5,6 @@
 //! Like `mot.rs` this makes its map with `mauro osm`, so no file of ours
 //! holds one.
 
-use assert_cmd::Command;
 use maur_o::mot::TileId;
 use maur_o::orthophoto::web_mercator;
 use predicates::prelude::*;
@@ -25,8 +24,9 @@ struct Server {
 
 impl Server {
     fn start(archives: &[&Path]) -> Server {
-        let program = Command::cargo_bin("mauro").unwrap();
+        let program = common::mauro().unwrap();
         let mut child = std::process::Command::new(program.get_program())
+            .envs(program.get_envs().filter_map(|(k, v)| Some((k, v?))))
             .args(["tiles", "serve", "--port", "0", "--workers", "2"])
             .args(archives)
             .stdout(Stdio::piped())
@@ -234,12 +234,12 @@ fn archives_are_layers_and_the_first_has_the_priority() {
 
 #[test]
 fn it_exits_with_the_documented_codes() {
-    Command::cargo_bin("mauro")
+    common::mauro()
         .unwrap()
         .args(["tiles", "serve"])
         .assert()
         .code(1);
-    Command::cargo_bin("mauro")
+    common::mauro()
         .unwrap()
         .args(["tiles", "serve"])
         .arg("no_such_file.pmtiles")
@@ -248,7 +248,7 @@ fn it_exits_with_the_documented_codes() {
         .stderr(predicate::str::contains("cannot read"));
     let dir = tempfile::tempdir().unwrap();
     let archive = make_archive(dir.path());
-    Command::cargo_bin("mauro")
+    common::mauro()
         .unwrap()
         .args(["tiles", "serve"])
         .args(["--host", "256.256.256.256"])
@@ -256,7 +256,7 @@ fn it_exits_with_the_documented_codes() {
         .assert()
         .code(4);
     // One layer is one archive: the same symbol set twice is refused.
-    Command::cargo_bin("mauro")
+    common::mauro()
         .unwrap()
         .args(["tiles", "serve"])
         .arg(&archive)

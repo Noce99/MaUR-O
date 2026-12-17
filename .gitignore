@@ -31,7 +31,14 @@ trainings
 *.csv
 .cargo
 
-
 .claude/
 .gitattributes
 graphify-out/
+CLAUDE.local.md
+human_test_map/
+
+# Slurm job output.
+sbatches/logs/
+
+# Pretrained backbone weights (downloaded, too large for git).
+*.safetensors

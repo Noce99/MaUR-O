@@ -13,6 +13,21 @@
 //! mauro tiles serve      serve a MOT archive as a slippy map in a browser
 //! mauro terrain          download a map's terrain model (DTM) as an elevation GeoTIFF
 //! mauro contours         draw a terrain model's contour lines into a map
+//! mauro net dataset      generate a dataset of random maps, with their pixel labels
+//! mauro net grid-to-map  turn a grid of labels back into a map
+//! mauro net train        train a network to read a rendered map back into its symbols
+//! mauro net image-to-map read a picture of a map back into a map with a trained network
+//! mauro net show-batches draw the batches a run would be trained on
+//! mauro net photo train  train a network to read aerial photos into a simplified map
+//! mauro net photo image-to-map  read an aerial photo into a simplified map
+//! mauro net overprint show  draw courses onto clean maps, as the overprint network trains on them
+//! mauro net overprint train  train a network to say whether a course is printed on a map
+//! mauro net terrain show  draw terrain mask samples, as the terrain network trains on them
+//! mauro net terrain train  train a network to say which pixels of a map are its terrain
+//! mauro net terrain image-to-mask  read where maps' terrain is, as masks to propose to OrMaI
+//! mauro net describe     write the networks' architectures into versioned descriptors
+//! mauro net web          serve a page to try trained runs on, a map beside what they read of it
+//! mauro job run          run a training in the foreground as a job the interface watches
 //! ```
 //!
 //! Each subcommand is documented in its own module, exit codes included;
@@ -28,8 +43,25 @@
 mod benchmark_create;
 mod benchmark_run;
 mod contours;
+mod defaults;
 mod dem;
 mod dem_eval;
+mod job_run;
+mod jobs;
+mod net_dataset;
+mod net_describe;
+mod net_grid_to_map;
+mod net_image_to_map;
+mod net_overprint_show;
+mod net_overprint_train;
+mod net_photo_image_to_map;
+mod net_photo_train;
+mod net_show_batches;
+mod net_terrain_image_to_mask;
+mod net_terrain_show;
+mod net_terrain_train;
+mod net_train;
+mod net_web;
 mod ortho;
 mod osm;
 mod render;
@@ -39,7 +71,7 @@ mod tiles_query;
 mod tiles_serve;
 mod tui;
 
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{FromArgMatches, Parser, Subcommand};
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
@@ -75,6 +107,57 @@ enum Cmd {
     Tiles(TilesCmd),
     Terrain(terrain::Args),
     Contours(contours::Args),
+    /// Makes a dataset of random maps and trains a network to read them back.
+    #[command(subcommand)]
+    Net(NetCmd),
+    /// Runs a training as a job the terminal interface can watch.
+    #[command(subcommand)]
+    Job(JobCmd),
+}
+
+#[derive(Subcommand)]
+enum JobCmd {
+    Run(job_run::Args),
+}
+
+#[derive(Subcommand)]
+enum NetCmd {
+    Dataset(net_dataset::Args),
+    Describe(net_describe::Args),
+    GridToMap(net_grid_to_map::Args),
+    Train(net_train::Args),
+    ImageToMap(net_image_to_map::Args),
+    ShowBatches(net_show_batches::Args),
+    Web(net_web::Args),
+    /// Trains a network to read aerial photos into a simplified map, and reads them with it.
+    #[command(subcommand)]
+    Photo(NetPhotoCmd),
+    /// Finds courses printed on maps: draws them onto clean maps, and trains a network on them.
+    #[command(subcommand)]
+    Overprint(NetOverprintCmd),
+    /// Finds where a map's terrain is: samples of the masks drawn by hand, a network trained on
+    /// them, and the masks it reads.
+    #[command(subcommand)]
+    Terrain(NetTerrainCmd),
+}
+
+#[derive(Subcommand)]
+enum NetTerrainCmd {
+    Show(net_terrain_show::Args),
+    Train(net_terrain_train::Args),
+    ImageToMask(net_terrain_image_to_mask::Args),
+}
+
+#[derive(Subcommand)]
+enum NetOverprintCmd {
+    Show(net_overprint_show::Args),
+    Train(net_overprint_train::Args),
+}
+
+#[derive(Subcommand)]
+enum NetPhotoCmd {
+    Train(net_photo_train::Args),
+    ImageToMap(net_photo_image_to_map::Args),
 }
 
 #[derive(Subcommand)]
@@ -99,7 +182,7 @@ fn main() -> ExitCode {
     }
     // Parsed in two steps, not with `Cli::try_parse`, because `osm` needs its
     // own `ArgMatches` to tell an option given from one left at its default.
-    let parsed = Cli::command()
+    let parsed = defaults::command()
         .try_get_matches()
         .and_then(|matches| Cli::from_arg_matches(&matches).map(|cli| (cli, matches)));
     let (cli, matches) = match parsed {
@@ -129,5 +212,26 @@ fn main() -> ExitCode {
         Cmd::Tiles(TilesCmd::Serve(args)) => tiles_serve::main(args),
         Cmd::Terrain(args) => terrain::main(args),
         Cmd::Contours(args) => contours::main(args),
+        Cmd::Net(NetCmd::Dataset(args)) => net_dataset::main(args),
+        Cmd::Net(NetCmd::Describe(args)) => net_describe::main(args),
+        Cmd::Net(NetCmd::GridToMap(args)) => net_grid_to_map::main(args),
+        Cmd::Net(NetCmd::Train(args)) => net_train::main(args),
+        Cmd::Net(NetCmd::ImageToMap(args)) => net_image_to_map::main(args),
+        Cmd::Net(NetCmd::ShowBatches(args)) => net_show_batches::main(args),
+        Cmd::Net(NetCmd::Web(args)) => net_web::main(args),
+        Cmd::Net(NetCmd::Photo(NetPhotoCmd::Train(args))) => net_photo_train::main(args),
+        Cmd::Net(NetCmd::Photo(NetPhotoCmd::ImageToMap(args))) => {
+            net_photo_image_to_map::main(args)
+        }
+        Cmd::Net(NetCmd::Overprint(NetOverprintCmd::Show(args))) => net_overprint_show::main(args),
+        Cmd::Net(NetCmd::Terrain(NetTerrainCmd::Show(args))) => net_terrain_show::main(args),
+        Cmd::Net(NetCmd::Terrain(NetTerrainCmd::Train(args))) => net_terrain_train::main(args),
+        Cmd::Net(NetCmd::Terrain(NetTerrainCmd::ImageToMask(args))) => {
+            net_terrain_image_to_mask::main(args)
+        }
+        Cmd::Net(NetCmd::Overprint(NetOverprintCmd::Train(args))) => {
+            net_overprint_train::main(args)
+        }
+        Cmd::Job(JobCmd::Run(args)) => job_run::main(args),
     }
 }

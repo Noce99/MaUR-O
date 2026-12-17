@@ -105,6 +105,7 @@ one file per step; read that document first.
 | File | Contents |
 | --- | --- |
 | `course.rs` | Lays a course over a map: start triangle, control circles, connecting lines, numbers. |
+| `overprint.rs` | Draws a course onto a picture of a map in a random look (sizes, colour, opacity, blend, fonts, description table, forbidden areas, print effects), with a mask of what it drew: the overprint network's synthetic positives. |
 | `runnability.rs` | Turns a map into a grid of running speeds. |
 | `route.rs` | Searches a runnability grid for the fastest route between two points. |
 | `snap.rs` | What a control can be placed on: the point features near a spot, and what the feature there is called. |
@@ -150,7 +151,10 @@ comment:
 | File | Contents |
 | --- | --- |
 | `bin/mauro/main.rs` | The `mauro` executable: parses the command line and hands it to the subcommand's module below — or, given no arguments in a terminal, opens the terminal interface. |
-| `bin/mauro/tui/` | The terminal interface: `home.rs` (the list of tools), `form.rs` (the form every screen is: fields whose help and defaults come from clap, and the screen around it), `screens/` (one per subcommand, with what each can tell before running: a map's size, an area's, the services covering a map, an archive's contents), `job.rs` (runs a built command line as a child `mauro`, its output and progress bars shown live), `widgets.rs` (text input, file and folder picker). A screen only builds a command line, checked with the same clap parser, so it cannot do what the CLI cannot. |
+| `bin/mauro/defaults.rs` | Every option's default, read from `config/defaults.toml` and applied to the clap parser at run time (`defaults::command()`), and written back by the TUI's Ctrl+D. |
+| `bin/mauro/tui/` | The terminal interface: `home.rs` (the list of tools), `form.rs` (the form every screen is: fields whose help, defaults and accepted values come from clap, coloured default/changed/wrong, and the screen around it with the picker beside it), `screens/` (one per subcommand, with what each can tell before running: a map's size, an area's, the services covering a map, an archive's contents), `job.rs` (runs a built command line as a child `mauro`, its output and progress bars shown live), `widgets.rs` (text input, file and folder picker). A screen only builds a command line, checked with the same clap parser, so it cannot do what the CLI cannot. |
+| `bin/mauro/jobs.rs` | The job folders long jobs report through (`net::monitor`): where they live, making one (`create`, with the machine and the Slurm job), starting a detached one for the TUI (`start`), listing and reading them back. |
+| `bin/mauro/job_run.rs` | `mauro job run`: runs a training in the foreground as a job (a batch script's), its output copied into the job's `output.log`, and writes down a run which ended without saying so as failed. |
 | `bin/mauro/render.rs` | `mauro render`: renders a single map to an image or SVG. |
 | `bin/mauro/benchmark_create.rs` | `mauro benchmark create`: builds a benchmark archive: collects the maps, has a ground-truth renderer draw the reference images, and names everything the way `mauro benchmark run` expects. See [Making a benchmark archive](#making-a-benchmark-archive). |
 | `bin/mauro/benchmark_run.rs` | `mauro benchmark run`: runs a whole benchmark suite out of a zip archive, see [Running a benchmark archive](#running-a-benchmark-archive). |
@@ -162,6 +166,19 @@ comment:
 | `bin/mauro/tiles_build.rs` | Converts maps into a MOT archive. |
 | `bin/mauro/tiles_query.rs` | Lists the objects of a MOT archive around a place, by symbol. |
 | `bin/mauro/tiles_serve.rs`, `bin/mauro/tiles_serve.html` | A std-only HTTP server for one or more MOT archives (layers, highest priority first), drawing and stacking tiles on request with `mot_render`, and the one-page slippy-map viewer it serves. |
+| `bin/mauro/net_dataset.rs` | `mauro net dataset`: generates a dataset of random maps with their images and labels. |
+| `bin/mauro/net_grid_to_map.rs` | `mauro net grid-to-map`: turns a label grid back into a map. |
+| `bin/mauro/net_train.rs` | `mauro net train`: trains the U-Net, or with `--model tree` the tree network (`net/tree.rs`, `net/tree_training.rs`). |
+| `bin/mauro/net_photo_train.rs` | `mauro net photo train`: trains the photo network, a U-Net on a pretrained ResNet (`net/photo/`), on a dataset of aerial photos and their classes, and of OpenStreetMap's classes where it has them (`net/photo/osm.rs`, `osm_augment.rs`). |
+| `bin/mauro/net_overprint_show.rs` | `mauro net overprint show`: draws courses onto clean maps of OrMaI's overprint dataset (`net/overprint/`), writing each map, its mask and the look. |
+| `bin/mauro/net_overprint_train.rs` | `mauro net overprint train`: trains `overprint/has_course` (`net/overprint/net.rs`, `batches.rs`, `training.rs`) on real and drawn courses, then chooses its threshold on val and scores test (`net/overprint/evaluate.rs`). |
+| `bin/mauro/net_terrain_show.rs` | `mauro net terrain show`: draws samples of OrMaI's terrain mask dataset (`net/terrain/data.rs`) changed by random recipes (`net/terrain/augment.rs`), writing each sample, its mask and an overlay. |
+| `bin/mauro/net_terrain_train.rs` | `mauro net terrain train`: trains `terrain/is_terrain` (`net/terrain/net.rs`, a U-Net) on samples made fresh by `augment.rs` (`batches.rs`, `training.rs`), then scores its best epoch: IoU and border within 1 mm (`net/terrain/evaluate.rs`). |
+| `bin/mauro/net_terrain_image_to_mask.rs` | `mauro net terrain image-to-mask`: reads pictures with a terrain run and writes each answer as OrMaI's mask shapes (`net/terrain/shapes.rs`, `predict.rs`), to be proposed on `/label/mask`. |
+| `bin/mauro/net_photo_image_to_map.rs` | `mauro net photo image-to-map`: reads an aerial photo with a trained photo run (`net/photo/predict.rs`, tiled) and writes a simplified map, one area symbol per class. |
+| `bin/mauro/net_image_to_map.rs` | `mauro net image-to-map`: reads a picture back into a map. |
+| `bin/mauro/net_show_batches.rs` | `mauro net show-batches`: draws the batches a run is trained on. |
+| `bin/mauro/net_describe.rs` | `mauro net describe`: writes the networks' architectures (`net/describe.rs`) into the versioned `networks/` folder (`net/registry.rs`), or with `--check` says whether it is up to date. |
 
 ## One map per symbol
 

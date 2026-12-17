@@ -20,6 +20,7 @@ use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
 use super::Action;
+use crate::jobs::command_line;
 
 /// What to run, as a screen hands it over.
 pub struct JobSpec {
@@ -363,26 +364,6 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     chars.chunks(width).map(|c| c.iter().collect()).collect()
 }
 
-/// `args` as a `mauro` command line, quoted where a shell would need it.
-pub fn command_line(args: &[String]) -> String {
-    let mut line = String::from("mauro");
-    for arg in args {
-        line.push(' ');
-        let plain = !arg.is_empty()
-            && arg
-                .chars()
-                .all(|c| c.is_alphanumeric() || "-_./,:=+@%".contains(c));
-        if plain {
-            line.push_str(arg);
-        } else {
-            line.push('\'');
-            line.push_str(&arg.replace('\'', r"'\''"));
-            line.push('\'');
-        }
-    }
-    line
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,15 +431,6 @@ mod tests {
         assert_eq!(
             strip_ansi("\u{1b}[1;31mError\u{1b}[0m: x\u{1b}[2K"),
             "Error: x"
-        );
-    }
-
-    #[test]
-    fn command_lines_quote_what_needs_it() {
-        let args = ["render", "my map.omap", "-r", "3", "it's.png"].map(String::from);
-        assert_eq!(
-            command_line(&args),
-            r"mauro render 'my map.omap' -r 3 'it'\''s.png'"
         );
     }
 }

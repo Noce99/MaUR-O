@@ -16,10 +16,17 @@ OpenStreetMap data (plus optional GTFS transit feeds) into a Mapper map, and
 (from about fifty open national and regional WMS services across Europe)
 and adds it to the map as a template, and `mauro terrain` downloads the
 terrain model (DTM) of a map's ground as an elevation GeoTIFF, which
-`mauro contours` draws into the map as contour lines. All of these are
-subcommands of the one binary, `mauro`. `mauro tiles build|query|serve` are the
-command line of MOT, a draft tiled format for keeping all the world's maps as
-one map (`mds/MOT-Format.md`).
+`mauro contours` draws into the map as contour lines. `mauro tiles
+build|query|serve` are the command line of MOT, a draft tiled format for
+keeping all the world's maps as one map (`mds/MOT-Format.md`). `mauro net` is
+the machine-learning side: it generates a dataset of random maps with pixel
+labels, trains a U-Net (`burn`) to read a rendered map back into its opaque
+area symbols, and turns what it reads into a map again (`src/net/`,
+`vectorize.rs`; the backend is a Cargo feature, `flex` by default, `wgpu` or
+`cuda` for a GPU). `mauro net photo train` trains its second network, which
+reads aerial *photos* into the classes of a simplified map (`src/net/photo/`:
+a U-Net on a ResNet pretrained on ImageNet). All of these are subcommands of
+the one binary, `mauro`.
 
 This crate is consumed by the o-mnia web app from a vendored copy (via
 `crates/maur-o-wasm`, o-mnia's own wasm-bindgen adapter — see that repo's
@@ -46,7 +53,7 @@ cargo doc --no-deps --locked                   # doc build; every public item mu
 ```
 
 CI (`.github/workflows/ci.yml`) runs the above across Linux/macOS/Windows plus an
-MSRV check pinned to Rust 1.88 (the floor set by the `image` crate). There is no
+MSRV check pinned to Rust 1.95 (the floor set by `burn`). There is no
 Cargo workspace — one crate, one binary (`mauro`) with a subcommand per tool.
 
 ### The `mauro` subcommands
@@ -65,6 +72,21 @@ Cargo workspace — one crate, one binary (`mauro`) with a subcommand per tool.
 | `mauro tiles build` | Convert maps into a MOT archive: the tiled, compact world-map format of `mds/MOT-Format.md` (draft), in PMTiles. |
 | `mauro tiles query` | List the objects of a MOT archive around a place (`--around`/`--bbox`), by symbol, reading only the tiles it touches. |
 | `mauro tiles serve` | Serve a MOT archive as a slippy map to look at in a browser (a std-only HTTP server, one HTML page embedded in the binary); tiles are drawn server-side by the crate's renderer. A development viewer, not o-mnia's. |
+| `mauro net dataset` | Generate a dataset of random maps out of one map's symbol set: maps, images and per-pixel labels (`images/`, `gt/`, `classes.json`). `--min-resolution/--max-resolution` draws each map at its own density (same pixels, more or less ground; `resolutions.csv`), which gives the U-Net a scale head. |
+| `mauro net grid-to-map` | Turn a label grid back into a map (the way back from `gt/`). |
+| `mauro net train` | Train a network on such a dataset: a U-Net (`--model unet`, the default) or a tree of curves (`--model tree`, `src/net/tree.rs`, `tree_training.rs`). `--dashboard` for burn's live terminal dashboard (U-Net only); the TUI's job screen replaces it. |
+| `mauro net image-to-map` | Read a picture of a map back into a map with a trained run, and score it by drawing it again. The picture's density comes from `--resolution`, `--dpi`, the scale head or `classes.json`, and a picture outside the densities the run was trained over is resampled to the nearer end of them before it is read. |
+| `mauro net show-batches` | Draw the batches a run would be trained on, from the tensors, to check the labels. |
+| `mauro net photo train` | Train the photo network (`src/net/photo/`) on a dataset of aerial photos and their classes (CluMaIn's frame folders: the photos `metadata.json` lists in `photos[]` or a `foto.jpg`, `classi[-<id>].png`, optionally `osm-classi.png`, `metadata.json`, and `classes.json`), split into training and validation **by place**; `--backbone-weights` is a ResNet-18/34 `.safetensors` of ImageNet weights, `--warm-start` another run. Reads OpenStreetMap's classes too where the frames have them (`--no-osm` not to), validated in three modes (both, photo alone, OSM alone); plan in `mds/PhotoOsm.md`. |
+| `mauro net photo image-to-map` | Read an aerial photo with a trained photo run into a simplified `.omap` (`net/photo/predict.rs`): one plain area symbol per class, the photo tiled, resampled to the density the run trained at (`--pixel-size`, a world file, or the run's `ground_resolution`). |
+| `mauro net overprint show` | Draw courses onto clean maps of OrMaI's overprint dataset (`net/overprint/`: `data.rs` reads the unpacked zip, `synthetic.rs` picks the map's own or a library course) in a random look (`src/overprint.rs`, on `course::layout`), writing each map, its mask and `samples.json`. The first piece of the overprint network planned in `mds/Overprint.md`. |
+| `mauro net terrain show` | Draw samples of OrMaI's terrain mask dataset (`net/terrain/`: `data.rs` reads the unpacked `mask-v<N>.zip`, `augment.rs` changes a map and its mask together by a random `Recipe`: a new sheet, boxes over the terrain, a course, a description table, turns, a tilt, a crop, a print), writing each sample, its mask, an overlay and `samples.json`. The first piece of the terrain network planned in `mds/Terrain.md`. |
+| `mauro net terrain train` | Train `terrain/is_terrain` (`net/terrain/net.rs`: a U-Net of five halvings, one logit a pixel) on samples `augment.rs` makes anew every epoch (`batches.rs`: one square canvas, padding left out of the loss), BCE + Dice (`training.rs`), then score the best epoch (`evaluate.rs`: IoU, border within 1 mm, `errors/`). `--train-split test --valid-split test` trains a first network on the fixed test set, divided by group, to propose masks with: never an evaluation. A TUI job; `sbatches/terrain_train.sbatch`. |
+| `mauro net terrain image-to-mask` | Read pictures (files, a dataset folder's `--split`, a folder) with a terrain run and write each answer as OrMaI's mask shapes (`net/terrain/shapes.rs`: outlines traced, simplified, nested into add/cut ops; `predict.rs`), plus the mask and an overlay, to be proposed on `/label/mask`. |
+| `mauro net overprint train` | Train `overprint/has_course` (`net/overprint/net.rs`: a residual net whose 1/16 heat map is pooled into the map's chance by a soft maximum) on that dataset's real maps plus each clean one with a course drawn on (`batches.rs`: whole maps, landscape, on 512-px canvases with a fixed number of slots, so CUDA sees few shapes; never above `MAX_BATCH_PIXELS`), then score it (`evaluate.rs`: threshold for `--recall` on val, test scored at it, `evaluation.json`, `scores.csv`, `mistakes/`). A TUI job; `sbatches/overprint_train.sbatch`. |
+| `mauro net web` | Serve a test page (`tiny_http`, native-only; the page is `net_web.html`, compiled in): import a map, draw it on the left, read it with a run (`image-to-map` as a child process) and draw the result on the right, the two SVG views panned/zoomed together. One shared session, no auth, `--bind 0.0.0.0` by default (VPN). From the TUI it is a background job of kind `Server` (`jobs::SERVER`, its own jobs tab), reporting through `net/monitor.rs` like a training; `s` on its watch screen stops it (`Server::unblock`). Readings are a FIFO queue on one worker thread; the server writes it to the job folder's `queue` file (`net_web::QueueEntry`), which `tui/watch.rs` draws as a bar plus a list and the jobs list sums up. Progress is parsed from `image-to-map`'s tiles bar (`ReadBackSettings::progress`, `PROGRESS_TILES`). |
+| `mauro net describe` | Write each network's architecture (`net/describe.rs`) into the versioned `networks/` folder; `--check` is the CI/hook gate. |
+| `mauro job run` | Run a training in the foreground as a job the TUI can watch: makes the job folder (`jobs::create`, with `host=`/`slurm=`), runs the command with `MAURO_JOB_DIR` set, tees its output into `output.log`. What `sbatches/*.sbatch` use, so the TUI on the login node watches a GPU node's run through the shared home. |
 
 `src/bin/mauro/main.rs` is only the dispatcher (the clap `Cli`, one module per
 subcommand, each module's `Args` and `pub fn main(args) -> ExitCode`). A usage
@@ -74,10 +96,26 @@ the ratatui interface in `src/bin/mauro/tui/` (elsewhere it prints help, exit
 argument list, checks it with `tui::check` (the same clap `Cli`), and runs
 `mauro` with it as a child process (`tui/job.rs`, which sets
 `progress::LIVE_ENV` so progress bars still draw through the pipe) — so it
-can't drift from the CLI. Each screen (`tui/screens/<subcommand>.rs`) is a
+can't drift from the CLI. The one exception to "runs and waits" is a long job
+(`mauro net train`, or the `mauro net web` server: a `Tool::background()` kind): `jobs.rs` (outside
+`tui/`, shared with `mauro job run`) starts it
+detached (own process group, output to a file) with `MAURO_JOB_DIR` set, and
+it reports through that folder (`net/monitor.rs`: `status`, `losses`, and a
+`control` file for pause/stop). The home screen's jobs panel lists those
+folders and `tui/watch.rs` draws one, so closing the TUI never touches the job.
+A status carries the run's `host`: the watcher only looks a job's pid up in
+`nvidia-smi` on that same machine. Each screen (`tui/screens/<subcommand>.rs`) is a
 `form::Tool` on the shared `form::Form`; a field naming its clap argument
 (`Field::arg("id")`) takes its help and default from clap, so don't copy those
-into the TUI. Adding or renaming a flag: update that subcommand's screen too —
+into the TUI. Defaults are not in the clap definitions: every option's default is in
+`config/defaults.toml` (a table per subcommand, a key per arg id), applied to
+the parser at run time by `src/bin/mauro/defaults.rs` — always build the
+parser with `crate::defaults::command()`, never `Cli::command()`/`Cli::parse`,
+or the defaults are missing and the args they make optional are required.
+A new option with a default gets a key there and in `tests/data/defaults.toml`,
+the fixed copy the binary's unit tests run on so that a default changed with
+the TUI's Ctrl+D cannot break them (`every_default_is_an_argument_and_parses`
+checks both files' keys). Adding or renaming a flag: update that subcommand's screen too —
 a stale arg id panics `Form::new`, caught by `every_tool_opens_and_draws_its_screen`,
 and a flag a screen still emits fails that screen's unit tests. Each
 subcommand module also has `exit_meaning(code)`, mirroring its doc comment's
@@ -162,11 +200,13 @@ are related but downstream of this pipeline's output, not part of it.
 ### Other consumers of `map.rs`
 
 - **`course.rs`** — lays a course (start triangle, control circles, connecting lines, numbers) over a map.
+- **`overprint.rs`** — draws a course onto a map *image* in a random look, with a mask of what it drew (the overprint network's synthetic positives; the course cleaner planned in `mds/Overprint.md` will use it too).
 - **`route.rs`** + **`runnability.rs`** — `runnability` turns a map into a per-cell running-speed grid; `route` searches it for the fastest path between two points.
 - **`snap.rs`** — what a control point can be placed on (proximity to point features).
 - **`stats.rs`** — counts of a map's objects/symbols/lengths/areas.
 - **`svg.rs`** — writes the renderer's own renderables out as SVG vector paths instead of rasterizing them.
 - **`validate.rs`** — checks a map against a mapping standard (ISOM/ISSprOM).
+- **`tree_vector.rs`** — a tree-network answer (cuts + a symbol per leaf) as polygons, by clipping with the cuts (`geo` boolean ops); `vectorize::objects_of_regions` writes them as map objects. The network's side-of-a-cut definition (`net::tree::signed_distance`) must stay the polygon parity this uses, or the export stops matching what was trained.
 
 ### OpenStreetMap → map (`mauro osm`)
 
@@ -242,6 +282,7 @@ the contours' own, every colour reference in the file's tags renumbered
 past it). `add_contour_part` puts them into the
 file's text as a map part of their own (replacing one of the same name),
 with `image_template.rs`'s text helpers and `xml_writer::object_element`.
+
 ### MOT, the tiled world map (`mauro tiles build`, `mauro tiles query`)
 
 Design and decisions: `mds/MOT-Format.md` (a draft). `mot.rs` is the pure part:
@@ -291,10 +332,51 @@ real viewer is o-mnia's (a wasm build over this crate), not this binary. Source 
 are o-mnia's, not this crate's; the format only defines tiles and what to do
 with them.
 
+### Photos → simplified map (`mauro net photo train`)
+
+`src/net/photo/` is a second, self-contained network sharing only the
+task-neutral parts of `src/net/` (`blocks.rs` — `DoubleConv`, `UpBlock`,
+which `unet.rs` re-exports — `describe.rs`, `registry.rs`, `monitor.rs`, and
+the run-folder helpers of `training.rs`). `data.rs` reads the frame folders,
+splits by place (`split_by_place`: squares of ground, frames crossing a
+border dropped), weights classes by median frequency and augments the photos
+(colour, blur, mirror; never rotation, the frames come rotated), and
+draws one of a frame's photos per epoch (validation a fixed one);
+`osm_augment.rs` switches the photo or OpenStreetMap off now and then and
+spoils OpenStreetMap, so the network does not just copy it; `resnet.rs` is torchvision's ResNet-18/34 with torchvision's module names, so
+`load_pretrained` reads published `.safetensors` weights by name (only
+`downsample.0/1` is remapped); `unet.rs` is the decoder on it plus a full
+resolution branch, and `osm.rs` the OpenStreetMap branch whose features
+(1×1 projections started at zero, so a warm start changes nothing) are
+added to the photo's at every size, a switched-off input skipped per
+sample; `training.rs` is the weighted cross-entropy, per-class and
+mean IoU metrics, and the run, with the encoder in its own learning-rate group
+(`ModuleLrScheduler::with_group`). Label value 255 is ignored, 0 is the
+background.
+
 ### Benchmark support modules
 
 `archive_info.rs` (reads an archive's `info.txt` back), `progress.rs`
 (tqdm-style progress bar), `report.rs` (word wrapping for the `.txt` reports).
+
+### Network descriptors (`networks/`)
+
+A network's architecture is *declared* beside its `forward` (`UNetConfig::describe`,
+`TreeNetConfig::describe`, built with `net/describe.rs`'s `Node`/`edge` builder)
+and registered as a versioned JSON in `networks/<scope>/<net>/<version>.json`
+(`image_to_omap/unet`, `image_to_omap/tree`, `photo_to_map/resnet_unet` —
+`PhotoUNetConfig::describe`, which nests `resnet::describe` —, `overprint/has_course` —
+`HasCourseConfig::describe`)
+by `mauro net describe` (`net/registry.rs`); the o-mnia-independent MauNeVi
+visualizer reads that folder and nothing else. **Changing a network's layers,
+widths or tensor shapes means updating its `describe` and running
+`mauro net describe`, committing `networks/` with the change** — CI, the
+`tests/net_describe.rs` test and the optional `.githooks/pre-commit` all run
+`--check`. A `forward_tapped` reports every tensor's shape under the name its
+edge has, and each network's `the_descriptor_matches_the_forward_pass` test
+holds the declaration to it; a new layer in a `forward` needs a tap and an edge.
+The hash that decides "new version" covers the architecture only (not the date
+or commit), and registered files are never rewritten.
 
 ## Testing conventions
 

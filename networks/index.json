@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "networks": [
+    {
+      "scope": "image_to_omap",
+      "name": "tree",
+      "latest": "0.1",
+      "versions": [
+        {
+          "version": "0.1",
+          "hash": "e2b2374e5782c4ff",
+          "generated_at": "2026-11-18T11:22:19Z",
+          "git_commit": "0a19be0-dirty"
+        }
+      ]
+    },
+    {
+      "scope": "image_to_omap",
+      "name": "unet",
+      "latest": "0.6",
+      "versions": [
+        {
+          "version": "0.1",
+          "hash": "4239ba809501137b",
+          "generated_at": "2026-11-18T11:22:19Z",
+          "git_commit": "0a19be0-dirty"
+        },
+        {
+          "version": "0.2",
+          "hash": "dace2081d37ee430",
+          "generated_at": "2026-11-18T12:04:35Z",
+          "git_commit": "164b67c-dirty"
+        },
+        {
+          "version": "0.3",
+          "hash": "10c9f061803454e4",
+          "generated_at": "2026-11-18T15:52:06Z",
+          "git_commit": "36da04d-dirty"
+        },
+        {
+          "version": "0.4",
+          "hash": "639bcd0f958a01d9",
+          "generated_at": "2026-11-18T22:21:03Z",
+          "git_commit": "1839c4f-dirty"
+        },
+        {
+          "version": "0.5",
+          "hash": "8c5c6744ebc4df43",
+          "generated_at": "2026-11-22T08:37:23Z",
+          "git_commit": "f351458-dirty"
+        },
+        {
+          "version": "0.6",
+          "hash": "a29bf018e36ecff4",
+          "generated_at": "2026-11-22T21:33:33Z",
+          "git_commit": "4f667f2-dirty"
+        }
+      ]
+    },
+    {
+      "scope": "overprint",
+      "name": "has_course",
+      "latest": "0.1",
+      "versions": [
+        {
+          "version": "0.1",
+          "hash": "dbaa52313c3f801a",
+          "generated_at": "2026-12-08T12:49:12Z",
+          "git_commit": "a997bdb-dirty"
+        }
+      ]
+    },
+    {
+      "scope": "photo_to_map",
+      "name": "resnet_unet",
+      "latest": "0.4",
+      "versions": [
+        {
+          "version": "0.1",
+          "hash": "88abcf52e5a5b27a",
+          "generated_at": "2026-12-07T15:37:49Z",
+          "git_commit": "7bc4e74-dirty"
+        },
+        {
+          "version": "0.2",
+          "hash": "368c074797304864",
+          "generated_at": "2026-12-07T22:45:43Z",
+          "git_commit": "6a8d2a2-dirty"
+        },
+        {
+          "version": "0.3",
+          "hash": "325e4d38e99b0314",
+          "generated_at": "2026-12-08T09:02:38Z",
+          "git_commit": "614e3ce-dirty"
+        },
+        {
+          "version": "0.4",
+          "hash": "8955d3b315eab97b",
+          "generated_at": "2026-12-17T10:02:47Z",
+          "git_commit": "1a416fa-dirty"
+        }
+      ]
+    },
+    {
+      "scope": "terrain",
+      "name": "is_terrain",
+      "latest": "0.1",
+      "versions": [
+        {
+          "version": "0.1",
+          "hash": "21f53d9ec13c936c",
+          "generated_at": "2026-12-08T22:00:51Z",
+          "git_commit": "57cb322-dirty"
+        }
+      ]
+    }
+  ]
+}

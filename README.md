@@ -17,7 +17,8 @@ Alongside the renderer, it ships a small pair of benchmarking tools that build
 and run suites of maps to measure how closely the renderer's output matches a
 ground-truth reference — useful both for tracking rendering fidelity over time
 and for spotting real regressions among the noise two rasterizers naturally
-disagree on.
+disagree on — and a generator that makes random maps out of an existing symbol
+set, for when the maps that exist are not enough.
 
 It also ships tools that go beyond drawing a map:
 
@@ -54,6 +55,7 @@ together.
   - [Fonts and fontconfig](#fonts-and-fontconfig)
 - [Usage](#usage)
   - [The terminal interface](#the-terminal-interface)
+  - [The defaults](#the-defaults)
   - [`mauro render`](#mauro-render)
   - [`mauro benchmark create`](#mauro-benchmark-create)
   - [`mauro benchmark run`](#mauro-benchmark-run)
@@ -66,6 +68,27 @@ together.
   - [`mauro tiles build`](#mauro-tiles-build)
   - [`mauro tiles query`](#mauro-tiles-query)
   - [`mauro tiles serve`](#mauro-tiles-serve)
+  - [`mauro net dataset`](#mauro-net-dataset)
+    - [A training set](#a-training-set)
+  - [`mauro net grid-to-map`](#mauro-net-grid-to-map)
+- [Reading a map back: the `net` module](#reading-a-map-back-the-net-module)
+  - [Image validation](#image-validation)
+  - [`mauro net image-to-map`](#mauro-net-image-to-map)
+  - [The angle, and why it is folded](#the-angle-and-why-it-is-folded)
+  - [Weight decay](#weight-decay)
+  - [New crops every epoch, and early stopping](#new-crops-every-epoch-and-early-stopping)
+  - [`mauro net show-batches`](#mauro-net-show-batches)
+  - [`mauro net web`](#mauro-net-web)
+  - [`mauro net describe`](#mauro-net-describe)
+- [Reading aerial photos: `mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train)
+  - [A photo into a simplified map: `mauro net photo image-to-map`](#a-photo-into-a-simplified-map-mauro-net-photo-image-to-map)
+- [Finding printed courses: `mauro net overprint`](#finding-printed-courses-mauro-net-overprint)
+  - [`mauro net overprint show`](#mauro-net-overprint-show)
+  - [`mauro net overprint train`](#mauro-net-overprint-train)
+- [Finding the terrain: `mauro net terrain`](#finding-the-terrain-mauro-net-terrain)
+  - [`mauro net terrain show`](#mauro-net-terrain-show)
+  - [`mauro net terrain train`](#mauro-net-terrain-train)
+  - [`mauro net terrain image-to-mask`](#mauro-net-terrain-image-to-mask)
 - [Using it as a library](#using-it-as-a-library)
 - [Development](#development)
 - [Implementation Details](#implementation-details)
@@ -75,9 +98,9 @@ together.
 
 Dependencies:
 
-- **A working `cargo`/Rust toolchain, version 1.88 or newer** (edition 2021).
-  1.88 is the floor set by the `image` crate; everything else in the
-  dependency tree asks for less.
+- **A working `cargo`/Rust toolchain, version 1.95 or newer** (edition 2021).
+  1.95 is the floor set by burn (0.22); the renderer's own dependencies stop
+  at 1.88, which is what the `image` crate asks for.
 
 That is all it takes to build: no C toolchain, no `pkg-config`, no `-dev`
 package. Drawing *text* correctly wants one ordinary runtime library on top —
@@ -111,6 +134,21 @@ tool:
 | [`mauro tiles build`](#mauro-tiles-build) | Converts maps into a MOT archive (tiled world map, in PMTiles). |
 | [`mauro tiles query`](#mauro-tiles-query) | Lists the objects of a MOT archive around a place, by symbol. |
 | [`mauro tiles serve`](#mauro-tiles-serve) | Serves a MOT archive as a slippy map to look at in a browser, drawn with the crate's renderer. |
+| [`mauro net dataset`](#mauro-net-dataset) | Generates random maps out of an existing symbol set. |
+| [`mauro net grid-to-map`](#mauro-net-grid-to-map) | Turns a grid of per-pixel classes back into a map. |
+| [`mauro net image-to-map`](#mauro-net-image-to-map) | Reads a map back from its image with the trained net. |
+| `mauro net train` | Trains the net: see [Reading a map back](#reading-a-map-back-the-net-module). |
+| [`mauro net photo train`](#reading-aerial-photos-mauro-net-photo-train) | Trains a network to read aerial photos into a simplified map. |
+| [`mauro net photo image-to-map`](#a-photo-into-a-simplified-map-mauro-net-photo-image-to-map) | Reads an aerial photo into a simplified map with a trained photo run. |
+| [`mauro net show-batches`](#mauro-net-show-batches) | Shows the batches the net is trained on. |
+| [`mauro net overprint show`](#mauro-net-overprint-show) | Draws courses onto clean maps of the overprint dataset, as the overprint network is trained on them. |
+| [`mauro net overprint train`](#mauro-net-overprint-train) | Trains a network to say whether a course is printed on a map, and scores it. |
+| [`mauro net terrain show`](#mauro-net-terrain-show) | Draws samples of the terrain mask dataset, changed as the terrain network is trained on them. |
+| [`mauro net terrain train`](#mauro-net-terrain-train) | Trains `terrain/is_terrain`: which pixels of a picture of a map are its terrain. |
+| [`mauro net terrain image-to-mask`](#mauro-net-terrain-image-to-mask) | Reads where maps' terrain is with a trained run, as masks to propose on OrMaI's `/label/mask`. |
+| [`mauro net web`](#mauro-net-web) | Serves a page to try trained runs on: a map beside what a run reads of it. |
+| [`mauro net describe`](#mauro-net-describe) | Writes the networks' architectures into a folder of versioned descriptors. |
+| [`mauro job run`](#mauro-job-run-watching-a-training-started-elsewhere) | Runs a training as a job the terminal interface can watch, from a batch script say. |
 
 `mauro --help` lists them, and every one of them takes `--help` and
 `--version` (`mauro render --help`). `mauro` on its own, in a terminal,
@@ -166,10 +204,23 @@ form to fill in.
 ./target/release/mauro
 ```
 
-Every tool has a screen: its options as a form, files and folders picked
-from the disk (type the start of a name to jump to it), and the help of the
-option being filled in beside it — the same text `--help` prints. Beside
-the form, what can be known before running:
+Every tool has a screen: its options as a form and, on the right, the help
+of the option being filled in — the same text `--help` prints — with, under
+it, a file picker for a field which is a path (type the start of a name to
+jump to it). `Enter`, or `→` at the end of the text, goes into the picker and
+`←` or `Esc` back to the fields; in the picker `Enter` walks into a folder or
+picks a file, `Space` picks whatever is selected and `Backspace` walks up. A
+folder field follows the folder the picker is in: walk into it and come back.
+
+Each value is drawn in the colour of where it stands: **green** at its
+option's default, **orange** changed from it, **red** wrong — a value the
+option does not take, or one the screen can tell will not work (a
+`net train` batch too large for the GPU picked, a `net dataset` range of
+resolutions upside down), with why at the top of the help. A `*` before a
+field marks one the command cannot do without. `Ctrl+D` makes what the
+focused field holds its option's new default (see [The defaults](#the-defaults)).
+
+Beside the form, what can be known before running:
 
 - `render` reads the map — scale, objects, symbols, where it is placed — and
   says how large the image will be, in pixels and on the ground, as the
@@ -179,7 +230,57 @@ the form, what can be known before running:
 - `ortho` and `terrain` find where the map is on the earth, and which
   services cover it, to choose among;
 - `dem` reads the map; `benchmark run` reads the archive: how many maps and
-  references it holds, and what they were drawn at.
+  references it holds, and what they were drawn at;
+- `net train` lists the GPUs (`nvidia-smi`'s, the first by default) and
+  estimates the memory a training step of the batch asked for will want of
+  the one picked, against what it has free — out of the network's own
+  descriptor, so a rough figure but one which follows the architecture;
+- `net dataset` gives the densities as a range, `Min resolution` to
+  `Max resolution`: the same figure in both is one density for every map; and
+  shows only the options of the content picked (`--content`);
+- `net train` and `tiles serve` run until they are done or cancelled (`Esc`):
+  the job screen shows the metrics of a training run, or the address a
+  server listens on, as they come, in place of `net train`'s own `--dashboard`.
+  Under its commands, a training's watcher lists every option the run was
+  started with, read only: the ones given in orange, the defaults (as they were
+  when it started) in green; `↑`/`↓` scroll it where it does not fit.
+  A training which runs on a GPU also gets a bar of that GPU's memory (how much
+  is used of how much there is, and how much of it is this job's) with its load,
+  temperature, power draw and clock in the title. It needs `nvidia-smi`, which
+  an NVIDIA driver installs, and finds the job's GPU by the job's process id;
+  without the program, or for a job on the CPU, there is no bar. A job on
+  another machine (see [`mauro job run`](#mauro-job-run-watching-a-training-started-elsewhere))
+  says which one instead: its GPU cannot be seen from here.
+
+#### `mauro job run`: watching a training started elsewhere
+
+The interface lists the trainings it started itself. One started anywhere
+else — from a shell, or from a Slurm batch script on a cluster's GPU node —
+is run through `mauro job run` to be listed too:
+
+```bash
+mauro job run -- net photo train --gpu 0 photos trainings
+```
+
+It makes the same job folder the interface would (under `$MAURO_JOBS_DIR`,
+else `$XDG_STATE_HOME/mauro/jobs`, else `~/.local/state/mauro/jobs`), writes
+in it the command, its parameters, the machine and the Slurm job
+(`$SLURM_JOB_ID`), runs the command reporting into it, and waits for it. What
+the command prints goes to `mauro job run`'s own output — the batch job's log
+— and to the folder's `output.log`. With the folder on a file system the
+machines share (a home directory on a cluster usually is), `mauro` opened on
+the login node lists the run in its jobs panel and draws its metrics as they
+come; pause and stop work too, though a paused Slurm job keeps its
+allocation. `sbatches/photo_train.sbatch` runs its training this way.
+
+Only a training (`net train`, `net photo train`) runs as a job; the command
+is checked as `mauro` would check it first. A run which ended without saying
+so (killed, or crashed) is written down as failed, with its exit code or
+signal; one killed together with `mauro job run` (a time limit, `scancel`)
+shows as lost.
+
+Exit codes: 0 success, 1 usage error, 2 the job could not be set up, or the
+run could not be started, could not finish, or was killed.
 
 Every screen builds an ordinary `mauro` command line, shown at the bottom as
 it is filled in, and running it runs exactly that, its output (progress bars
@@ -191,6 +292,21 @@ again from the shell.
 list) or `Ctrl+C` (anywhere) quits. Given no arguments where there is no
 terminal — in a script, or with its input or output redirected — `mauro`
 prints its help and exits with 1, as before.
+
+### The defaults
+
+Every option's default lives in [`config/defaults.toml`](config/defaults.toml),
+a table per subcommand (`[net.train]` for `mauro net train`) and a key per
+option (its clap id: `batch_size`, not `--batch-size`). The code carries none
+of its own: `mauro` reads the file when it builds its parser, so `--help`,
+the command line and the interface's forms all say what it says. Which file:
+the one `$MAURO_DEFAULTS` names, else the one in the source tree the binary
+was built from, else the copy compiled into the binary.
+
+`Ctrl+D` in the interface writes the focused field's value into that file,
+comments and layout kept, so it is the next run's default from the shell too —
+and, the file being in git, a default has a history. The defaults the option
+descriptions below mention are the file's as committed.
 
 ### `mauro render`
 
@@ -1096,6 +1212,1384 @@ is not georeferenced in a projected CRS with an EPSG code, or has no symbol
 for a line it needs, `4` the terrain model could not be read, is not in the
 map's CRS, or has no elevations, `5` the map could not be written.
 
+### `mauro net dataset`
+
+Generates a folder of **random maps**, drawn with the symbols of an existing
+map. The maps which exist are somebody's copyright, cover the terrain
+somebody happened to survey, and between them use a fraction of the symbols a
+symbol set holds; generated ones have none of those problems, and can be made
+to put a symbol next to a symbol no surveyor ever would.
+
+```
+mauro net dataset [OPTIONS] <symbol-set> [folder]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `<symbol-set>` | The map whose symbols and colours the generated maps are drawn with. Nothing drawn on it is used. |
+| `[folder]` | Where the maps are written (default `dataset`). Created if needed. |
+| `-l, --layout-size <CELLS>` | How many cells a map is across; it holds this squared (default `3`). |
+| `-c, --background-cell-size <METERS>` | How wide one cell is, in meters on the ground (default `150`). |
+| `-n, --maps <COUNT>` | How many maps to generate (default `10`). |
+| `-e, --empty-sides <SHARE>` | The share of cell sides left without a line along them, 0 for a line on every side, 1 for none (default `0.5`). |
+| `--interior-lines <CHANCE>` | The chance of a line through the inside of the cells starting in a cell, tried twice per cell (default `0`): from near its middle, through near the middle of a side into the next cell and on, until it stops, runs off the map, or comes to a cell it may not go into, short of which it ends. Unlike the lines along the sides it does not follow where the ground changes. It keeps to cells it shows up over and whose ground draws no border, at most two lines a cell; no two cross the same side, so they cross or pass each other but never run along each other. No line, along a side or through a cell, is drawn on a cell whose ground draws a border round itself (a building, a lake): it would sit on that border and be labelled as both. |
+| `-t, --transparent-areas <CHANCE>` | The chance of a cell being covered by a see-through area (default `0.1`). |
+| `-p, --point-symbols <CHANCE>` | The chance of a cell holding a point symbol; two are half as likely as one, three half as likely again (default `0.5`). A point symbol is never put on a line nor on another point symbol, and half of them are put just beside a line; one with no room left in its cell is left out, and the summary says how many were. |
+| `--content <WHAT>` | What the maps hold (default `all`). `all`: everything, unlabelled. `areas`: nothing but the ground — the cells are filled with opaque areas and the lines, see-through areas and point symbols are all skipped, whatever the three options above say; what makes a dataset labelled, see [below](#a-training-set). `areas-and-lines`: the ground and the lines, labelled as two layers; no see-through areas or point symbols, whatever their options say. `areas-lines-points`: the ground, the lines and the point symbols, labelled as three layers; no see-through areas, whatever `--transparent-areas` says. |
+| `-j, --just-opaque-areas` / `-L, --line-labels` | The older names of `--content areas` and `--content areas-and-lines`. |
+| `-r, --resolution <PX_PER_M>` | How many pixels of image one meter of ground comes to (default `3`). With a range below, the density the images are sized at. |
+| `--min-resolution <PX_PER_M>` / `--max-resolution <PX_PER_M>` | Draw each map at a density of its own, log-uniform between the two (each defaults to `--resolution`, which has to lie between them) — see [Maps at more than one density](#a-training-set). |
+| `-f, --frame <METERS>` | How much white ground to leave around each map (default `50`). |
+| `--no-images` | Write the maps and nothing else. Drawing them is most of the work; the labels go with the images, having nothing left to be labels of. |
+| `--iof-rules` | Keep to the IOF rules for what may be drawn where — **not read yet**: an overlay is picked for showing up on its ground, not for being allowed there. |
+| `-s, --seed <N>` | What the randomness is seeded with (default `0`). |
+
+A map is built in six steps:
+
+1. **the symbol set is sorted** into what its symbols are *for* — opaque
+   areas, see-through areas, lines, point symbols, text — and every
+   see-through area and point symbol is tried against every opaque area, to
+   see whether it would show up on it at all;
+2. **the ground is divided** into cells whose boundaries wander: the corners
+   are pinned to the grid, at `(i · cell size, j · cell size)`, and each
+   boundary between them is a random chain of segments and curves, built
+   once and used by both cells it separates;
+3. **every cell is filled** with one piece of ground cover, an opaque area
+   drawn uniformly at random;
+4. **a line runs along some of the cell sides**, which is what a path, a
+   fence or a stream is: something following the edge of one piece of
+   terrain and the next — and, with `--interior-lines`, some lines run
+   through the inside of the cells instead, a path across a forest, from
+   cell to cell. No line is drawn along, or through, a cell whose ground
+   draws a border round itself (a building, a lake);
+5. **some cells are covered** by a see-through area;
+6. **point symbols are dropped** into the cells.
+
+`--content areas` (or `--just-opaque-areas`) stops after step three, which leaves a map of ground
+cover and nothing else: what a renderer makes of an area fill and a wandering
+boundary, with nothing drawn over it to say where a difference came from.
+
+Only the opaque areas fill a cell, since those are the symbols which hide
+what is under them: whatever is drawn over a cell, the ground beneath it is
+exactly the one symbol the cell was filled with. Two neighbouring cells are
+sometimes the same symbol — the draws are independent — and the boundary
+between them then stops being visible, which is a shape a real map has too.
+
+Hidden and helper symbols are left out of all of it, and so is the
+OpenOrienteering logo: the symbol sets Mapper ships carry it as an ordinary
+point symbol, code 999, with nothing about it to say it is not terrain, and
+a logo standing in a field is not a map anyone could survey.
+
+### What may be drawn over what
+
+A map is drawn from the last colour of its table up to the first, so a
+symbol whose every colour sits below the colour a piece of ground is filled
+with is a symbol which is in the file and nowhere in the picture. So is one
+drawn above it in the very same ink: a set's table often holds one colour
+twice — ISSprOM's "Blue 100%" for the lines and points and "Blue 100% for
+area features" for the water — and a blue well on a blue lake is drawn on
+top and still not there to be seen. Step one
+works that out once, for every see-through area and point symbol against
+every ground, and steps five and six pick out of what it allows — so a
+generated map has nothing on it which the drawing order buries. The tool
+reports how much of the set that leaves:
+
+```
+  527 of 663 transparent areas over a fill show up
+  1628 of 1716 point symbols over a fill show up
+```
+
+Anything which *can* take an angle of its own is given one, drawn uniformly
+out of a whole turn: an area whose pattern turns with its object — the dots
+of rough open land, the stripes of undergrowth — and a point symbol which
+says it is rotatable. The rest keep the angle the symbol set drew them at,
+as they do on a real map. **Lettering is the one kind nothing draws with
+yet.**
+
+```bash
+cargo build --release
+./target/release/mauro net dataset -l 3 -c 150 maps/ISOM_10k.omap dataset
+./target/release/mauro render -r 3 -f 10 dataset/maps/map_003.omap
+```
+
+![A generated map: nine pieces of ground cover with wandering boundaries, lines running along most of them, see-through areas over two cells and point symbols scattered about](mds/assets/random_map.png)
+*What those two commands print: a 450 m square in 3 by 3 cells, nine opaque areas for ground, sixteen lines along the boundaries which were not left empty, a boulder field and a marsh over two of the cells, and eight point symbols scattered about.*
+
+It prints the symbol set broken down by kind, what it wrote, and the seed it
+used. The whole dataset follows from that seed: the same options give the
+same maps, down to the coordinate, and the n-th map is the same map whatever
+number of maps was asked for. Exit codes: `0` success, `1` a usage error, `2`
+the dataset could not be generated.
+
+### A training set
+
+A generated map is the one map whose answer is known: it was not surveyed and
+then labelled, it was drawn from a list of decisions, and the list is still
+there when the image comes out. So the tool writes the picture and the answer
+beside the map, in three folders under one set of names:
+
+```
+dataset/
+  classes.json         what channel each opaque area owns, and the settings
+  ISOM_10k.omap        the symbol set the maps were drawn with, copied in
+  maps/map_001.omap    the map, to open in Mapper or render again
+  images/map_001.png   what it looks like: a model's input
+  gt/map_001.bin       what it is, pixel by pixel: the answer
+```
+
+The symbol set comes along because a class is a place in the list of that
+set's opaque areas and nothing else says which place: without it, a folder of
+answers is a folder of numbers. `mauro net train` copies it and `classes.json` into the
+run folder for the same reason.
+
+```bash
+./target/release/mauro net dataset --content areas -n 100 \
+    maps/ISOM_10k.omap dataset
+```
+
+The answer for one pixel is **which of the `on` opaque areas covers it** — a
+one-hot vector, all zeros for the white frame — and **how the ground under it
+was turned**, since an area whose pattern turns is drawn at an angle of its
+own and two pixels of the same symbol at different angles do not look alike.
+That is a tensor of `H × W × (on + 2)`.
+
+The angle is the last two channels, **its sine and then its cosine**, because
+an angle is not a number a model can be scored on as one: a whole turn brings
+a pattern back to where it started, so 0.001 and 0.999 of a turn are a
+pattern a degree apart, and a squared error on the angle itself calls them
+the two furthest apart answers there are. The point on the unit circle has no
+such seam, and the angle comes back out of it as `atan2(sin, cos)`.
+
+A symbol with **no pattern to turn gets `(0, 0)`** rather than a point on the
+circle — the zero vector is no angle at all, which is what there is to say
+about it — and so does the frame. That leaves the two channels able to say
+"no angle here" as well as which angle, and a rotation loss can be masked by
+the length of the target vector.
+
+Every image of one dataset is the same size — they are drawn over the square
+the layout covers plus the frame, known before anything is generated, rather
+than over whatever each map's objects came to — so a folder of them stacks
+into a batch without being cropped first.
+
+Only `--content areas`, `areas-and-lines` and `areas-lines-points` maps are
+labelled: a pixel's answer is the one piece of ground cover under it, and
+there is no such answer for a pixel a see-through area was drawn over.
+
+**Lines are a second layer.** `--content areas-and-lines` draws the lines along the cell
+sides and labels them apart from the ground, which keeps its own label under
+a line — a fence over a meadow is still a meadow between its dashes. Each line
+symbol has a channel of its own, a yes-or-no per pixel, so two lines which
+cross are both on where they cross; the labels come from the line's geometry
+(a dashed line is one unbroken stroke, at least three pixels wide), and are
+rebuilt from `maps/` where they are wanted rather than kept in `gt/`.
+`classes.json` says how many line symbols there are (`lines`) and which.
+It draws no see-through areas and no point symbols, whatever
+`--transparent-areas` and `--point-symbols` say, since they would be drawn and
+left unlabelled. A network trained on such a dataset answers for
+the lines too, and `mauro net train` reports how much of them it found as the
+*Line IoU*.
+
+**Points are a third layer.** `--content areas-lines-points` draws the point
+symbols as well, and labels them as **keypoints**: a heatmap per point symbol,
+nought nearly everywhere and peaking at exactly one at the pixel the object's
+coordinate falls in, with a Gaussian two pixels wide around it
+([`maur_o::point_truth`](src/point_truth.rs)). The peak is the coordinate the
+file holds, which is what a map object needs, and not the middle of what the
+symbol draws. The ground and the lines keep their labels under a point. The
+generator keeps every point off the lines (by 0.1 mm of paper, edge to edge)
+and off the other points (0.15 mm), so no pixel has two answers, and puts half
+of them within 0.6 mm of a line, where a surveyor puts a great many and where
+they are hardest to tell apart from it. The heatmaps are rebuilt from `maps/`
+like the lines; `classes.json` says how many point symbols there are
+(`points`) and which. A network trained on such a dataset is trained on them
+with the focal loss keypoint detectors use, and `mauro net train` reports how
+well it found them as the *Point F1*: the peaks it gave against the points
+there were, a peak counting as a point of its symbol within three pixels.
+`--point-weight` is what that term counts for. The symbol set made for it is
+[`symbols_sets/simple_ISSprOM_points.omap`](symbols_sets/simple_ISSprOM_points.omap):
+`simple_ISSprOM.omap` and ten point symbols of ISSprOM which do not turn —
+the large tree, the bush, the green and the black X, the ring, the knoll, the
+boulder, the two towers and the well.
+
+A point whose symbol turns — a slope line, a cave, a spring, a crossing
+point — is labelled with its angle too: two more channels after the
+heatmaps, shared by every point symbol, the sine and the cosine of the
+angle round each turned point and the zero vector everywhere else
+(`point_angles` in `classes.json`). The angle is folded by how many turns of
+the symbol look alike, as a pattern's is: an elongated knoll half a turn
+round is the same knoll. It is scored like the ground's angle (counting
+`--angle-weight`), and `mauro net image-to-map` turns each point it finds to
+the angle read at its peak.
+
+**Fewer classes than symbols: a table of labels.** A class per symbol asks
+two things of a network a picture cannot always give it: to tell apart
+symbols which look the same (ISSprOM's bank line of a lake, border line of a
+marsh and tag lines of a cliff are all a black line 0.18 mm wide), and to
+learn as one thing what is plainly two (a building is a grey fill and a
+black outline; a road 2 m wide is a strip of paved area with a black border
+either side, pixel for pixel what a 2 m wide paved area with its border line
+is). A symbol set can come with a table beside it, `<set>.labels.json`,
+which names the classes and says which of them each symbol is labelled with
+— an area's shape, its outline as a line, a line's path, the strip a line
+covers as an area, a line's borders, a point
+([`maur_o::label_set`](src/label_set.rs)). The maps are still drawn with the
+set's own symbols; only what the network is told about them changes.
+[`symbols_sets/almost_ISSprOM.omap`](symbols_sets/almost_ISSprOM.omap) is
+the whole of ISSprOM 2019-2 less what cannot be labelled yet — the
+see-through areas, the course overprint, the lettering and the minimum-size
+copies of other symbols — and its table
+[`almost_ISSprOM.labels.json`](symbols_sets/almost_ISSprOM.labels.json)
+brings its 132 symbols drawn on their own down to 33 classes of ground, 41
+of lines and 29 of points. Both are written by
+[`symbols_sets/make_almost_issprom.py`](symbols_sets/make_almost_issprom.py)
+out of [`ISSprOM.omap`](symbols_sets/ISSprOM.omap), which checks every merge
+against the symbols themselves. A symbol the table keeps for parts of others
+(a building's fill alone) is not drawn on its own, and a line is drawn along
+a side only where it shows up over the ground on both sides of it:
+
+```bash
+./target/release/mauro net dataset --content areas-lines-points \
+    symbols_sets/almost_ISSprOM.omap dataset
+```
+
+**Maps at more than one density.** A picture of a map says nothing about how many pixels a meter of ground is,
+and a network trained on maps all drawn at one density learns that density
+and nothing else: shown a 600 dpi scan, it writes a map four times the size.
+`--min-resolution` and `--max-resolution` draw each map at a density of its
+own instead, log-uniform between the two. **The images stay the same number
+of pixels** — the size `--resolution` makes them — so a map at half the
+density shows twice the ground, and the cells and the frame stretch with it:
+a cell is as many pixels across at every density, and the only thing in a
+picture which says how dense it is, is the symbols, whose sizes the symbol
+set fixes on the paper. Each map's density is written to
+`resolutions.csv`, and the range to `classes.json`:
+
+```bash
+./target/release/mauro net dataset --content areas -n 300 \
+    --resolution 3 --min-resolution 1 --max-resolution 6 maps/ISOM_10k.omap dataset
+```
+
+A U-Net trained on such a dataset grows a **scale head** — the bottom of
+the encoder averaged over the picture, then two dense layers — which says how
+much denser than the normal density a picture is (as a natural logarithm,
+scored with a Huber loss; `--scale-weight` on `mauro net train` is what the
+term counts for), and `mauro net train` reports how far out it was as the
+*Scale error*, in per cent. [`mauro net image-to-map`](#mauro-net-image-to-map)
+asks it when it is not told the density.
+
+**On disk it is not that tensor.** A 1650 × 1650 image of a set with thirty
+opaque areas would be 345 MB of mostly zeros; a `gt/*.bin` holds the same
+thing in the form it was decided in — one class index and one angle per
+pixel, six bytes rather than `4 · (on + 2)` — and it is expanded where a
+batch is assembled, costing one image's worth of memory instead of a folder's
+worth of disk. The format is a 32-byte header and two planes:
+
+```
+0..8     b"MAUROGT2"      the format, the trailing digit its version
+8..12    u32              height, in pixels
+12..16   u32              width, in pixels
+16..20   u32              on, the number of one-hot channels
+20..32   zeros            room for what a later version needs
+32..     [u16; H * W]     the class of each pixel, row by row (0xFFFF: frame)
+..       [f32; H * W]     the angle of each pixel, row by row
+```
+
+Little-endian throughout, and a class is a place in the symbol list of
+`classes.json`. An angle is a share of a whole turn in `[0, 1)`, and `-1.0`
+where the symbol has no pattern to turn — the one angle which is not one, and
+which the sine and the cosine come out of as the zero vector. The angle is
+kept rather than its sine and cosine because it is what the map was drawn at
+and it is half the size; the pair is worked out where the tensor is.
+
+`maur_o::ground_truth::GroundTruth` reads and writes it, and
+`GroundTruth::one_hot` is the expansion, so a [burn](https://burn.dev)
+`Dataset` item is:
+
+```rust
+let truth = GroundTruth::read(Path::new("dataset/gt/map_001.bin"))?;
+let shape = [truth.height as usize, truth.width as usize, truth.channels()];
+let target = Tensor::<B, 3>::from_floats(truth.one_hot().as_slice(), device).reshape(shape);
+```
+
+### `mauro net grid-to-map`
+
+The way back. A label file — or what a model said when it was shown the
+picture — is a grid of symbols, one per pixel. This turns that grid into a map
+file again:
+
+```bash
+mauro net grid-to-map maps/ISOM_10k.omap dataset/gt/map_001.bin back.omap --image back.png
+```
+
+The cells are gathered into regions — 4-connected runs which agree about the
+symbol and about the angle — and each region becomes one path object drawn
+with a symbol of the given set. A region which surrounds another is written as
+one object of several parts, the outer loop and a part per hole, which the
+even-odd fill punches through.
+
+A boundary between two regions runs along the sides of cells, so left as it is
+it would be a staircase. It is not left as it is. Every side of it gets one
+bezier node, at its middle, and every corner between two of them gets a
+doubled control point — which turns each right angle into a quarter of a
+curve, half a cell wide — and then every node the boundary runs straight
+through is dropped again, so a run of `k` collinear sides keeps two nodes
+rather than `k`.
+
+That is what `--tolerance 0`, the default, does. It is exact and, on a grid
+the size of a rendered map, far too much of a good thing: at three pixels per
+meter a boundary which wandered smoothly across the ground comes back as a
+staircase which turns every pixel or two, and none of that is worth keeping.
+
+```text
+back.omap:    11 objects, 40051 coordinates    # --tolerance 0
+back_t2.omap: 11 objects,  1351 coordinates    # --tolerance 2
+```
+
+A tolerance is in cells, and simplifies the staircase before the nodes are
+placed: no part of the boundary is moved further than that. Two cells is two
+thirds of a meter on the ground at the dataset's resolution, and thirty times
+fewer coordinates.
+
+How much ground a cell covers is not in a labels file, so the four options the
+dataset was generated with have to be given again — `--layout-size`,
+`--background-cell-size`, `--frame` and `--resolution`, spelt as
+`mauro net dataset` spells them. The tool checks the grid is the size
+those options imply, and says so when it is not.
+
+`--image` draws the map it just wrote over the very ground the dataset's own
+images cover, so the two are the same size and can be compared pixel for
+pixel. Round-tripping `dataset/gt/map_001.bin` that way comes back **99.5 %
+identical** to `dataset/images/map_001.png`, with every difference in a band a
+pixel or two wide along the region boundaries — which is the corner rounding,
+and is the point.
+
+One thing a label file cannot say is where one object ended and the next
+began: two neighbouring cells drawn with the same symbol and turned the same
+way were two objects on the original map and are one region here. Where that
+symbol has a bounding line, the line between them is in the picture and not in
+the map which comes back out of it.
+
+## Reading a map back: the `net` module
+
+The renderer turns a map file into a picture. The `net` module goes the other
+way — given the picture, which of the symbol set's opaque areas is each pixel,
+and at what angle was its fill pattern turned. It is a **U-Net**, written with
+[burn](https://burn.dev), trained on exactly what
+[`mauro net dataset`](#a-training-set) writes.
+
+```bash
+# A few hundred maps, all ground cover, drawn and labelled.
+cargo run --release -- net dataset \
+    --content areas -n 300 maps/ISOM_10k.omap dataset
+
+# And a network read off them.
+cargo run --release -- net train dataset trainings
+```
+
+It lives in the same crate as the renderer, under
+[`maur_o::net`](src/net/), and is built by a plain `cargo build` along with
+everything else — which does mean burn's dependency tree, an order of
+magnitude larger than the renderer's, is compiled whether a map is being read
+back or only drawn.
+
+**The backend is a build-time choice**, as the device the binaries ask
+burn for: `flex` by default — pure Rust, runs anywhere, and far too slow
+for a real run — with `--features wgpu` for any GPU with a Vulkan, Metal or
+DX12 driver and `--features cuda` for an NVIDIA one. `--gpu` picks which
+GPU (0 by default): under CUDA in the order `nvidia-smi` lists them, under
+wgpu in its count of the discrete ones.
+
+Both GPU features turn on burn's `autotune`, `fusion` and `persistence`. With
+autotune off, every convolution runs as burn's naive direct kernel, which made
+a step about 7× slower. With fusion off, every elementwise op is a kernel
+launch of its own. Autotune benchmarks every convolution and matmul shape the
+first time it meets it, a few minutes before the first step completes.
+`persistence` keeps those results and the compiled kernels in a database
+under `target/environment/` when `mauro` is run from inside the source tree,
+and under the user cache folder (`~/.cache/cubecl` on Linux) otherwise, so a
+later run with the same shapes on the same GPU starts without that wait.
+
+### The shape of it
+
+Four levels down and four back up, base 16 channels doubling at each step, a
+skip connection across each level. Input `[batch, 3, H, W]`; **the head emits
+`on + 3` channels, and an answer is `on + 2`**:
+
+| Channels | What they are |
+| --- | --- |
+| `on + 1` class logits | One per opaque area, plus one for the white frame. A pixel is exactly one of these, so they go under a single softmax and a single cross-entropy. The frame needs a logit here even though it has no channel in a label — all-zeros already means it there, but "no class" is not the *absence* of a logit. |
+| 2 angle | The sine and the cosine, raw. Scored against the label's own pair. |
+
+`UNet::forward` gives the raw `on + 3` for the loss; `UNet::predict` gives the
+`on + 2` in the dataset's own shape — softmax over the class logits with the
+frame's dropped, then the two angle channels — matching a `gt/*.bin` expanded
+by `GroundTruth::one_hot` channel for channel.
+
+### Training
+
+A map is 1650 pixels square and a U-Net is not, so an item is a **256-pixel
+crop** taken at random from inside one, and a batch is a handful of those.
+Cropping is also most of what stands in for having more maps. The train/valid
+split is **by map, not by crop**: two crops of one map overlap as often as
+not, and validating on a crop of a map the network trained on scores memory
+rather than reading.
+
+A crop is allowed to **hang off the edge** of its map, by half its width
+unless `--overhang <PIXELS>` says otherwise, with what lies past the edge
+filled in as the white paper the map is printed on. This is not a trick to get
+more crops: it is what makes the crops honest. If a crop must sit wholly
+inside, its corner is drawn uniformly and so its *centre* is the sum of two
+uniform draws — piled up in the middle of the map, thin at the rim. The white
+frame is a third of a picture and a seventh of what 256-pixel crops show of
+it, so a run trained on a mixture the picture does not hold, and answered
+accordingly when a whole picture was put through it. With the overhang the
+crop's centre is uniform and every pixel of the map equally likely. Past the
+edge of a map really is white paper, which is what the frame is, and
+`net::predict` already pads its tiles the same way. `--overhang 0` restores
+the old, inside-only sampling.
+
+The loss is cross-entropy on the classes plus weighted squared error on the
+`(sin, cos)` pair, the angle term taken over the pixels which *have* an angle
+and no others: a pixel of a symbol that does not turn has no direction to be
+wrong about, and averaging its zero in with the rest only tells the network
+how much of the picture is unturned.
+
+Three numbers per epoch: loss, pixel accuracy (the frame counted as a symbol —
+a network answering "frame" everywhere already scores about a quarter, so read
+it against that), and angle error in degrees, where 0 is perfect and 90 is a
+network pointing anywhere. All three are counted **on the device**: handing
+burn's stock `AccuracyMetric` the logits and targets of a segmentation batch
+would move eighty megabytes to the host every step, on a tensor whose only use
+is to be argmaxed, so what crosses instead is five scalars.
+
+```
+| Split | Metric         | Min.     | Epoch    | Max.     | Epoch    |
+|-------|----------------|----------|----------|----------|----------|
+| Train | Angle error    | 76.180   | 2        | 88.455   | 6        |
+| Train | Loss           | 3.811    | 8        | 3.965    | 1        |
+| Train | Pixel accuracy | 2.355    | 7        | 3.543    | 2        |
+```
+
+### What a run leaves behind
+
+The last argument is a **training folder**, not a run: it is a history, and
+each run makes its own folder under it, stamped with the model's Rust type and
+the moment it started, so that a listing is in the order the runs happened.
+
+```text
+trainings/
+└── UNet_2026_08_18__09_13_39/
+    ├── training.json          the configuration the run was started with
+    ├── architecture.txt       the network that configuration built
+    ├── classes.json           what a class means, copied from the dataset
+    ├── ISOM_10k.omap          the symbol set, copied from the dataset
+    ├── experiment.log         what the run logged as it went
+    ├── checkpoint/
+    │   ├── 08/                the weights, the optimizer and the scheduler,
+    │   ├── 09/                as each checkpointed epoch left them
+    │   └── …
+    ├── train/01/…             the metrics of every epoch, per split
+    ├── valid/01/…
+    ├── image_valid/08/…       the pictures that epoch read back, drawn
+    └── best.bpk               the weights of the epoch which validated best
+```
+
+Epoch numbers are zero-padded to the width of the last epoch the run was set
+up for — `001` through `100` for a hundred of them — because `epoch-10` sorts
+before `epoch-2` everywhere a name is sorted as text.
+
+A checkpoint is everything it would take to carry the run on from that epoch —
+the weights, the optimizer's state and the scheduler's — and on a full-size
+model that is not small, so **the last five epochs are checkpointed and the
+rest are not**. The epoch which validated best is kept as well, however far
+back it was, which is what lets `best.bpk` be a *copy* of that epoch's
+`model.bpk` rather than whatever the learner handed back: the last epoch is only the
+best one when the run was still improving when it stopped. The metric logs
+under `train/` and `valid/` are untouched by any of this — every epoch keeps
+its numbers.
+
+### The tree network (`--model tree`)
+
+A second network answers differently. Instead of a class for every pixel it
+cuts the picture in two with a curve, each half again, `--depth` times over;
+the `2^depth` leaves each carry one symbol. A curve only matters inside the
+piece it splits, so every curve runs from a border or an earlier curve to a
+border or an earlier curve, and the leaves tile the picture without overlap or
+gap. The cuts are made soft during training (`sigmoid(distance / temperature)`,
+the temperature annealed from `--temperature-start` to `--temperature-end`) so
+the labels alone, with no vector ground truth, send a gradient to the curves.
+See [`maur_o::net::tree`](src/net/tree.rs).
+
+```bash
+cargo run --release --features cuda -- net train --model tree \
+    -e 70 -b 16 --size 64 dataset trainings
+```
+
+It is trained on the **whole picture**, reduced to `--size` pixels (a divisor of
+16), rather than on crops, so an epoch is short — a few dozen of them make a run.
+`--crop`, `--crops-per-map`, `--angle-weight`, `--line-weight`, `--point-weight`, `--scale-weight`, `--weight-decay`, `--patience`,
+`--overhang`, `--workers` and `--image-valid` are the U-Net's and are ignored. A run is
+`TreeNet_<date>/` holding `tree.json`, `architecture.txt`, `best.bpk` and
+`valid.png` (*picture | label | answer*). It reports to the terminal interface
+like any other run and can be paused and stopped.
+
+`net image-to-map` reads a tree run back into a map **without a pixel in
+between**: the curves are already a vector drawing, so the areas the cuts make
+are worked out from the curves themselves — each piece of the picture clipped
+by the cut that divides it, the leaves of one symbol joined — and written as
+polygons, their boundaries the curves the network drew
+([`maur_o::tree_vector`](src/tree_vector.rs)). That is only faithful because of
+how a pixel's side of a cut is defined in training: as being inside the polygon
+the cut makes with its far side (the parity of a ray's crossings), which flips
+on the cut and nowhere else. The sign of the nearest segment, the obvious
+choice, also flips along the medial axis of a curve which curls, where there is
+no cut, and a network trained on it learns to draw with those phantom
+boundaries — which no vector export can reproduce. `--tolerance` is 0.05 px for
+a tree and `--crop`, `--overlap` and `--same-angle` do not apply to it; it has
+no angle to give.
+
+### Image validation
+
+`train/` and `valid/` say how a run is doing in numbers. Numbers do not show
+you a map. `image_valid/` is the third split, and what it holds is pictures:
+each epoch takes the first few images of the **validation** split, puts them
+back through the network, turns what comes out into an `.omap` and draws it,
+and writes the original, that drawing and the difference between them side by
+side.
+
+![Three epochs of one map read back: the original, the map the network read out of it, and where the two disagree](mds/assets/image_valid_progression.png)
+
+That is a run learning to read a map — 41% of the picture agreeing at epoch 2,
+81% at epoch 8, 83% at epoch 12 — and it is the one thing a column of losses
+cannot tell you. `--image-valid <COUNT>` sets how many pictures (3 by
+default, `0` for none). Only the sheets are kept: the maps themselves are
+written to a scratch folder and thrown away with it, since a run's worth of
+read-back maps is a great deal of disk for something nobody opens. To keep
+one, run `mauro net image-to-map` over the picture with the epoch's weights.
+
+Three rather than more because of what the early epochs cost. A network which
+has learned nothing yet says noise, and noise vectorizes into as many objects
+as the grid has cells to spare: the first epoch of a run on this dataset gives
+half a million objects and some two hundred megabytes of `.omap` per picture
+to write and draw again, against a few dozen kilobytes once it is reading real
+regions. The tolerance
+does not help there — a single-cell object has no staircase to simplify — so
+the number of pictures is the thing to turn down.
+
+The sheets are kept for exactly the epochs `checkpoint/` keeps — the last five
+and the best — because they are pruned to match it after every epoch rather
+than by a policy of their own. What a sheet shows is exactly what
+[`mauro net image-to-map`](#mauro-net-image-to-map) would give from that epoch's weights: both go
+through the same `read_back`, so the caption's agreement figure and the tool's
+are the same number.
+
+This costs a full prediction per picture per epoch, which on a large dataset
+is not free — `--image-valid 0` is there for a run that would rather not pay
+it. It also occupies burn's single early-stopping slot, which is how it gets a
+once-an-epoch hook at all: burn hands no callback the model, so the phase
+takes the epoch number and reloads the checkpoint that epoch just wrote.
+
+`classes.json` and the symbol set are **copies**, made when the run starts.
+What comes out of a trained network is a class index per pixel, and an index
+means nothing on its own: which symbol it is, and how much ground a pixel
+covers, are in those two files and nowhere in the weights. A dataset is a
+temporary thing — regenerated with other settings, moved, deleted — and a run
+outlives it, so the run keeps its own. That is what makes a run folder enough
+on its own for [`mauro net image-to-map`](#mauro-net-image-to-map).
+
+### `mauro net image-to-map`
+
+The whole chain in one call, and the other end of
+[`mauro render`](#mauro-render): a picture goes in, a map file comes out.
+
+```bash
+cargo run --release -- net image-to-map \
+    trainings/UNet_2026_08_18__09_13_39 dataset/images/map_001.png back.omap
+```
+
+**How dense the picture is** decides how big the map comes out, and a
+picture does not say. It is taken from `--resolution` (pixels per meter of
+ground, at the scale the map is written at), else from `--dpi` (a scan or an
+export: so many pixels to an inch of paper, which the scale turns into
+meters), else from the network's own scale head where it has one (trained on
+[maps at more than one density](#a-training-set); the median
+of what the tiles with anything on them say, held to the range it was trained
+on), else from the run's `classes.json`. Whichever it is, a picture at a density
+the network was trained over is **read as it is, every pixel of it**; one
+outside that range is resampled to the nearer end of it (to the one density,
+for a run trained at one) before it is read, and the map is drawn back at the
+picture's own density to score it:
+
+```text
+  the picture is 5.906 px/m (23.62 px to a mm of paper), from --dpi 600
+  resampled to 103x98 pixels, 1.500 px/m, before it is read: the network was trained at 1.500 px/m
+```
+
+The network says which of the symbol set's opaque areas each pixel is; the
+regions those pixels form become the path objects of an `.omap`, by exactly
+the vectorizer [`mauro net grid-to-map`](#mauro-net-grid-to-map) uses. The run folder is all it is
+told, because a run folder holds all of it — the weights, what a class means,
+and the symbols themselves.
+
+A picture is not put through in one piece. A U-Net of four levels halves what
+it is given four times over, so its input has to divide by sixteen, and a
+dataset image is 1650 pixels square, which does not — quite apart from being
+two and a half million pixels against the 256-pixel crops the network trained
+on. So it is cut into tiles the size the run trained at, overlapping by a
+quarter of that, and **each pixel keeps the answer of whichever tile saw it
+furthest from that tile's own edge**: the tile with the most of the
+surroundings to go on. That is what keeps a seam from appearing along the
+joins.
+
+Then the map it wrote is drawn again and compared with the picture it was read
+off:
+
+```text
+back.omap: 14 objects, 38210 coordinates, over 550 by 550 meters at 1:10000
+drawn again against map_001.png:
+  97.412% of pixels agree, 1.904% differ as two renderers differ about an
+  edge, 0.684% really differ
+```
+
+That scores the network and the vectorizer together, and it needs no labels,
+so it works on any picture of a map rather than only on one a dataset drew.
+The comparison is the same [`differences`](#benchmark) the benchmark harness
+scores a renderer with, which is why it can separate a real disagreement from
+the sort two rasterizers have about an edge they both drew — a distinction
+that earns its keep here, since rounding the staircase off a boundary moves it
+by half a pixel and half a pixel of boundary is exactly an edge effect.
+
+`--tolerance` and `--same-angle` are the vectorizer's, and **both default
+looser here than they do in `mauro net grid-to-map`**, because a grid read off a network
+is not a grid of exact labels. A label file holds one exact angle per object,
+while a network gives a continuous field with noise on it, and a tight
+threshold would read that noise as a difference of angle and shatter every
+turning area into fragments. And a boundary a network drew was never the
+staircase it comes out as: `--tolerance` is one cell here — one pixel of the
+picture, a third of a meter of ground — where `mauro net grid-to-map` keeps every node.
+On a dataset map that is 5,028 coordinates in place of 32,261, for three
+hundredths of a percent of the drawn pixels, which is half a pixel of edge.
+
+A run whose network has a lines layer gives the lines too. Where the network
+says a line of a symbol runs, the band is thinned to its middle, traced into
+paths and simplified, and each path is written as a line object drawn with
+that symbol. `--line-threshold` is how sure the network has to be of a pixel
+(0.5), `--min-line` how long a path has to be to be kept (6 pixels), and the
+lines are simplified by `--tolerance` like the boundaries of the areas. Where
+two lines of one symbol meet they are two objects sharing an end, as a line
+object cannot branch. The output says how many were found and of how many of
+the set's line symbols.
+
+A run whose network has a points layer gives the point symbols too. Every peak
+of a symbol's heatmap at least `--point-threshold` high (0.3) and no lower than
+its eight neighbours is one point object of that symbol, placed at the top of a
+parabola through the peak and its neighbours, a fraction of a pixel from the
+peak's middle ([`maur_o::point_vector`](src/point_vector.rs)). The output says
+how many were found and of how many of the set's point symbols.
+
+**The parts are put back together.** A run trained on a symbol set with a
+[table of labels](#a-training-set) reads parts, not symbols: a building is a
+fill and an outline, a road a strip of paved area and two borders. Written
+straight out, that is a `521.3` fill with a loose `415` line round it where the
+picture had a `521` building. So by default the table is run backwards
+([`maur_o::assemble`](src/assemble.rs)), on the grids before anything becomes
+geometry:
+
+- a **strip with borders** (a road, a track) is looked for where its area
+  class is narrow, and, where its border class runs along at least
+  `--outline-cover` (0.6) of its sides, becomes a line object of the symbol
+  whose stroke is nearest its width, with the ground beside it put back under
+  it;
+- a **line with borders** (a stairway) is the symbol whose borders' spacing
+  is nearest what the network drew;
+- a **fill with its outline** along `--outline-cover` of its boundary is one
+  area object (`501` rather than `501.5`); a fill the table says is never
+  drawn alone (a building's, a lake's) becomes its compound whatever the
+  outline says;
+- a **point** of a class which labels several symbols becomes the variant of
+  the line it sits on: a slope line on an index contour is `102.1`.
+
+What none of them takes stays as it was, with its class's own symbol, which is
+always one the standard draws on its own: an outline with no fill beside it is
+a cultivation boundary, borders with no strip are step lines, a strip with no
+borders is a narrow paved area. The output counts both:
+
+```text
+  put together: 149 areas with their outlines, 10 strips with their borders, 1 line by its borders
+  left as they are: 5 strips of Paved area, heavy traffic (501.11), 3 lines of Black line 0.18 mm (301.6)
+```
+
+`--parts` writes the parts as they are, each class with its own symbol. A set
+with no table has no parts, and its map is the same either way.
+
+### The angle, and why it is folded
+
+A symbol whose fill turns is labelled with the angle it was turned to, and the
+network is asked for the sine and the cosine of it. Asked for them plainly,
+that question has no answer for most patterns worth asking about.
+
+Orchard (413) fills with a **square** grid of round dots. Turn it a quarter
+turn and it is the same grid: four different angles draw one picture. A
+network shown that picture and asked which of the four it was can do no better
+than the average of them — and the average of four points evenly spaced round
+a circle is the middle of the circle, which is exactly the `(0, 0)` that means
+"no angle at all". So the least wrong answer is to say nothing, and the score
+for saying nothing is the score for pointing anywhere: **90°, every epoch, for
+as long as you care to train it.**
+
+The fix is to ask a question which has an answer. Each symbol's rotational
+symmetry `n` is read off its patterns — see `maur_o::symbol_kinds::pattern_symmetry`
+— and the target becomes the sine and cosine of `n` times the angle. The `n`
+turns which drew one picture now share one target. What comes back is the
+angle *within* one of those turns; dividing by `n` gives one of them, and every
+one of them draws the picture, so the map written from it is the same map.
+
+| pattern | `n` |
+| --- | --- |
+| parallel lines | 2 |
+| square grid of round dots | 4 |
+| oblong or staggered grid | 2 |
+| a grid of anything not round | 1 |
+| several turning patterns | their gcd |
+
+The count errs downwards on purpose: claiming less symmetry than there is
+costs a little of what could have been learned, while claiming more folds
+together angles which really do look different, and there is no recovering
+from that. A symbol this cannot make a case about gets `n = 1`, which folds
+nothing.
+
+`mauro net show-batches` prints what it found, so you can check it against the symbol
+set:
+
+```text
+dataset/simple_ISOM_10k.omap: the angles fold -- 413 every 1/4 turn
+```
+
+One consequence to know when reading a run: the `Angle error` metric is in
+degrees of the *folded* angle, so 90° on a 4-fold symbol is a little over 22°
+on the map. Both ends of the scale still mean what they did — 0° is right, 90°
+is chance.
+
+### Weight decay
+
+The optimizer is AdamW, and `--weight-decay` defaults to `0.1` rather than to
+nothing. It is there for a reason particular to a network built out of batch
+normalizations: a normalization leaves the loss **invariant** to the scale of
+the convolution feeding it, so nothing in the loss has an opinion about how
+large those weights are, and Adam — whose step is about the same size whatever
+the gradient was — walks that scale upwards for as long as a run lasts. A
+fourteen epoch run of this network ended with weights around a hundred times
+the size they were initialized at.
+
+That costs a run twice. The running statistics a normalization keeps are
+always describing the network of a few hundred steps ago when the scale is
+still moving, so the validation half is scored on a network which no longer
+quite exists; and the part of the gradient which does any work — the part
+across the scale, the part along it doing nothing — shrinks as `1/||W||`, so
+the last epochs of a long run train at a fraction of the rate they were set
+to. A sweep of four six-epoch runs, at ten times the rate so that a long run's
+drift falls into a few hundred steps:
+
+| `--weight-decay` | best valid accuracy | last epoch | `gamma` rms |
+| --- | --- | --- | --- |
+| 0 | 51.5% | 32.6% | 0.994 |
+| 0.01 | 59.8% | 59.8% | 0.983 |
+| **0.1** | **65.0%** | **65.0%** | 0.884 |
+| 1.0 | 35.2% | 32.2% | 0.304 |
+
+Nought is the one which came apart — best at its third epoch and a third worse
+by its sixth. Not much more than a tenth either, because burn's AdamW decays
+every parameter it is handed, a normalization's own `gamma` among them, and
+`gamma` is scale free in the same way: at 1.0 it is pulled to a third of what
+it should be and the run learns half as much. `--weight-decay 0` turns it off
+and makes the optimizer plain Adam.
+
+This is *not* what keeps a checkpoint readable — that is the weights file,
+which is written at full precision because a normalization's running **variance** does
+not fit in an `f16`. The two are separate.
+
+### New crops every epoch, and early stopping
+
+An epoch is `--crops-per-map` crops of every training map, and **each epoch
+crops every map in new places**. burn asks a dataset for item `n` and tells it
+nothing else, so a crop placed by `n` alone would be the same crop every
+epoch. With eight crops of 64 pixels, that is the same seventh of each
+480-pixel map every time and nothing of the rest, a fixed set of pictures a
+network can learn by heart. One overnight run did exactly that: pixel
+accuracy stayed the same on both splits (95.8%), but the line IoU reached 90
+on the training half and stopped at 70 on validation from about epoch 20, and
+the scale error went *up* on validation while it fell on training. The epoch
+is now handed to the training half from burn's once-an-epoch hook. Within an
+epoch, a crop is still fixed by its index. The **validation** maps are cropped
+in the same places every epoch, so one epoch's score can be compared with the
+next. The first epoch crops where runs before this change always did, which is
+also what [`mauro net show-batches`](#mauro-net-show-batches) draws.
+
+That run's validation loss was lowest at epoch 23 and never lower in the
+forty-six epochs after it, about five hours spent overfitting. So a U-Net run
+now **stops early**: after `--patience` epochs (10 by default) without a lower
+validation loss, it ends short of `--epochs` and says so. `best.bpk` is chosen
+by that same validation loss, so stopping takes nothing from it.
+`--patience 0` runs every epoch asked for.
+
+### Starting from a past run
+
+`--from <RUN>` starts a U-Net from a past run's weights instead of random
+ones, either to carry on after a run that failed or to build on a long one:
+
+```bash
+cargo run --release --features cuda -- net train dataset trainings \
+    --from trainings/UNet_2026_11_20__19_24_16
+```
+
+A run folder gives its `best.bpk`. A run that failed or was stopped before
+writing one gives its latest checkpoint instead, whether as `checkpoint/007/model.bpk`
+(a run that ended) or burn's own `checkpoint/model-7.bpk` (one that never
+did). A `.bpk` inside a run folder may also be named directly. The past run
+must have trained the same network: the same classes, `--base-channels`, line
+symbols and scale head. Anything else is refused before a run folder is made.
+Only the weights carry over: the new run gets its own folder, a fresh
+optimizer, and a learning rate that warms up and anneals over its own
+`--epochs`, so a lower `--learning-rate` is usually what a continuation wants.
+The loss is weighted by the new dataset's class balance, and the new run's
+`training.json` names the exact file it started from under `from`.
+
+### `mauro net show-batches`
+
+What the network is *shown*, drawn instead of descended. A loss going down
+says the network agrees with the labels; it does not say the labels are right,
+and nothing in a run ever puts a batch in front of you.
+
+```bash
+cargo run --release -- net show-batches dataset batches -n 2 -b 8
+```
+
+It builds the crops the way [`mauro net train`](#reading-a-map-back-the-net-module)
+does — the same split, crop size, `--crops-per-map` and seed, through the same
+batcher — and writes one sheet per batch, a row per crop: the picture, and the
+labels of that crop. Both panels are read **back out of the tensors** rather
+than out of the files behind them, so a channel swapped or a scale mistaken
+shows up as a picture rather than as a run which will not learn. The labels
+are drawn the whole way round — vectorized into a map and rendered again, as
+[`mauro net image-to-map`](#mauro-net-image-to-map) draws what a network says — over the very
+ground the crop was cut from, so the fill patterns land where the picture's
+do; the caption names the map and the corner, so a crop worth a second look
+can be found in `images/`. A dataset whose point symbols are labelled gets a
+third panel: the picture faded, the heatmaps over it in red and every peak
+ringed in black, so a point labelled off its symbol shows.
+
+`--run <folder>` puts each crop through that run's network as well, adds a
+panel for what it said, and prints two tables over every crop drawn. The first
+is the confusion matrix — what each class really was against what the network
+called it — which is the one table that says whether a network scoring well on
+pixels is reading the map or has found the commonest answer, and whether it
+ever calls a pixel the frame at all. The second splits each class into the
+colour it is drawn in nearly everywhere and the pattern drawn over it, because
+those are not the same question: on a dot, the pixel says what it is by its
+own colour; between the dots, only the pattern *around* the pixel does, which
+the first convolution cannot see and only a level far enough down to hold two
+dots at once can.
+
+`--margin <pixels>` leaves that many pixels of every crop's own edge out of
+both tables. A convolution pads with nought and a U-Net of four levels does it
+eighteen times over, so a band around every crop is answered for partly out of
+padding rather than out of picture; leaving it out is what separates that from
+a class the network cannot tell apart anywhere.
+
+### `mauro net web`
+
+A page to try the runs on, in a browser. It serves a page split down the
+middle: **Import map…** loads an `.omap`, `.xmap` or `.ocd` from the
+browser's machine and draws it on the left; **Inference** draws that map as
+pixels at the run's density, reads the picture with
+[`mauro net image-to-map`](#mauro-net-image-to-map) (run as a child process,
+its options at their defaults), and draws the map it wrote on the right,
+ready to download. Both halves are vector drawings: drag to pan, wheel to
+zoom. With **Link views** on (the default) a move on either half is the same
+move on the other, so the same ground is always side by side.
+
+```bash
+mauro net web --runs trainings --bind 0.0.0.0 --port 8080
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--runs <DIR>` | The folder of run folders (default `trainings`). Every folder in it with a `best.bpk` (or a tree run's `tree.json`) and a `classes.json` can be picked on the page, newest first, labelled with its last validated epoch's pixel accuracy, line IoU and point F1. |
+| `--bind <ADDRESS>` | The address to listen on (default `0.0.0.0`: every interface, so any machine on the network or VPN can open it; `127.0.0.1` for this machine alone). |
+| `-p, --port <PORT>` | The port (default `8080`). |
+
+The **Density** box is how many pixels to a millimetre of paper the map is
+drawn at for the network: the run's own dataset density to start with, the
+range it was trained over beside it. A density outside that range is
+resampled to its nearer end before the network reads it, as
+`image-to-map` does. The log under the right half is `image-to-map`'s own
+output, score included.
+
+Readings wait in a **queue**, read one at a time in the order they were
+asked for, from this browser or another: a second Inference waits for the
+one before it rather than being refused, and each keeps its own copy of the
+map it was asked about, so importing another meanwhile changes nothing about
+it. The right half shows the latest reading of the map on the left: where it
+is in the queue, or a bar of how far through it is (most of a reading is the
+network going through the tiles; `image-to-map` draws that bar too, on a
+terminal), then the map it wrote. **Cancel** takes it out of the queue or
+stops it going.
+
+The map on the page is shared by every browser that opens it, and there is
+no access control: whoever reaches the address can use it. It serves until it is stopped: Ctrl+C on the command line. Started
+from the terminal interface it is a job, like a training: it goes on with
+the interface closed, is listed under the jobs panel's **Servers** tab (whose
+screen shows the address to open, the reading going with its progress bar,
+the queue behind it and the latest readings done, and what the server
+prints), and `s` twice there stops it. Exit codes: 0 success, 1 usage error, 2 the server
+could not be started.
+
+### `mauro net describe`
+
+What the networks *are*, written down for something other than burn to read.
+A run folder's `architecture.txt` is burn's own printout of a module: its
+layers, and nothing of how they are joined — the skip connections, the
+concatenations and every tensor's shape live in a hand-written `forward`.
+Each network therefore also *declares* its architecture next to its `forward`
+(`UNetConfig::describe`, `TreeNetConfig::describe`, in
+[`net::describe`](src/net/describe.rs)): a tree of blocks (the whole network,
+its encoder and heads, the double convolutions they are built of, and
+finally the single layers), the edges between them with the shape of what
+flows along each, and the weights each holds. A test runs a real forward pass
+and holds every one of those shapes, and the weight count, to what the code
+does, so a declaration cannot drift from the network it describes.
+
+```bash
+cargo run --release -- net describe            # every network
+cargo run --release -- net describe tree       # one (unet, tree, resnet-unet, has-course or is-terrain)
+cargo run --release -- net describe --check    # write nothing: is the folder up to date?
+cargo run --release -- net describe tree --stdout
+```
+
+The descriptors are kept in `networks/`, tracked in git:
+
+```text
+networks/
+  index.json                           every network and its versions
+  image_to_omap/tree/0.1.json          one file per version
+  image_to_omap/unet/0.1.json
+  photo_to_map/resnet_unet/0.1.json    the photo network
+  overprint/has_course/0.1.json        the overprint network
+  terrain/is_terrain/0.1.json          the terrain network
+```
+
+A network is described as `mauro net train` builds it by default, for the
+eleven classes of the sample symbol set, and the photo network as `mauro net
+photo train` builds it by default (ResNet-34), for six classes, and the overprint network as `mauro net overprint train` builds it. **If the architecture is the same as
+the latest version's, nothing is written; if it differs, the next version is**
+(`0.1`, `0.2`, …, or `1.0` with `--bump-major`) and the older ones stay as
+they were. Sameness is a hash of the architecture alone, so a version is not
+made by a new date or commit. `--check` exits with 3 if a network no longer
+matches its latest version or a version already written was edited, which is
+what CI runs; `git config core.hooksPath .githooks` makes the same check run
+before a commit that touches `src/net/` or `networks/`.
+
+After changing a network, run `mauro net describe` and commit `networks/`
+with the change. The folder is what a viewer reads: it has no other copy.
+
+Exit codes: 0 success (with `--check`, everything is up to date), 1 usage
+error, 2 the folder could not be read or written, 3 `--check` found it out of
+date or altered.
+
+## Reading aerial photos: `mauro net photo train`
+
+The `net` module's other network reads a *photo* instead of a drawing: an
+aerial photo of the ground, read pixel by pixel into the few classes of a
+simplified map — buildings, water, paved ground, open land, … — or none of
+them (the background). It lives in [`net::photo`](src/net/photo/mod.rs) and
+is a U-Net whose encoder is a ResNet (34 layers by default, or 18) trained on
+ImageNet, so it starts out knowing what edges and textures are; the decoder
+is the U-Net's own, joined to each stage of the encoder, with a small full
+resolution branch beside it for what the encoder's first two halvings lose
+(footpaths and streams are a few pixels wide at half a metre a pixel). Between
+the two, PSPNet's pyramid pooling lays what the whole frame, its halves,
+thirds and sixths look like beside every pixel of the deepest stage, since
+open land and private ground are told apart by what is around them.
+
+The dataset is a folder of frames, a folder each, as CluMaIn's dataset job
+writes them:
+
+```text
+photos/
+  classes.json            what each class is: {"index": 1, "name": "buildings", "color": "#808080"}, …
+  00001/
+    foto-<source>.jpg …   its photos, from one source each (foto-google.jpg, foto-it-bologna-2026.jpg, …)
+    classi.png            one byte a pixel: 0 the background, 1… the classes, 255 a pixel to ignore
+    osm-classi.png        optional: OpenStreetMap's idea of the same classes, 0 where it has none
+    metadata.json         where the frame is: center.utm.{easting,northing,epsg}, side_m;
+                          its photos: photos[].{file,source}
+  00002/
+  …
+```
+
+An older dataset has one `foto.jpg` a frame instead, and no `photos[]`: it
+reads as one photo of source `foto`. Each epoch reads one photo of each
+frame, drawn anew (so a place with five photos weighs no more than one with
+one); validation always reads the same one. `--photo-sources a,b` reads only
+those sources (leaving out a frame with none of them), and `--source-weight
+google=0.5` (a list, or given again) draws a source half as often as a
+frame's other photos.
+
+A frame may keep the classes of several sets of classes side by side as
+`classi-<id>.png`: `--labels <id>` picks one (and is needed only when there
+is more than one). A folder with no `classes.json` takes one with
+`--classes <file>`, or numbers its classes. A folder still being written is
+read as far as it is finished.
+
+```bash
+# The ImageNet weights the encoder starts from, once.
+curl -L -o resnet34.safetensors \
+    https://huggingface.co/timm/resnet34.a1_in1k/resolve/main/model.safetensors
+
+cargo run --release --features cuda -- net photo train \
+    --backbone-weights resnet34.safetensors photos trainings
+```
+
+Any ResNet-18 or ResNet-34 `.safetensors` in torchvision's naming loads
+(timm's `resnet34.a1_in1k`, `resnet34.tv_in1k`, `resnet18.a1_in1k`, …); a
+file of the wrong depth is refused, naming what is missing. Without
+`--backbone-weights` the encoder starts from random weights, which trains
+and reads photos far worse.
+
+**The split is by place.** The frames of a dataset are drawn at random over
+the same ground and overlap, so a random half of them would validate on
+ground the run trained on. The ground is cut into squares of `--split-block`
+metres (2000 by default), whole squares go to validation until it holds
+`--valid-share` of the frames (15%), and a frame whose ground reaches into a
+square of the other half is left out of both. The run says how many squares,
+frames and left-out frames that came to; `--seed` picks the squares.
+
+**The loss** is a cross-entropy with each class weighted by median frequency
+balancing over the training half (a class as common as the median weighs 1,
+one ten times rarer 10, clamped to [0.1, 10]), the pixels to ignore weighing
+nothing. Every epoch reports the loss, the pixel accuracy, the **mean IoU**
+and the **IoU of every class** (`IoU buildings`, …), each over the whole
+epoch, for both halves.
+
+**The learning rates:** the decoder's peaks at `--learning-rate`, the
+encoder's at `--encoder-lr-share` of it (a tenth), both warmed up and
+annealed down a cosine, with AdamW and `--weight-decay`.
+
+**The training photos are varied** so the network does not learn one camera
+and one day: brightness, contrast and saturation by up to `--color-jitter`
+either way, a Gaussian blur with a chance of `--blur-chance`, and a mirror
+image half the time (`--no-flip` to stop it). The frames are not turned again:
+they were made at random angles. `--crop <pixels>` trains on random squares
+of the frames instead of whole ones (a multiple of 32); validation is always
+on whole frames.
+
+**OpenStreetMap beside the photo.** Where the frames have `osm-classi.png`
+the network reads it too (`--no-osm` not to): a one-hot of the classes
+through a light encoder of its own, a double convolution at each size from
+the full one to a thirty-second, added to the photo's features at each size
+(the full resolution branch, the ResNet's stem and stages) by a 1×1
+convolution which starts at nought. OpenStreetMap is a good prior for
+buildings and water and a rough one for the rest, so the network is kept
+from just copying it: a training sample has OpenStreetMap off with
+`--osm-dropout` (0.3), otherwise its photo off with `--photo-dropout`
+(0.15), never both; and a sample which keeps OpenStreetMap has it spoilt
+with `--osm-corruption` (0.5): a class erased, rectangles cut out, a class's
+edge eaten into or grown by a pixel or two, the grid moved by up to
+`--osm-shift` pixels (2). A switched-off input is not run through its
+encoder at all. Validation reads every frame three times — both inputs, the
+photo alone, OpenStreetMap alone — so the best epoch is one which reads
+either alone too, and reports each mode's loss, mean IoU and IoU of every
+class apart (`[photo+osm] Mean IoU`, `[osm] IoU buildings`, …). Before the
+run, `osm_baseline.json` scores OpenStreetMap copied as it is against the
+validation labels: what the network has to beat with both inputs.
+
+`--warm-start <run>` starts from another run's best weights instead of the
+ImageNet ones: a run whose backbone, full resolution branch, decoder,
+pyramid pooling and classes are this one's (anything else is a usage error).
+A photo-only run is given a new OpenStreetMap branch, which, starting at
+nought, changes nothing the network answers until it learns.
+
+A run folder is laid out as `mauro net train`'s is: `training.json` (with the
+class weights the run used, and `ground_resolution`, the metres a pixel of
+the frames was), `architecture.txt`, `classes.json`,
+`checkpoint/`, `train/` and `valid/` with every epoch's metrics,
+`experiment.log`, and `best.bpk`, the epoch with the lowest validation loss;
+`scores_by_source.csv`, that epoch's pixel accuracy, mean IoU and IoU of
+every class on every validation photo, a line per photo source and mode
+(with OpenStreetMap and without); and `osm_baseline.json` where the run
+reads OpenStreetMap.
+The run stops early after `--patience` epochs without a lower one. In the
+terminal interface it runs detached and is watched from the home screen's
+jobs panel, like `mauro net train`; Tab in the job's screen goes from the
+loss to the accuracy, the mean IoU, and the IoU of every class at every
+validation, a line each.
+
+Exit codes: 0 success, 1 usage error, 2 the run could not be started or
+could not finish.
+
+### A photo into a simplified map: `mauro net photo image-to-map`
+
+```bash
+mauro net photo image-to-map [OPTIONS] <run-folder> <photo> [map-file]
+mauro net photo image-to-map trainings/PhotoUNet_2026_12_07__18_12_23 ortho.jpg simple.omap \
+    --classes-image classes.png
+```
+
+Reads an aerial photo with a photo run's network and writes what it read as
+an `.omap` (the photo's name with `.omap` by default): the regions of each
+class, vectorized as in `mauro net image-to-map` and simplified by
+`--tolerance` pixels (1), as area objects of one plain area symbol per class,
+named and coloured as the run's `classes.json` has it. The background is
+left empty. The photo is read in tiles of `--tile` pixels (512, rounded up to
+a multiple of 32) overlapping by `--overlap` (a quarter of a tile), each
+pixel taking the answer of the tile which saw it furthest from its edge.
+`--classes-image` also writes the class of every pixel as a PNG in the
+classes' colours.
+
+How much ground a pixel is comes from `--pixel-size` (metres), else from a
+world file beside the photo (`.jgw`, `.pgw`, `.tfw` or `.wld`, as
+`mauro ortho` writes one) where it is a north-up grid in metres, else from
+what the run was trained at. A photo at another density than the run's is
+resampled to it before it is read. A run from before training recorded its
+density reads the photo as it is, and needs `--pixel-size` or a world file.
+The map is written at `--scale` (1:10000) in local coordinates, centred on
+the photo; it is not georeferenced. A run which reads OpenStreetMap reads the
+photo alone here, as it was trained to as well; OpenStreetMap at this step is
+still to come. `--weights` picks a checkpoint instead
+of `best.bpk`, and `--gpu` the GPU, as for training.
+
+Exit codes: 0 success, 1 usage error, 2 the map could not be made.
+
+## Finding printed courses: `mauro net overprint`
+
+A third network (the plan is [mds/Overprint.md](mds/Overprint.md)): given a picture of a map, is a course
+printed on it? It is trained on OrMaI's overprint dataset, about a thousand
+maps answered by hand (`course` or `clean`) and split into train, val and
+test by the ground they show. Unpack `overprint-v1.zip` into a folder of its
+own:
+
+```bash
+mkdir dataset/overprint-v1 && cd dataset/overprint-v1 && unzip ../overprint-v1.zip
+```
+
+There are too few maps with a course to learn from, so the clean ones also
+get a course drawn onto them (`src/overprint.rs`): the map's own where it has
+one (a course really run there, `own/<key>.json`), a library course put
+anywhere otherwise, each time in a new look. Circles of 3.5 to 9 mm, lines
+of 0.15 to 0.8 mm, magenta to violet or now and then black, faded or bright,
+printed over the map or multiplied into it, numbers in any font, sometimes a
+control description table, hatched forbidden areas or words; then a little
+blur, a print off register, a halftone screen or JPEG. Everything is sized in
+mm of paper and drawn at the image's own pixels per mm. The map itself is
+left as it was outside what is drawn, and a mask says where that is.
+
+### `mauro net overprint show`
+
+```bash
+mauro net overprint show [OPTIONS] <dataset> [into]
+mauro net overprint show dataset/overprint-v1 overprint_samples -n 32 --course library
+```
+
+Draws `--count` samples (16) onto clean maps of `--split` (train), picked at
+random, and writes each map with its course (`000_<key>.png`), the mask of
+what was drawn (`000_<key>_mask.png`, white where the course is, however
+faint it was printed), and `samples.json`: the map, the course, its pixels
+per mm and the whole look of every sample. `--course own` or `library` takes
+the course from one place only (`any`, the default, is what training does:
+the map's own three times in four where it has one). `--key` draws onto the
+maps named instead, whatever their split and answer. The same `--seed` (0)
+draws the same samples.
+
+Exit codes: 0 success, 1 usage error, 2 the dataset could not be read, or a
+sample drawn or written.
+
+### `mauro net overprint train`
+
+```bash
+mauro net overprint train [OPTIONS] [dataset] [trainings]
+mauro net overprint train dataset/overprint-v1 trainings --epochs 40
+```
+
+Trains `overprint/has_course`: a small residual network (2.5M values; four
+stages down to a sixteenth of the map, then dilated blocks for context) which
+answers with a heat map, one cell per 16 pixels, pooled into the map's chance
+by a soft maximum over the map (`--sharpness`, 8: near nought a mean, large
+the maximum). The network trains on the training maps, whole, and on each
+clean one again with a course drawn onto it, new every epoch. The heat map is
+learnt from too, where its answer is known: the drawn course's mask, and
+nought everywhere on a real clean map (`--cell-loss-weight`, 1, against the
+map's answer; a cell of a drawn course counts `--positive-cell-weight`, 5,
+times). A real map with a course counts `--course-weight` (2) times.
+
+Maps go through whole, in batches of maps of about one size: landscape,
+padded to canvases in steps of 512 pixels, at most `--batch-size` (6) maps and
+`--batch-pixels` (6,000,000) pixels to a batch, padding included. A map
+larger than `--max-pixels` (5,000,000) is scaled down to it, in training and
+when it is read afterwards. No batch may hold more than 8,000,000 pixels:
+past that, burn's CUDA matrix product asks for more blocks than a grid holds.
+Each training batch is scaled by a factor between `--min-scale` and
+`--max-scale` (0.8 and 1.1), turned, mirrored, its brightness and contrast
+varied by `--color-jitter` (0.1). The rate is warmed up to
+`--learning-rate` (0.001) and annealed down (AdamW, `--weight-decay` 0.0001).
+
+Each epoch reports the loss and, over the real maps only, the accuracy at an
+even chance, the AUC and the average precision. The run keeps the epoch with
+the lowest validation loss (`best.bpk`) and stops after `--patience` (10)
+epochs without a lower one (`0` never). It then reads the validation and test
+maps with it, chooses the threshold which finds `--recall` (0.98) of the
+validation courses, and scores the test at it. The run folder
+(`<trainings>/HasCourse_<date>/`) gets `evaluation.json` (the threshold, and
+accuracy, precision, recall, AUC and average precision on each split),
+`scores.csv` (every map's chance), `mistakes.csv` and `mistakes/<key>.png`
+(the heat map over each test map it got wrong).
+
+`--gpu` (1) picks the GPU by its index, and the backend is
+the one `mauro` was built with, as for `mauro net train`; `--workers` (4)
+threads read maps and draw courses ahead of it. Started from the terminal
+interface the run is a job, detached and watched from the jobs panel; on a
+Slurm cluster, `sbatches/overprint_train.sbatch` runs it through `mauro job
+run`.
+
+The first run, on every default, stopped at epoch 36 (about 4.5 minutes an
+epoch on an RTX 4060 Ti) and scored AUC 97.5% and AP 92.8% on test, finding
+40 of its 45 courses with 9 false alarms. Its misses and their causes are
+in [mds/Overprint.md](mds/Overprint.md#the-first-run-2026-12-08).
+
+Exit codes: 0 success, 1 usage error, 2 the run could not be started or
+could not finish.
+
+## Finding the terrain: `mauro net terrain`
+
+A fourth network, `terrain/is_terrain` (the plan is [mds/Terrain.md](mds/Terrain.md)). Given a
+picture of a map, it says which pixels are the map's terrain. Margins, and titles, legends,
+logos and the control description table on a background of their own, are not terrain;
+whatever is printed straight onto the map (a course, control codes, a title over the forest) is. It
+is trained on OrMaI's terrain mask dataset: masks drawn by hand, each map's image at 150 dpi
+of paper with its mask beside it. Unpack `mask-v1.zip` into a folder of its own:
+
+```bash
+mkdir dataset/mask-v1 && cd dataset/mask-v1 && unzip ../mask-v1.zip
+```
+
+There are only a few hundred masks, so every training map is changed each time it is read
+(`src/net/terrain/augment.rs`), with its mask changed to match:
+
+- it may be laid on a new sheet, with new margins, sometimes beside a second map;
+- pieces of other maps' margins may be pasted over its terrain, and each becomes a hole in the
+  mask;
+- a course may be drawn on (still terrain) or a control description table (not terrain);
+- it may be turned, mirrored, tilted against a background, or cropped;
+- it is brought to the size the network reads;
+- finally it is printed and scanned again: brightness, contrast, a little hue, yellowed paper,
+  a shadow, grey, blur, noise, JPEG.
+
+### `mauro net terrain show`
+
+```bash
+mauro net terrain show [OPTIONS] <dataset> [into]
+mauro net terrain show dataset/mask-v1 terrain_samples --split test -n 24
+```
+
+Draws `--count` samples (16) of maps of `--split` (train), picked at random, each changed by a
+random recipe, at a long side of 0.8 to 1.25 times `--long-side` (1024). Pieces of other maps
+come from the same split. `--plain` only resizes, to exactly `--long-side`, as a validation or
+test map is read. `--key` draws the maps named instead, and takes pieces from them.
+
+It writes, for each sample:
+
+- the sample (`000_<key>.png`);
+- its mask (`000_<key>_mask.png`, white where there is terrain);
+- the two drawn over each other (`000_<key>_overlay.png`, red where there is no terrain);
+- its entry in `samples.json`: the map, its size and pixels per mm, its share of terrain, the
+  maps pieces came from, and the whole recipe.
+
+The same `--seed` (0) draws the same samples.
+
+Exit codes: 0 success, 1 usage error, 2 the dataset could not be read, or a sample made or
+written.
+
+### `mauro net terrain train`
+
+```bash
+mauro net terrain train [OPTIONS] [dataset] [trainings]
+mauro net terrain train dataset/mask-v1
+mauro net terrain train dataset/mask-v1 --train-split test --valid-split test   # a first network
+```
+
+Trains `terrain/is_terrain`: a U-Net of five halvings (16 to 256 channels, 5.2M values) which
+answers every pixel with its chance of being terrain. Each epoch is `--samples-per-map` (8)
+samples of each map of `--train-split` (train), each changed by a new random recipe, as
+`mauro net terrain show` draws them, at 0.8 to 1.25 times `--long-side` (1024), laid on one
+square canvas and padded with paper that counts for nothing; `--batch-size` (4) samples a step.
+The network is watched on the maps of `--valid-split` (val), only resized. Where the two splits
+are the same, its maps are divided by the ground they show, `--valid-share` (0.2) of it watched.
+
+Training on the test split makes **a first network to propose masks with**, while the
+training split has none drawn yet: `mask-v1` holds only test masks. The run says so, and none
+of its scores is an evaluation.
+
+The loss is a binary cross-entropy plus `--dice-weight` (1) times a Dice loss, over the
+pictures' pixels. Each epoch reports it, the pixel accuracy, the IoU of terrain and of what is
+not, and their mean. The run keeps the epoch with the lowest validation loss (`best.bpk`),
+stopping after `--patience` (15) epochs without a lower one, over `--epochs` (60) at most, at a
+peak rate of `--learning-rate` (0.001), AdamW's `--weight-decay` 0.0001. It then reads the
+validation maps, and the test maps where it did not train on them, and writes:
+
+- `evaluation.json`: for each part, the IoU of terrain over all its pixels and the mean of the
+  maps', and the share of the masks' borders the answer's runs within 1 mm of paper of;
+- `scores.csv`: every map's;
+- `errors/<key>.png`: each map, red where terrain was missed, blue where it was made up.
+
+`--gpu`, `--workers` (4), `--seed` (0) and `--dashboard` are as for the overprint network. On
+the cluster, `sbatches/terrain_train.sbatch` runs it as a job of the terminal interface.
+
+The first network, trained on `mask-v1`'s 40 test masks to propose the training split's, ran
+its 60 epochs at `--batch-size 1` (about 2.7 minutes an epoch on an RTX 4060 Ti) and reached
+an IoU of terrain of 97.8% on its 8 validation maps, 84% of the drawn borders within 1 mm.
+Those maps are test maps, so this is not an evaluation; see
+[mds/Terrain.md](mds/Terrain.md#the-first-network-2026-12-08).
+
+Exit codes: 0 success, 1 usage error, 2 the run could not be started or could not finish.
+
+### `mauro net terrain image-to-mask`
+
+```bash
+mauro net terrain image-to-mask [OPTIONS] <run> <into> <inputs>...
+mauro net terrain image-to-mask trainings/<run> proposals dataset/overprint-v1 --split train
+```
+
+Reads pictures with a trained run (its `best.bpk`, or `--weights`) and writes where each map's
+terrain is as OrMaI keeps a mask, to be proposed on `/label/mask` and corrected by hand. An input
+is a picture, a dataset folder (`labels.csv` and `images/`: its maps of `--split`, all without
+it), or a folder of pictures. Each map is read at the run's long side, its answer cut at an even
+chance and traced into outlines, simplified to within `--tolerance` (1) pixels of that size;
+outlines enclosing fewer than `--min-area` (64) of its pixels are left out. For each map:
+
+- `<key>.json`: its size, the run, and the mask (`{"base": "none", "ops": [{"op": "add" | "cut",
+  "pts": [[x, y], ...]}]}`, in pixels of the picture read, outermost outlines first);
+- `overlays/<key>.png`: the picture, red where there is no terrain, for one map in
+  `--overlay-every` (1: every map; 0: none);
+
+plus `proposals.json`, listing them all, and `manifest.json`: the reading (run, weights, long
+side, tolerance, min area), the run's `evaluation.json`, when it started and finished, and the
+pictures that could not be read. The mask the shapes draw is not written; it can always be drawn
+again from `<key>.json`.
+
+A reading can be stopped and started again into the same folder: a map whose `<key>.json` is
+there is skipped (each file is written to a `.tmp` and renamed, so it is whole or missing). A
+folder whose `manifest.json` names another reading, or holding proposals with no manifest, is
+refused. A picture that cannot be read is listed and the others are read on; it is tried again
+the next time.
+
+```bash
+# every map of OrMaI's maps-v1, no overlays but one in 500 to look at, resumable
+mauro net terrain image-to-mask trainings/<run> terrain-masks-v1 dataset/maps-v1/images --overlay-every 500
+```
+
+Exit codes: 0 success, 1 usage error (also a folder holding another reading), 2 the run or a
+dataset could not be read, or what was found could not be written, 3 the rest read but some
+pictures could not be (listed in `manifest.json`).
+
 ## Using it as a library
 
 The crate is `maur_o`. Rendering a map takes one call:
@@ -1121,6 +2615,9 @@ cargo fmt --all --check                              # formatting
 cargo clippy --all-targets --locked -- -D warnings   # lints, warnings are errors
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
 ```
+
+`git config core.hooksPath .githooks` turns on a pre-commit hook which runs
+`mauro net describe --check` when a commit touches `src/net/` or `networks/`.
 
 These are exactly what CI runs (on Linux, macOS and Windows, plus a check on
 the minimum supported Rust version, 1.88). See

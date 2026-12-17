@@ -8,8 +8,10 @@
 
 use assert_cmd::Command;
 
+mod common;
+
 fn terrain() -> Command {
-    let mut command = Command::cargo_bin("mauro").unwrap();
+    let mut command = common::mauro().unwrap();
     command.args(["terrain"]);
     command
 }
