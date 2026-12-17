@@ -622,8 +622,13 @@ pub fn blessed(name: &str) -> Option<NetDescriptor> {
                 .with_control_points(8)
                 .describe(),
         ),
-        // ResNet-34, as `mauro net photo train` builds it by default.
-        "resnet_unet" => Some(PhotoUNetConfig::new(REFERENCE_PHOTO_CLASSES).describe()),
+        // ResNet-34 with the OpenStreetMap branch, as `mauro net photo
+        // train` builds it by default on a dataset with OpenStreetMap.
+        "resnet_unet" => Some(
+            PhotoUNetConfig::new(REFERENCE_PHOTO_CLASSES)
+                .with_osm(true)
+                .describe(),
+        ),
         // Its configuration has no dataset in it: as it is built.
         "has_course" => Some(crate::net::overprint::net::HasCourseConfig::new().describe()),
         // Its configuration has no dataset in it either.

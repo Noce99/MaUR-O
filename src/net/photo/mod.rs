@@ -32,12 +32,15 @@
 //!   it;
 //! * [`resnet`] is the encoder and its pretrained weights;
 //! * [`unet`] is the network, and how the decoder joins the encoder;
+//! * [`osm`] is the network's branch for OpenStreetMap's classes, added to
+//!   the photo's features at every size;
 //! * [`training`] is what it is scored on — a cross-entropy weighted by
 //!   class, and the intersection over union of each class — and the loop;
 //! * [`predict`] reads a photo with a trained run, tile by tile, and writes
 //!   what it read as a simplified map (`mauro net photo image-to-map`).
 
 pub mod data;
+pub mod osm;
 pub mod osm_augment;
 pub mod predict;
 pub mod pyramid;

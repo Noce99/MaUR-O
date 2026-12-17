@@ -14,13 +14,13 @@ photo. Planned on 2026-12-17.
 | Reading the new frames (photos list, OSM classes) | `src/net/photo/data.rs` | done |
 | Photo sampling per epoch, fixed photo for validation | `src/net/photo/data.rs` | done |
 | OSM corruption and modality dropout | `src/net/photo/osm_augment.rs`, `data.rs` | done |
-| OSM branch and fusion by sum | `src/net/photo/osm.rs`, `unet.rs` | to do |
-| Skipping the encoders of switched-off inputs | `unet.rs` | to do |
+| OSM branch and fusion by sum | `src/net/photo/osm.rs`, `unet.rs` | done |
+| Skipping the encoders of switched-off inputs | `unet.rs` | done |
 | Validation in three modes, OSM-copy baseline | `training.rs` | to do |
 | Warm start from a photo-only run | `training.rs` | to do |
 | Score per photo source | `training.rs` (after the run) | to do |
 | Flags, defaults, TUI screen, docs | `src/bin/mauro/net_photo_train.rs`, `config/defaults.toml`, `tests/data/defaults.toml`, `tui/screens/`, `README.md` | to do |
-| Descriptor | `networks/photo_to_map/resnet_unet/0.4.json` | to do |
+| Descriptor | `networks/photo_to_map/resnet_unet/0.4.json` | done |
 | Inference: runs with an OSM branch still load and read photos (OSM off) | `predict.rs` | to do |
 | **Later:** OSM at inference (download, rasterize to classes as the dataset did) | — | next to-do, not in this plan |
 | **Later:** loss weighted up where OSM disagrees with the ground truth | — | future idea |

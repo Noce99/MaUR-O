@@ -34,6 +34,29 @@
 //!          └── full (H) ──────────────────────────────────────  up4 ─ head ─ classes
 //! ```
 //!
+//! # OpenStreetMap
+//!
+//! Built with [`PhotoUNetConfig::osm`], the network reads OpenStreetMap's
+//! classes beside the photo: a light encoder of its own
+//! ([`crate::net::photo::osm`]) whose features are added to the photo's
+//! at each of the six sizes above — the full resolution branch, the stem,
+//! the four stages, the deepest before the pyramid pooling, so that what
+//! OpenStreetMap says of the whole frame reaches the pyramid too.
+//!
+//! ```text
+//!   photo ─┬─ stem ─ stage1 ─ stage2 ─ stage3 ─ stage4
+//!          │    +       +        +        +        +  ─► pyramid ─► decoder
+//!   osm ───┼─ o1 ──── o2 ───── o3 ───── o4 ───── o5
+//!          └─ full + o0 ─────────────────────────────────────────► up4
+//! ```
+//!
+//! Either input may be missing from a sample ([`PhotoUNet::forward_with`]):
+//! only the samples which have a photo go through the ResNet and the full
+//! resolution branch, only those with OpenStreetMap through its branch, and
+//! a missing input adds nothing. Each encoder's batch normalization so
+//! only ever sees real inputs, and a sample without OpenStreetMap is
+//! computed exactly as by the photo-only network.
+//!
 //! # What comes out
 //!
 //! [`PhotoUNet::forward`] is `[B, classes, H, W]` of logits, one per class
@@ -52,7 +75,7 @@ use burn::config::Config;
 use burn::module::Module;
 use burn::nn::conv::{Conv2d, Conv2dConfig};
 use burn::tensor::activation::softmax;
-use burn::tensor::{Device, Tensor};
+use burn::tensor::{Device, IndexingUpdateOp, Int, Tensor, TensorData};
 use serde_json::Value;
 
 use crate::net::blocks::{
@@ -60,6 +83,8 @@ use crate::net::blocks::{
     UpBlockConfig,
 };
 use crate::net::describe::{halved, layer, NetDescriptor, Node};
+use crate::net::photo::data::Inputs;
+use crate::net::photo::osm::{OsmBranch, OsmBranchConfig};
 use crate::net::photo::pyramid::{PyramidPooling, PyramidPoolingConfig};
 use crate::net::photo::resnet::{
     self, load_pretrained, Backbone, ResNet, ResNetConfig, REDUCTIONS, STAGE_CHANNELS,
@@ -104,6 +129,10 @@ pub struct PhotoUNetConfig {
     /// Whether pyramid pooling sits between the encoder and the decoder.
     #[config(default = true)]
     pub pyramid: bool,
+    /// Whether the network reads OpenStreetMap's classes beside the photo
+    /// (see [`crate::net::photo::osm`]).
+    #[config(default = false)]
+    pub osm: bool,
 }
 
 impl PhotoUNetConfig {
@@ -136,9 +165,27 @@ impl PhotoUNetConfig {
         steps
     }
 
-    /// Builds the network on `device`, every weight random.
+    /// The OpenStreetMap branch, its features brought to the widths of the
+    /// photo's tensors: the full resolution branch, the stem, the stages.
+    fn osm_config(&self) -> OsmBranchConfig {
+        OsmBranchConfig::new(
+            self.classes,
+            [
+                self.full_channels,
+                STEM_CHANNELS,
+                STAGE_CHANNELS[0],
+                STAGE_CHANNELS[1],
+                STAGE_CHANNELS[2],
+                STAGE_CHANNELS[3],
+            ],
+        )
+    }
+
+    /// Builds the network on `device`, every weight random but the
+    /// OpenStreetMap branch's projections, which start at nought.
     pub fn init(&self, device: &Device) -> PhotoUNet {
         PhotoUNet {
+            osm: self.osm.then(|| self.osm_config().init(device)),
             encoder: ResNetConfig::new(self.backbone).init(device),
             pyramid: self.pyramid.then(|| self.pyramid_config().init(device)),
             full: DoubleConvConfig::new(3, self.full_channels).init(device),
@@ -229,30 +276,53 @@ impl PhotoUNetConfig {
             )
             .edge("@in", "encoder", &refs(&shape(3, 0)))
             .edge("@in", "full", &refs(&shape(3, 0)));
-        let deepest_shape = shape(STAGE_CHANNELS[3], REDUCTIONS);
-        let deepest = refs(&deepest_shape);
-        root = if self.pyramid {
+        let deepest = if self.pyramid {
             let (h, w) = (halved("H", REDUCTIONS), halved("W", REDUCTIONS));
-            root.child(self.pyramid_config().describe("pyramid", &h, &w))
-                .edge("encoder:stage4", "pyramid", &deepest)
-                .edge("pyramid", "decoder:x", &deepest)
+            root = root.child(self.pyramid_config().describe("pyramid", &h, &w));
+            "pyramid"
         } else {
-            root.edge("encoder:stage4", "decoder:x", &deepest)
+            "decoder:x"
         };
-        for (stage, port) in [(3usize, "skip3"), (2, "skip2"), (1, "skip1")] {
-            root = root.edge(
-                &format!("encoder:stage{stage}"),
-                &format!("decoder:{port}"),
-                &refs(&shape(STAGE_CHANNELS[stage - 1], stage + 1)),
+        if self.osm {
+            root = root.child(self.osm_config().describe("osm")).edge(
+                "@in:osm",
+                "osm",
+                &refs(&shape(self.classes, 0)),
             );
         }
+        // The photo's tensor at each size, where it goes, and its width:
+        // straight there, or through a sum with OpenStreetMap's. Deepest
+        // first, the order the edges of the photo-only network always had.
+        let photo_tensors = [
+            ("full", "add_full", "decoder:full", self.full_channels),
+            ("encoder:stem", "add_stem", "decoder:skip0", STEM_CHANNELS),
+            ("encoder:stage1", "add1", "decoder:skip1", STAGE_CHANNELS[0]),
+            ("encoder:stage2", "add2", "decoder:skip2", STAGE_CHANNELS[1]),
+            ("encoder:stage3", "add3", "decoder:skip3", STAGE_CHANNELS[2]),
+            ("encoder:stage4", "add4", deepest, STAGE_CHANNELS[3]),
+        ];
+        for (level, &(from, add, to, channels)) in photo_tensors.iter().enumerate().rev() {
+            let dims = shape(channels, level);
+            root = if self.osm {
+                root.child(
+                    Node::new(add, "add", "Add")
+                        .summary("the photo's features plus OpenStreetMap's"),
+                )
+                .edge(from, &format!("{add}:photo"), &refs(&dims))
+                .edge(
+                    &format!("osm:out{level}"),
+                    &format!("{add}:osm"),
+                    &refs(&dims),
+                )
+                .edge(add, to, &refs(&dims))
+            } else {
+                root.edge(from, to, &refs(&dims))
+            };
+            if level == REDUCTIONS && self.pyramid {
+                root = root.edge("pyramid", "decoder:x", &refs(&dims));
+            }
+        }
         root = root
-            .edge(
-                "encoder:stem",
-                "decoder:skip0",
-                &refs(&shape(STEM_CHANNELS, 1)),
-            )
-            .edge("full", "decoder:full", &refs(&shape(self.full_channels, 0)))
             .edge("decoder", "head", &refs(&shape(self.last_channels(), 0)))
             .edge("head", "@out", &refs(&shape(self.classes, 0)));
 
@@ -265,6 +335,11 @@ impl PhotoUNetConfig {
             Value::from(self.decoder_channels.to_vec()),
         );
         config.insert("pyramid".to_string(), Value::from(self.pyramid));
+        // Only where it is there, so that the photo-only network's hash is
+        // the one it always had.
+        if self.osm {
+            config.insert("osm".to_string(), Value::from(true));
+        }
         NetDescriptor::new(SCOPE, NAME, config, root)
     }
 }
@@ -284,13 +359,52 @@ pub struct PhotoUNet {
     head: Conv2d,
     /// How many classes it answers with.
     classes: usize,
+    /// The OpenStreetMap branch, where the network reads OpenStreetMap.
+    osm: Option<OsmBranch>,
+}
+
+/// `x`, the tensors of the samples at `at` of a batch of `batch`, laid out
+/// in the whole batch: noughts for the samples not among them.
+fn spread(x: Tensor<4>, at: &Tensor<1, Int>, batch: usize) -> Tensor<4> {
+    let [_, c, h, w] = x.dims();
+    Tensor::zeros([batch, c, h, w], &x.device()).select_assign(
+        0,
+        at.clone(),
+        x,
+        IndexingUpdateOp::Add,
+    )
+}
+
+/// `at` as a tensor of indices on `device`.
+fn indices(at: &[usize], device: &Device) -> Tensor<1, Int> {
+    let at: Vec<i32> = at.iter().map(|&i| i as i32).collect();
+    let n = at.len();
+    Tensor::from_data(TensorData::new(at, [n]), device)
 }
 
 impl PhotoUNet {
     /// `[B, classes, H, W]` of logits for a normalized photo `[B, 3, H, W]`,
-    /// whose sides divide by `2^REDUCTIONS`.
+    /// whose sides divide by `2^REDUCTIONS`: every sample with its photo and
+    /// without OpenStreetMap.
     pub fn forward(&self, image: Tensor<4>) -> Tensor<4> {
-        self.forward_tapped(image, &mut |_, _| {})
+        let batch = image.dims()[0];
+        self.forward_with(image, None, &vec![Inputs::Photo; batch])
+    }
+
+    /// `[B, classes, H, W]` of logits for samples with the inputs `inputs`
+    /// says (one each): the photo `[B, 3, H, W]` (whatever is there for a
+    /// sample without one, which is not read) and OpenStreetMap's one-hot
+    /// `[B, classes, H, W]` (likewise), `None` where no sample has it.
+    ///
+    /// OpenStreetMap is left unread by a network without its branch.
+    /// Panics where a sample has neither input.
+    pub fn forward_with(
+        &self,
+        image: Tensor<4>,
+        osm: Option<Tensor<4>>,
+        inputs: &[Inputs],
+    ) -> Tensor<4> {
+        self.forward_tapped(image, osm, inputs, &mut |_, _| {})
     }
 
     /// The softmax of [`PhotoUNet::forward`]: the probability of each class
@@ -304,19 +418,32 @@ impl PhotoUNet {
         self.classes
     }
 
+    /// Whether it reads OpenStreetMap.
+    pub fn reads_osm(&self) -> bool {
+        self.osm.is_some()
+    }
+
     /// The encoder alone: what a learning rate of its own is set for.
     pub fn encoder(&self) -> &ResNet {
         &self.encoder
     }
 
-    /// [`PhotoUNet::forward`], reporting every tensor's shape to `tap` under
-    /// the name [`PhotoUNetConfig::describe`] gives it.
-    pub(crate) fn forward_tapped(
+    /// The photo's tensors at each size, full size first — the full
+    /// resolution branch, the stem, the four stages — for the samples at
+    /// `at` alone, laid out in the whole batch of `batch`.
+    fn photo_features(
         &self,
         image: Tensor<4>,
+        at: &[usize],
+        batch: usize,
         tap: &mut dyn FnMut(&str, &[usize]),
-    ) -> Tensor<4> {
-        tap("photo_unet@in", &image.dims());
+    ) -> Vec<Tensor<4>> {
+        let device = image.device();
+        let index = (at.len() < batch).then(|| indices(at, &device));
+        let image = match &index {
+            Some(index) => image.select(0, index.clone()),
+            None => image,
+        };
         let full = self
             .full
             .forward_tapped(image.clone(), "photo_unet/full", tap);
@@ -330,13 +457,91 @@ impl PhotoUNet {
                 &tensor.dims(),
             );
         }
+        let mut out = vec![full, features.stem];
+        out.extend(features.stages);
+        match &index {
+            Some(index) => out.into_iter().map(|x| spread(x, index, batch)).collect(),
+            None => out,
+        }
+    }
 
-        let [stage1, stage2, stage3, stage4] = features.stages;
+    /// [`PhotoUNet::forward_with`], reporting every tensor's shape to `tap`
+    /// under the name [`PhotoUNetConfig::describe`] gives it.
+    pub(crate) fn forward_tapped(
+        &self,
+        image: Tensor<4>,
+        osm: Option<Tensor<4>>,
+        inputs: &[Inputs],
+        tap: &mut dyn FnMut(&str, &[usize]),
+    ) -> Tensor<4> {
+        let batch = image.dims()[0];
+        assert_eq!(inputs.len(), batch, "the inputs of every sample");
+        let device = image.device();
+        let with_photo: Vec<usize> = (0..batch).filter(|&i| inputs[i].photo()).collect();
+        let (branch, osm, with_osm) = match (&self.osm, osm) {
+            (Some(branch), Some(osm)) => {
+                let at: Vec<usize> = (0..batch).filter(|&i| inputs[i].osm()).collect();
+                (Some(branch), Some(osm), at)
+            }
+            _ => (None, None, Vec::new()),
+        };
+        assert!(
+            (0..batch).all(|i| with_photo.contains(&i) || with_osm.contains(&i)),
+            "a sample has neither input"
+        );
+
+        tap("photo_unet@in", &image.dims());
+        let photo =
+            (!with_photo.is_empty()).then(|| self.photo_features(image, &with_photo, batch, tap));
+        let from_osm = match (branch, osm) {
+            (Some(branch), Some(osm)) if !with_osm.is_empty() => {
+                tap("photo_unet@in:osm", &osm.dims());
+                let index = (with_osm.len() < batch).then(|| indices(&with_osm, &device));
+                let osm = match &index {
+                    Some(index) => osm.select(0, index.clone()),
+                    None => osm,
+                };
+                let out = branch.forward_tapped(osm, "photo_unet/osm", tap);
+                for (level, tensor) in out.iter().enumerate() {
+                    tap(&format!("photo_unet/osm:out{level}"), &tensor.dims());
+                }
+                Some((out, index))
+            }
+            _ => None,
+        };
+        let adds = ["add_full", "add_stem", "add1", "add2", "add3", "add4"];
+        let tensors: Vec<Tensor<4>> = match (photo, from_osm) {
+            (Some(photo), None) => photo,
+            (None, Some((osm, index))) => match index {
+                Some(index) => osm.into_iter().map(|x| spread(x, &index, batch)).collect(),
+                None => osm,
+            },
+            (Some(photo), Some((osm, index))) => photo
+                .into_iter()
+                .zip(osm)
+                .zip(adds)
+                .map(|((photo, osm), add)| {
+                    let sum = match &index {
+                        Some(index) => {
+                            photo.select_assign(0, index.clone(), osm, IndexingUpdateOp::Add)
+                        }
+                        None => photo + osm,
+                    };
+                    tap(&format!("photo_unet/{add}"), &sum.dims());
+                    sum
+                })
+                .collect(),
+            (None, None) => unreachable!("every sample has an input"),
+        };
+
+        let [full, stem, stage1, stage2, stage3, stage4]: [Tensor<4>; 6] = tensors
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("six sizes"));
         let skips = [
             ("skip3", stage3),
             ("skip2", stage2),
             ("skip1", stage1),
-            ("skip0", features.stem),
+            ("skip0", stem),
             ("full", full),
         ];
         let stage4 = match &self.pyramid {
@@ -379,23 +584,31 @@ mod tests {
     fn the_descriptor_matches_the_forward_pass() {
         let device = Device::flex();
         let shapes = [
-            (Backbone::ResNet18, DECODER_CHANNELS, true),
-            (Backbone::ResNet34, DECODER_CHANNELS, true),
-            (Backbone::ResNet18, FIRST_DECODER_CHANNELS, false),
+            (Backbone::ResNet18, DECODER_CHANNELS, true, false),
+            (Backbone::ResNet34, DECODER_CHANNELS, true, false),
+            (Backbone::ResNet18, FIRST_DECODER_CHANNELS, false, false),
+            (Backbone::ResNet34, DECODER_CHANNELS, true, true),
+            (Backbone::ResNet18, FIRST_DECODER_CHANNELS, false, true),
         ];
-        for (backbone, decoder_channels, pyramid) in shapes {
+        for (backbone, decoder_channels, pyramid, osm) in shapes {
             let config = PhotoUNetConfig::new(6)
                 .with_backbone(backbone)
                 .with_decoder_channels(decoder_channels)
                 .with_pyramid(pyramid)
+                .with_osm(osm)
                 .with_full_channels(decoder_channels[4]);
             let net = config.init(&device);
             let descriptor = config.describe();
 
             let mut reported = Vec::new();
-            net.forward_tapped(Tensor::zeros([2, 3, 64, 96], &device), &mut |key, dims| {
-                reported.push((key.to_string(), dims.to_vec()));
-            });
+            net.forward_tapped(
+                Tensor::zeros([2, 3, 64, 96], &device),
+                osm.then(|| Tensor::zeros([2, 6, 64, 96], &device)),
+                &[Inputs::Both; 2],
+                &mut |key, dims| {
+                    reported.push((key.to_string(), dims.to_vec()));
+                },
+            );
             crate::net::describe::assert_matches_forward(
                 &descriptor,
                 &reported,
@@ -404,5 +617,86 @@ mod tests {
             assert_eq!(descriptor.total_params(), net.num_params() as u64);
             assert_eq!(descriptor.problems(), Vec::<String>::new());
         }
+    }
+
+    /// A photo of noise and a one-hot of OpenStreetMap of noise, `[b, …]`.
+    fn noise(b: usize, classes: usize, side: usize, device: &Device) -> (Tensor<4>, Tensor<4>) {
+        let image = Tensor::random(
+            [b, 3, side, side],
+            burn::tensor::Distribution::Normal(0.0, 1.0),
+            device,
+        );
+        let class = Tensor::<4>::random(
+            [b, 1, side, side],
+            burn::tensor::Distribution::Uniform(0.0, classes as f64),
+            device,
+        )
+        .floor();
+        let channels: Tensor<4> = Tensor::<1, Int>::arange(0..classes as i64, device)
+            .float()
+            .reshape([1, classes, 1, 1]);
+        let osm = class.equal(channels).float();
+        (image, osm)
+    }
+
+    fn largest_difference(a: Tensor<4>, b: Tensor<4>) -> f32 {
+        (a - b).abs().max().into_scalar()
+    }
+
+    /// With its projections at nought, as it is built, a network with the
+    /// OpenStreetMap branch answers exactly what the same network without
+    /// it does, OpenStreetMap or not: what a warm start relies on.
+    #[test]
+    fn a_new_branch_changes_nothing() {
+        let device = Device::flex();
+        let net = PhotoUNetConfig::new(4)
+            .with_backbone(Backbone::ResNet18)
+            .with_osm(true)
+            .init(&device);
+        let (image, osm) = noise(2, 4, 64, &device);
+        let with = net.forward_with(image.clone(), Some(osm), &[Inputs::Both; 2]);
+        let photo_only = PhotoUNet { osm: None, ..net };
+        let without = photo_only.forward(image);
+        assert_eq!(largest_difference(with, without), 0.0);
+    }
+
+    /// A sample's answer does not depend on what the other samples of its
+    /// batch have of the two inputs (outside training, where the batch
+    /// normalization keeps to its running statistics): the selecting and
+    /// spreading back put every sample where it was. A batch with no photo
+    /// at all runs too.
+    #[test]
+    fn a_sample_is_read_the_same_in_any_batch() {
+        let device = Device::flex();
+        let mut net = PhotoUNetConfig::new(4)
+            .with_backbone(Backbone::ResNet18)
+            .with_osm(true)
+            .init(&device);
+        net.osm = net
+            .osm
+            .map(|branch| branch.with_random_projections(&device));
+        let (image, osm) = noise(3, 4, 64, &device);
+        let inputs = [Inputs::Both, Inputs::Photo, Inputs::Osm];
+        let together = net.forward_with(image.clone(), Some(osm.clone()), &inputs);
+        for (i, &own) in inputs.iter().enumerate() {
+            let alone = net.forward_with(
+                image.clone().slice(i..i + 1),
+                Some(osm.clone().slice(i..i + 1)),
+                &[own],
+            );
+            let difference = largest_difference(together.clone().slice(i..i + 1), alone);
+            assert!(difference < 1e-4, "sample {i} ({own:?}): {difference}");
+        }
+        // OpenStreetMap changes the answer of a sample which has it.
+        let both = net.forward_with(
+            image.clone().slice(0..1),
+            Some(osm.clone().slice(0..1)),
+            &[Inputs::Both],
+        );
+        let photo = net.forward_with(image.clone().slice(0..1), None, &[Inputs::Photo]);
+        assert!(largest_difference(both, photo) > 1e-3);
+        // Every photo off.
+        let logits = net.forward_with(image, Some(osm), &[Inputs::Osm; 3]);
+        assert_eq!(logits.dims(), [3, 4, 64, 64]);
     }
 }
