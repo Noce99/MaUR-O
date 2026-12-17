@@ -155,7 +155,7 @@ comment:
 | `bin/mauro/net_dataset.rs` | `mauro net dataset`: generates a dataset of random maps with their images and labels. |
 | `bin/mauro/net_grid_to_map.rs` | `mauro net grid-to-map`: turns a label grid back into a map. |
 | `bin/mauro/net_train.rs` | `mauro net train`: trains the U-Net, or with `--model tree` the tree network (`net/tree.rs`, `net/tree_training.rs`). |
-| `bin/mauro/net_photo_train.rs` | `mauro net photo train`: trains the photo network, a U-Net on a pretrained ResNet (`net/photo/`), on a dataset of aerial photos and their classes. |
+| `bin/mauro/net_photo_train.rs` | `mauro net photo train`: trains the photo network, a U-Net on a pretrained ResNet (`net/photo/`), on a dataset of aerial photos and their classes, and of OpenStreetMap's classes where it has them (`net/photo/osm.rs`, `osm_augment.rs`). |
 | `bin/mauro/net_overprint_show.rs` | `mauro net overprint show`: draws courses onto clean maps of OrMaI's overprint dataset (`net/overprint/`), writing each map, its mask and the look. |
 | `bin/mauro/net_overprint_train.rs` | `mauro net overprint train`: trains `overprint/has_course` (`net/overprint/net.rs`, `batches.rs`, `training.rs`) on real and drawn courses, then chooses its threshold on val and scores test (`net/overprint/evaluate.rs`). |
 | `bin/mauro/net_terrain_show.rs` | `mauro net terrain show`: draws samples of OrMaI's terrain mask dataset (`net/terrain/data.rs`) changed by random recipes (`net/terrain/augment.rs`), writing each sample, its mask and an overlay. |

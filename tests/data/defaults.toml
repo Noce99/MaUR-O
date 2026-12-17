@@ -112,6 +112,10 @@ blur_chance = 0.3
 patience = 8
 workers = 4
 seed = 0
+osm_dropout = 0.3
+photo_dropout = 0.15
+osm_corruption = 0.5
+osm_shift = 2
 
 [net.overprint.show]
 into = "overprint_samples"

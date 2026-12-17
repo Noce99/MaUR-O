@@ -19,6 +19,14 @@
 //! which training records) before it is read; the map is laid out at the
 //! photo's own, whichever was read, since the grid covers the same ground
 //! either way.
+//!
+//! # OpenStreetMap
+//!
+//! A run which reads OpenStreetMap beside the photo (see
+//! [`crate::net::photo::osm`]) is loaded with its branch, and reads a photo
+//! here with OpenStreetMap off: the photo-only path of its network, which
+//! it was trained to read too. Drawing OpenStreetMap for a photo's ground,
+//! as the dataset did, is still to come (`mds/PhotoOsm.md`).
 
 use std::path::Path;
 

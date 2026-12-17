@@ -252,3 +252,144 @@ fn backbone_weights_which_are_not_there_are_refused() {
         .code(2)
         .stderr(predicates::str::contains("nowhere.safetensors"));
 }
+
+/// The dataset of [`dataset`] as the newer datasets are: two photos a
+/// frame, of sources `a` and `b`, listed in `metadata.json`, and
+/// OpenStreetMap's classes beside the frame's own (its labels, the strip to
+/// ignore being nothing there).
+fn osm_dataset(into: &Path) -> PathBuf {
+    let folder = dataset(into);
+    for n in 0..12u32 {
+        let frame = folder.join(format!("{:05}", n + 1));
+        let photo = frame.join("foto.jpg");
+        std::fs::copy(&photo, frame.join("foto-a.jpg")).unwrap();
+        std::fs::rename(&photo, frame.join("foto-b.jpg")).unwrap();
+        let mut osm = image::open(frame.join("classi.png")).unwrap().to_luma8();
+        for pixel in osm.pixels_mut() {
+            if pixel[0] == 255 {
+                pixel[0] = 0;
+            }
+        }
+        osm.save(frame.join("osm-classi.png")).unwrap();
+        let metadata = frame.join("metadata.json");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&metadata).unwrap()).unwrap();
+        value["photos"] = serde_json::json!([
+            {"file": "foto-a.jpg", "source": "a"},
+            {"file": "foto-b.jpg", "source": "b"},
+        ]);
+        std::fs::write(&metadata, value.to_string()).unwrap();
+    }
+    folder
+}
+
+/// A photo-only run, then a run with OpenStreetMap warm started from it:
+/// the second validates every mode, scores OpenStreetMap as it is and
+/// every source of photo; a warm start from a run of another network is
+/// refused before anything is made.
+#[test]
+fn a_run_with_openstreetmap_warm_starts_and_scores_every_mode_and_source() {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let folder = osm_dataset(dir.path());
+    let common = |command: &mut Command| {
+        command
+            .args(["net", "photo", "train"])
+            .arg(&folder)
+            .args(["--backbone", "resnet18", "-e", "1", "-b", "3", "-c", "32"])
+            .args(["-w", "1", "--split-block", "1000", "--valid-share", "0.5"]);
+    };
+
+    let photo_only = dir.path().join("photo_only");
+    let mut command = mauro();
+    common(&mut command);
+    command
+        .arg(&photo_only)
+        .arg("--no-osm")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("photos by source: a 12, b 12"))
+        .stdout(predicates::str::contains("which the network does not read"));
+    let first = run_of(&photo_only);
+    assert!(!first.join("osm_baseline.json").exists());
+
+    let with_osm = dir.path().join("with_osm");
+    let mut command = mauro();
+    common(&mut command);
+    command
+        .arg(&with_osm)
+        .arg("--warm-start")
+        .arg(&first)
+        .args(["--source-weight", "a=2"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("which the network reads"))
+        .stdout(predicates::str::contains("new OpenStreetMap branch"));
+    let run = run_of(&with_osm);
+    let config: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(run.join("training.json")).unwrap()).unwrap();
+    assert_eq!(config["osm"], true);
+    assert_eq!(config["source_weights"]["a"], 2.0);
+
+    // OpenStreetMap is the labels here, so copying it is perfect.
+    let baseline: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(run.join("osm_baseline.json")).unwrap())
+            .unwrap();
+    assert_eq!(baseline["mean_iou"], 100.0);
+
+    // Every mode has its own metrics in validation.
+    let logs: Vec<String> = std::fs::read_dir(run.join("valid/1"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    for mode in ["photo+osm", "photo", "osm"] {
+        assert!(
+            logs.iter()
+                .any(|l| l.contains(&format!("[{mode}]")) && l.contains("Mean_IoU")),
+            "no mean IoU of {mode} in {logs:?}"
+        );
+    }
+
+    // Each source of photo, with OpenStreetMap and without.
+    let scores = std::fs::read_to_string(run.join("scores_by_source.csv")).unwrap();
+    let rows: Vec<&str> = scores.lines().collect();
+    assert!(rows[0].starts_with("source,mode,photos,pixel_accuracy,mean_iou,iou background"));
+    for row in ["a,photo+osm,", "a,photo,", "b,photo+osm,", "b,photo,"] {
+        assert!(
+            rows.iter().any(|r| r.starts_with(row)),
+            "no {row} in {scores}"
+        );
+    }
+
+    // The run reads a photo alone, OpenStreetMap off.
+    let photo = dir.path().join("ortho.png");
+    RgbImage::from_fn(64, 64, |x, _| {
+        Rgb(if x < 32 {
+            [30, 90, 200]
+        } else {
+            [150, 150, 150]
+        })
+    })
+    .save(&photo)
+    .unwrap();
+    mauro()
+        .args(["net", "photo", "image-to-map"])
+        .arg(&run)
+        .arg(&photo)
+        .arg(dir.path().join("simple.omap"))
+        .args(["--pixel-size", "0.5"])
+        .assert()
+        .success();
+
+    // A warm start from a run of another backbone is a usage error.
+    let refused = dir.path().join("refused");
+    mauro()
+        .args(["net", "photo", "train"])
+        .arg(&folder)
+        .arg(&refused)
+        .args(["--backbone", "resnet34", "--warm-start"])
+        .arg(&first)
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("backbone"));
+    assert!(!refused.exists());
+}

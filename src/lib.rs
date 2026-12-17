@@ -169,7 +169,10 @@
 //! drawings: a U-Net on a ResNet pretrained on ImageNet, answering a class of
 //! a simplified map for every pixel, behind `mauro net photo train`, and
 //! read back into a map by `mauro net photo image-to-map`
-//! ([`net::photo::predict`]).
+//! ([`net::photo::predict`]). Where a dataset has OpenStreetMap's own idea
+//! of the classes it reads that too, through a light branch of its own
+//! ([`net::photo::osm`]), trained to read either input alone as well
+//! ([`net::photo::osm_augment`]).
 
 // Every public item carries a doc comment; this keeps it that way.
 #![warn(missing_docs)]

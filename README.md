@@ -1786,12 +1786,22 @@ writes them:
 photos/
   classes.json            what each class is: {"index": 1, "name": "buildings", "color": "#808080"}, …
   00001/
-    foto.jpg              the photo
+    foto-<source>.jpg …   its photos, from one source each (foto-google.jpg, foto-it-bologna-2026.jpg, …)
     classi.png            one byte a pixel: 0 the background, 1… the classes, 255 a pixel to ignore
-    metadata.json         where the frame is: center.utm.{easting,northing,epsg}, side_m
+    osm-classi.png        optional: OpenStreetMap's idea of the same classes, 0 where it has none
+    metadata.json         where the frame is: center.utm.{easting,northing,epsg}, side_m;
+                          its photos: photos[].{file,source}
   00002/
   …
 ```
+
+An older dataset has one `foto.jpg` a frame instead, and no `photos[]`: it
+reads as one photo of source `foto`. Each epoch reads one photo of each
+frame, drawn anew (so a place with five photos weighs no more than one with
+one); validation always reads the same one. `--photo-sources a,b` reads only
+those sources (leaving out a frame with none of them), and `--source-weight
+google=0.5` (a list, or given again) draws a source half as often as a
+frame's other photos.
 
 A frame may keep the classes of several sets of classes side by side as
 `classi-<id>.png`: `--labels <id>` picks one (and is needed only when there
@@ -1841,11 +1851,41 @@ they were made at random angles. `--crop <pixels>` trains on random squares
 of the frames instead of whole ones (a multiple of 32); validation is always
 on whole frames.
 
+**OpenStreetMap beside the photo.** Where the frames have `osm-classi.png`
+the network reads it too (`--no-osm` not to): a one-hot of the classes
+through a light encoder of its own, a double convolution at each size from
+the full one to a thirty-second, added to the photo's features at each size
+(the full resolution branch, the ResNet's stem and stages) by a 1×1
+convolution which starts at nought. OpenStreetMap is a good prior for
+buildings and water and a rough one for the rest, so the network is kept
+from just copying it: a training sample has OpenStreetMap off with
+`--osm-dropout` (0.3), otherwise its photo off with `--photo-dropout`
+(0.15), never both; and a sample which keeps OpenStreetMap has it spoilt
+with `--osm-corruption` (0.5): a class erased, rectangles cut out, a class's
+edge eaten into or grown by a pixel or two, the grid moved by up to
+`--osm-shift` pixels (2). A switched-off input is not run through its
+encoder at all. Validation reads every frame three times — both inputs, the
+photo alone, OpenStreetMap alone — so the best epoch is one which reads
+either alone too, and reports each mode's loss, mean IoU and IoU of every
+class apart (`[photo+osm] Mean IoU`, `[osm] IoU buildings`, …). Before the
+run, `osm_baseline.json` scores OpenStreetMap copied as it is against the
+validation labels: what the network has to beat with both inputs.
+
+`--warm-start <run>` starts from another run's best weights instead of the
+ImageNet ones: a run whose backbone, full resolution branch, decoder,
+pyramid pooling and classes are this one's (anything else is a usage error).
+A photo-only run is given a new OpenStreetMap branch, which, starting at
+nought, changes nothing the network answers until it learns.
+
 A run folder is laid out as `mauro net train`'s is: `training.json` (with the
 class weights the run used, and `ground_resolution`, the metres a pixel of
 the frames was), `architecture.txt`, `classes.json`,
 `checkpoint/`, `train/` and `valid/` with every epoch's metrics,
-`experiment.log`, and `best.bpk`, the epoch with the lowest validation loss.
+`experiment.log`, and `best.bpk`, the epoch with the lowest validation loss;
+`scores_by_source.csv`, that epoch's pixel accuracy, mean IoU and IoU of
+every class on every validation photo, a line per photo source and mode
+(with OpenStreetMap and without); and `osm_baseline.json` where the run
+reads OpenStreetMap.
 The run stops early after `--patience` epochs without a lower one. In the
 terminal interface it runs detached and is watched from the home screen's
 jobs panel, like `mauro net train`; Tab in the job's screen goes from the
@@ -1881,7 +1921,9 @@ what the run was trained at. A photo at another density than the run's is
 resampled to it before it is read. A run from before training recorded its
 density reads the photo as it is, and needs `--pixel-size` or a world file.
 The map is written at `--scale` (1:10000) in local coordinates, centred on
-the photo; it is not georeferenced. `--weights` picks a checkpoint instead
+the photo; it is not georeferenced. A run which reads OpenStreetMap reads the
+photo alone here, as it was trained to as well; OpenStreetMap at this step is
+still to come. `--weights` picks a checkpoint instead
 of `best.bpk`, and `--gpu` the GPU, as for training.
 
 Exit codes: 0 success, 1 usage error, 2 the map could not be made.

@@ -68,7 +68,7 @@ Cargo workspace — one crate, one binary (`mauro`) with a subcommand per tool.
 | `mauro net train` | Train a network on such a dataset: a U-Net (`--model unet`, the default) or a tree of curves (`--model tree`, `src/net/tree.rs`, `tree_training.rs`). `--dashboard` for burn's live terminal dashboard (U-Net only); the TUI's job screen replaces it. |
 | `mauro net image-to-map` | Read a picture of a map back into a map with a trained run, and score it by drawing it again. The picture's density comes from `--resolution`, `--dpi`, the scale head or `classes.json`, and a picture outside the densities the run was trained over is resampled to the nearer end of them before it is read. |
 | `mauro net show-batches` | Draw the batches a run would be trained on, from the tensors, to check the labels. |
-| `mauro net photo train` | Train the photo network (`src/net/photo/`) on a dataset of aerial photos and their classes (CluMaIn's frame folders: `foto.jpg`, `classi[-<id>].png`, `metadata.json`, and `classes.json`), split into training and validation **by place**; `--backbone-weights` is a ResNet-18/34 `.safetensors` of ImageNet weights. |
+| `mauro net photo train` | Train the photo network (`src/net/photo/`) on a dataset of aerial photos and their classes (CluMaIn's frame folders: the photos `metadata.json` lists in `photos[]` or a `foto.jpg`, `classi[-<id>].png`, optionally `osm-classi.png`, `metadata.json`, and `classes.json`), split into training and validation **by place**; `--backbone-weights` is a ResNet-18/34 `.safetensors` of ImageNet weights, `--warm-start` another run. Reads OpenStreetMap's classes too where the frames have them (`--no-osm` not to), validated in three modes (both, photo alone, OSM alone); plan in `mds/PhotoOsm.md`. |
 | `mauro net photo image-to-map` | Read an aerial photo with a trained photo run into a simplified `.omap` (`net/photo/predict.rs`): one plain area symbol per class, the photo tiled, resampled to the density the run trained at (`--pixel-size`, a world file, or the run's `ground_resolution`). |
 | `mauro net overprint show` | Draw courses onto clean maps of OrMaI's overprint dataset (`net/overprint/`: `data.rs` reads the unpacked zip, `synthetic.rs` picks the map's own or a library course) in a random look (`src/overprint.rs`, on `course::layout`), writing each map, its mask and `samples.json`. The first piece of the overprint network planned in `mds/Overprint.md`. |
 | `mauro net terrain show` | Draw samples of OrMaI's terrain mask dataset (`net/terrain/`: `data.rs` reads the unpacked `mask-v<N>.zip`, `augment.rs` changes a map and its mask together by a random `Recipe`: a new sheet, boxes over the terrain, a course, a description table, turns, a tilt, a crop, a print), writing each sample, its mask, an overlay and `samples.json`. The first piece of the terrain network planned in `mds/Terrain.md`. |
@@ -244,11 +244,16 @@ which `unet.rs` re-exports — `describe.rs`, `registry.rs`, `monitor.rs`, and
 the run-folder helpers of `training.rs`). `data.rs` reads the frame folders,
 splits by place (`split_by_place`: squares of ground, frames crossing a
 border dropped), weights classes by median frequency and augments the photos
-(colour, blur, mirror; never rotation, the frames come rotated);
-`resnet.rs` is torchvision's ResNet-18/34 with torchvision's module names, so
+(colour, blur, mirror; never rotation, the frames come rotated), and
+draws one of a frame's photos per epoch (validation a fixed one);
+`osm_augment.rs` switches the photo or OpenStreetMap off now and then and
+spoils OpenStreetMap, so the network does not just copy it; `resnet.rs` is torchvision's ResNet-18/34 with torchvision's module names, so
 `load_pretrained` reads published `.safetensors` weights by name (only
 `downsample.0/1` is remapped); `unet.rs` is the decoder on it plus a full
-resolution branch; `training.rs` is the weighted cross-entropy, per-class and
+resolution branch, and `osm.rs` the OpenStreetMap branch whose features
+(1×1 projections started at zero, so a warm start changes nothing) are
+added to the photo's at every size, a switched-off input skipped per
+sample; `training.rs` is the weighted cross-entropy, per-class and
 mean IoU metrics, and the run, with the encoder in its own learning-rate group
 (`ModuleLrScheduler::with_group`). Label value 255 is ignored, 0 is the
 background.

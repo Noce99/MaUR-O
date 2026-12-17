@@ -19,9 +19,9 @@ photo. Planned on 2026-12-17.
 | Validation in three modes, OSM-copy baseline | `training.rs` | done |
 | Warm start from a photo-only run | `training.rs` | done |
 | Score per photo source | `training.rs` (after the run) | done |
-| Flags, defaults, TUI screen, docs | `src/bin/mauro/net_photo_train.rs`, `config/defaults.toml`, `tests/data/defaults.toml`, `tui/screens/`, `README.md` | to do |
+| Flags, defaults, TUI screen, docs | `src/bin/mauro/net_photo_train.rs`, `config/defaults.toml`, `tests/data/defaults.toml`, `tui/screens/`, `README.md` | done |
 | Descriptor | `networks/photo_to_map/resnet_unet/0.4.json` | done |
-| Inference: runs with an OSM branch still load and read photos (OSM off) | `predict.rs` | to do |
+| Inference: runs with an OSM branch still load and read photos (OSM off) | `predict.rs` | done |
 | **Later:** OSM at inference (download, rasterize to classes as the dataset did) | — | next to-do, not in this plan |
 | **Later:** loss weighted up where OSM disagrees with the ground truth | — | future idea |
 
@@ -222,13 +222,13 @@ other sensors) reads worse.
 
 | flag | default | what |
 |---|---|---|
-| `--osm` / `--no-osm` | on when the dataset has `osm-classi.png` | build and train the OSM branch |
+| `--no-osm` | OSM read when the dataset has `osm-classi.png` | train on the photos alone (one negative switch, as `--no-flip`) |
 | `--osm-dropout` | 0.30 | chance a training sample has OSM off |
 | `--photo-dropout` | 0.15 | chance a sample that keeps OSM has its photo off |
 | `--osm-corruption` | 0.5 | chance a sample that keeps OSM is partially corrupted |
 | `--osm-shift` | 2 | the largest shift of OSM, pixels (0 = never shifted) |
 | `--photo-sources` | all | only these photo sources |
-| `--source-weight` | none | `<source>=<w>`, repeatable: how often a source is drawn |
+| `--source-weight` | none | `<source>=<w>`, repeatable or a comma list: how often a source is drawn |
 | `--warm-start` | none | a photo-only run to start from |
 
 As `CLAUDE.md` asks: every default goes in `config/defaults.toml` and `tests/data/defaults.toml`,

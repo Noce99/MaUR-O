@@ -321,6 +321,33 @@ struct Utm {
     epsg: i64,
 }
 
+/// Whether the frame in `folder` has OpenStreetMap's classes beside its
+/// own: an `osm-classi.png` or `osm-classi-<id>.png`.
+pub fn frame_has_osm(folder: &Path) -> bool {
+    let plain = format!("{OSM_PREFIX}{LABEL_FILE}");
+    let prefix = format!("{OSM_PREFIX}{LABEL_PREFIX}");
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .any(|name| name == plain || (name.starts_with(&prefix) && name.ends_with(".png")))
+}
+
+/// Whether the frames of `dataset` have OpenStreetMap's classes, as far as
+/// its first frame says: what a run reads them by default for.
+pub fn dataset_has_osm(dataset: &Path) -> bool {
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(dataset)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| is_frame_folder(path))
+        .collect();
+    folders.sort();
+    folders.first().is_some_and(|first| frame_has_osm(first))
+}
+
 /// The ids of the `classi-<id>.png` files in `folder`.
 fn label_ids(folder: &Path) -> BTreeSet<String> {
     std::fs::read_dir(folder)
@@ -1715,6 +1742,8 @@ mod tests {
 
         let (frames, skipped) = load_frames(dir.path(), &LabelChoice::Only).unwrap();
         assert_eq!((frames.len(), skipped), (2, 1));
+        assert!(dataset_has_osm(dir.path()));
+        assert!(!frame_has_osm(&dir.path().join("00002")));
         let sources = |f: &Frame| {
             f.photos
                 .iter()

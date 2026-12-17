@@ -1,12 +1,15 @@
-//! `mauro net photo train`'s screen: a dataset of photos and their classes,
-//! the ResNet the encoder starts from, and how the run goes. It runs
+//! `mauro net photo train`'s screen: a dataset of photos and their classes
+//! (and OpenStreetMap's, where it has them), the ResNet the encoder starts
+//! from, and how the run goes. It runs
 //! detached, as `mauro net train` does, and the home screen's job panel is
 //! its dashboard, so `--dashboard` is not offered.
 
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 
-use maur_o::net::photo::data::{is_frame_folder, CLASSES_FILE, LABEL_FILE, LABEL_PREFIX};
+use maur_o::net::photo::data::{
+    frame_has_osm, is_frame_folder, CLASSES_FILE, LABEL_FILE, LABEL_PREFIX,
+};
 
 use super::pair;
 use crate::tui::form::{Field, Form, Tool, CHOICE_NOTE};
@@ -35,6 +38,14 @@ const PATIENCE: usize = 18;
 const WORKERS: usize = 19;
 const FULL_CHANNELS: usize = 20;
 const SEED: usize = 21;
+const NO_OSM: usize = 22;
+const OSM_DROPOUT: usize = 23;
+const PHOTO_DROPOUT: usize = 24;
+const OSM_CORRUPTION: usize = 25;
+const OSM_SHIFT: usize = 26;
+const PHOTO_SOURCES: usize = 27;
+const SOURCE_WEIGHT: usize = 28;
+const WARM_START: usize = 29;
 
 /// What a dataset folder looks like from outside: how many frames, whether
 /// it names its classes, and which sets of classes its first frame has.
@@ -44,6 +55,7 @@ struct Look {
     classes_json: bool,
     label_ids: Vec<String>,
     plain_labels: bool,
+    osm: bool,
 }
 
 impl Look {
@@ -62,6 +74,7 @@ impl Look {
             ..Look::default()
         };
         if let Some(first) = folders.first() {
+            look.osm = frame_has_osm(first);
             look.plain_labels = first.join(LABEL_FILE).is_file();
             look.label_ids = std::fs::read_dir(first)
                 .into_iter()
@@ -123,6 +136,14 @@ impl NetPhotoTrain {
                 Field::text("Workers").arg("workers"),
                 Field::text("Full channels").arg("full_channels"),
                 Field::text("Seed").arg("seed"),
+                Field::toggle("No OSM").arg("no_osm"),
+                Field::text("OSM dropout").arg("osm_dropout"),
+                Field::text("Photo dropout").arg("photo_dropout"),
+                Field::text("OSM corruption").arg("osm_corruption"),
+                Field::text("OSM shift").arg("osm_shift").unit("px"),
+                Field::text("Photo sources").arg("photo_sources"),
+                Field::text("Source weights").arg("source_weight"),
+                Field::path("Warm start", Pick::Folder).arg("warm_start"),
             ],
         );
         let default_gpu = form.default(GPU).unwrap_or("0").to_string();
@@ -218,7 +239,17 @@ impl Tool for NetPhotoTrain {
         } else if !look.plain_labels && !look.label_ids.is_empty() {
             lines.push(pair("Labels", look.label_ids.join(", ")));
         }
-        if self.form.given(BACKBONE_WEIGHTS).is_none() {
+        lines.push(match (look.osm, self.form.on(NO_OSM)) {
+            (true, false) => pair("OpenStreetMap", "read beside the photos".to_string()),
+            (true, true) => pair("OpenStreetMap", "there, not read".to_string()),
+            (false, _) => Line::from("No OpenStreetMap classes: the photos alone.").dim(),
+        });
+        if self.form.given(WARM_START).is_some() {
+            lines.push(pair(
+                "Starts from",
+                "the warm start's best weights".to_string(),
+            ));
+        } else if self.form.given(BACKBONE_WEIGHTS).is_none() {
             lines.push(
                 Line::from("No backbone weights: the encoder starts from random ones.").dim(),
             );
@@ -251,6 +282,9 @@ impl Tool for NetPhotoTrain {
             (CLASSES, "--classes"),
             (LABELS, "--labels"),
             (CROP, "--crop"),
+            (PHOTO_SOURCES, "--photo-sources"),
+            (SOURCE_WEIGHT, "--source-weight"),
+            (WARM_START, "--warm-start"),
         ] {
             if let Some(value) = form.given(field) {
                 args.extend([flag.to_string(), value.to_string()]);
@@ -270,6 +304,11 @@ impl Tool for NetPhotoTrain {
         form.push_option(&mut args, WORKERS, "--workers");
         form.push_option(&mut args, FULL_CHANNELS, "--full-channels");
         form.push_option(&mut args, SEED, "--seed");
+        form.push_flag(&mut args, NO_OSM, "--no-osm");
+        form.push_option(&mut args, OSM_DROPOUT, "--osm-dropout");
+        form.push_option(&mut args, PHOTO_DROPOUT, "--photo-dropout");
+        form.push_option(&mut args, OSM_CORRUPTION, "--osm-corruption");
+        form.push_option(&mut args, OSM_SHIFT, "--osm-shift");
         Ok(args)
     }
 }
@@ -332,5 +371,58 @@ mod tests {
         type_into(&mut screen.form, DATASET, "no/such/folder");
         screen.changed(DATASET);
         assert!(screen.panel().is_none());
+    }
+
+    #[test]
+    fn the_openstreetmap_fields_make_their_flags() {
+        let mut screen = screen();
+        type_into(&mut screen.form, DATASET, "photos");
+        press(&mut screen.form, NO_OSM, KeyCode::Char(' '));
+        type_into(&mut screen.form, OSM_DROPOUT, "0.5");
+        type_into(&mut screen.form, PHOTO_SOURCES, "google,it-bologna-2026");
+        type_into(&mut screen.form, SOURCE_WEIGHT, "google=0.5");
+        type_into(&mut screen.form, WARM_START, "trainings/PhotoUNet_x");
+        assert_eq!(
+            command(&screen).unwrap()[4..],
+            [
+                "--photo-sources",
+                "google,it-bologna-2026",
+                "--source-weight",
+                "google=0.5",
+                "--warm-start",
+                "trainings/PhotoUNet_x",
+                "--no-osm",
+                "--osm-dropout",
+                "0.5"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_panel_says_whether_openstreetmap_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("00001");
+        std::fs::create_dir(&f).unwrap();
+        std::fs::write(f.join("metadata.json"), "{}").unwrap();
+        std::fs::write(f.join("classi.png"), []).unwrap();
+        std::fs::write(f.join("osm-classi.png"), []).unwrap();
+        let mut screen = screen();
+        type_into(&mut screen.form, DATASET, &dir.path().display().to_string());
+        screen.changed(DATASET);
+        let text = |screen: &NetPhotoTrain| -> String {
+            let (_, lines) = screen.panel().unwrap();
+            lines
+                .iter()
+                .map(|l| l.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(
+            text(&screen).contains("read beside the photos"),
+            "{}",
+            text(&screen)
+        );
+        press(&mut screen.form, NO_OSM, KeyCode::Char(' '));
+        assert!(text(&screen).contains("not read"), "{}", text(&screen));
     }
 }
