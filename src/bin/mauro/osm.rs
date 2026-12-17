@@ -391,6 +391,14 @@ fn run(args: Args, matches: &ArgMatches) -> Result<(), (ExitCode, String)> {
                 format!("Error: the downloaded data cannot be read: {e}"),
             )
         })?;
+        if data.ways.is_empty() && data.relations.is_empty() {
+            eprintln!(
+                "Warning: {} answered with no ways nor relations for the area: a busy public \
+                 mirror does so now and then; if the area is not empty, try again or another \
+                 --overpass-url",
+                args.overpass_url
+            );
+        }
         (data, omap_file)
     } else {
         let osm_file = args

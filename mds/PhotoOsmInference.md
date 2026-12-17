@@ -161,5 +161,16 @@ the frame's cells merged into one `.osm`. Read by `PhotoUNet_2026_12_17__13_04_1
   a check that the way works, not a score): OSM copied 0.648, photo alone 0.766,
   photo + OSM 0.782, OSM alone 0.650.
 
-Left: a real photo of `mauro ortho` with `--osm-download`; scoring on the validation frames by
+A real photo (2026-12-17, GH200, CUDA): `mauro osm --download --around 44.3540,11.7140 --size
+400m` (Imola's old town), `mauro ortho` (Emilia-Romagna 2023, 0.2 m, EPSG:32632, with its new
+`.prj`), then `image-to-map` of `PhotoUNet_2026_12_17__13_04_11` with `--osm-download`: placed by
+the `.jgw` and `.prj` (UTM 32N), resampled to 0.5 m (1033 × 1033), OpenStreetMap downloaded
+(1008 ways) and drawn in line with the photo's streets. In this dense centre photo alone and
+photo + OSM answer nearly the same (buildings 79 % / 78 %, paved 18 % / 20 %); OSM alone
+follows OSM's courtyards (private 7.8 %). Two public Overpass mirrors (private.coffee,
+kumi.systems) answered that box with a valid but **empty** document, which `mauro osm` and
+`--osm-download` took as no data without a word: now `--osm-download` fails on it (exit code 3,
+try again or another `--overpass-url`), `--osm` warns, and `mauro osm --download` warns.
+
+Left: scoring on the validation frames by
 mode (the run's `scores_by_source.csv` already does it for the photo modes).

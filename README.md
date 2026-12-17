@@ -2367,7 +2367,7 @@ given (without, it reads the photo alone, as it was trained to as well):
 | Flag | What |
 | --- | --- |
 | `--osm <file.osm>` | OpenStreetMap data of the photo's ground. |
-| `--osm-download` | The same, downloaded from Overpass (`--overpass-url`) for the photo's box and 50 m round it; `--osm-save <file>` keeps it. |
+| `--osm-download` | The same, downloaded from Overpass (`--overpass-url`) for the photo's box and 50 m round it; `--osm-save <file>` keeps it. An answer with no data at all, as busy public mirrors give now and then, is a failed download (exit code 3). |
 | `--osm-grid <png>` | OpenStreetMap already drawn in the run's classes, one byte a pixel at the photo's size (a dataset frame's `osm-classi.png`). |
 | `--no-photo` | Read OpenStreetMap alone; the photo gives only the grid. |
 | `--osm-image <png>` | Also write OpenStreetMap as it was read, in the classes' colours. |

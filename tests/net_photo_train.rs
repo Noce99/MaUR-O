@@ -524,6 +524,15 @@ fn openstreetmap_is_read_beside_the_photo(dir: &Path, run: &Path, photo_only: &P
         .stdout(predicates::str::contains("UTM zone 32N"))
         .stdout(predicates::str::contains("1 ways"))
         .stdout(predicates::str::contains("reading photo+osm"));
+    // Data with nothing in it is read, saying so.
+    let empty = dir.join("empty.osm");
+    std::fs::write(&empty, r#"<?xml version="1.0"?><osm version="0.6"></osm>"#).unwrap();
+    read(run)
+        .arg("--osm")
+        .arg(&empty)
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("no ways nor relations"));
     // The building where it is, in its class's colour; the rest the
     // background's.
     let drawn = image::open(&drawn).unwrap().to_rgb8();

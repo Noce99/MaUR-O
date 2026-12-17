@@ -46,7 +46,8 @@
 //! - `--osm <file.osm>`: OpenStreetMap data of the photo's ground;
 //! - `--osm-download`: the same, asked of the Overpass API
 //!   (`--overpass-url`) for the photo's box and 50 m round it, kept in
-//!   `--osm-save` where that is given;
+//!   `--osm-save` where that is given; an answer with no data at all (as
+//!   busy public mirrors give now and then) is a failed download;
 //! - `--osm-grid <png>`: OpenStreetMap already drawn in the run's classes,
 //!   one byte a pixel at the photo's size (a frame's `osm-classi.png`).
 //!
@@ -565,6 +566,29 @@ fn osm_data(
         }
     };
     let data = read_osm_str(&text).map_err(|e| failed(format!("OpenStreetMap: {e}")))?;
+    if data.ways.is_empty() && data.relations.is_empty() {
+        match source {
+            // Some public Overpass mirrors, when busy, answer with a valid
+            // document holding nothing: read as such it would be
+            // OpenStreetMap saying nothing is mapped there.
+            Some(OsmSource::Download) => {
+                return Err((
+                    ExitCode::from(3),
+                    format!(
+                        "Error: {} answered with no OpenStreetMap data at all for the photo's \
+                         box, which a busy server does now and then: try again, or another \
+                         --overpass-url. Where nothing is mapped there indeed, leave \
+                         OpenStreetMap out and the photo is read alone.",
+                        args.overpass_url
+                    ),
+                ));
+            }
+            _ => eprintln!(
+                "Warning: the OpenStreetMap data has no ways nor relations: the network reads \
+                 that nothing is mapped on the photo's ground"
+            ),
+        }
+    }
     println!(
         "  OpenStreetMap: {} ways, {} relations",
         data.ways.len(),
