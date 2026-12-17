@@ -167,7 +167,7 @@ pub fn write(
     write_with(path, tiles.keys().copied(), info, |id| tiles[&id].encode())
 }
 
-/// [`write`] from the tiles' payloads, as [`Tile::encode`] makes them (a store
+/// [`write()`] from the tiles' payloads, as [`Tile::encode`] makes them (a store
 /// that keeps them so need not read them to write them again).
 pub fn write_payloads(
     path: &Path,

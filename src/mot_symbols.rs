@@ -239,7 +239,7 @@ pub struct SymbolEntry {
     /// For a line, whether each object of it is drawn at a width of its own,
     /// [`TileObject::width`](crate::mot::TileObject::width): a stairway, which
     /// ISSprOM draws "in a generalized manner" and as wide as it is, 0.4 mm at
-    /// least, with no widths of its own ([`free_width`]). The symbol draws the
+    /// least, with no widths of its own (`free_width`). The symbol draws the
     /// narrowest, [`width`](Self::width); [`SymbolTable::widened_xml`] the others.
     /// ISSprOM's footpaths too, paved and not ([`FOOTPATHS`]), which it gives a
     /// minimum width only.

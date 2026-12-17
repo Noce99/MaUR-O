@@ -32,7 +32,7 @@
 //! another does ([`crate::mot_cut`]). The forest a map draws already is not of
 //! that land, and covers it: an extract sent back with the forest an import
 //! made has the same land as then, and gets none more (a piece thinner than
-//! [`SEAM_MM`] along it is the seam of its curves).
+//! `SEAM_MM` along it is the seam of its curves).
 
 use std::collections::HashSet;
 
