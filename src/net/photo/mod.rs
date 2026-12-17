@@ -27,6 +27,9 @@
 //!   training and a validation half **by place** ([`data::split_by_place`]),
 //!   the weight of each class in the loss, and what is done to a photo to
 //!   make it look like another;
+//! * [`osm_augment`] switches the photo or OpenStreetMap off now and then,
+//!   and spoils OpenStreetMap, so that the network does not learn to copy
+//!   it;
 //! * [`resnet`] is the encoder and its pretrained weights;
 //! * [`unet`] is the network, and how the decoder joins the encoder;
 //! * [`training`] is what it is scored on — a cross-entropy weighted by
@@ -35,6 +38,7 @@
 //!   what it read as a simplified map (`mauro net photo image-to-map`).
 
 pub mod data;
+pub mod osm_augment;
 pub mod predict;
 pub mod pyramid;
 pub mod resnet;

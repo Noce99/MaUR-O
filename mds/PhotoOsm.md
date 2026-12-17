@@ -13,7 +13,7 @@ photo. Planned on 2026-12-17.
 |---|---|---|
 | Reading the new frames (photos list, OSM classes) | `src/net/photo/data.rs` | done |
 | Photo sampling per epoch, fixed photo for validation | `src/net/photo/data.rs` | done |
-| OSM corruption and modality dropout | `src/net/photo/data.rs` (or `osm_augment.rs`) | to do |
+| OSM corruption and modality dropout | `src/net/photo/osm_augment.rs`, `data.rs` | done |
 | OSM branch and fusion by sum | `src/net/photo/osm.rs`, `unet.rs` | to do |
 | Skipping the encoders of switched-off inputs | `unet.rs` | to do |
 | Validation in three modes, OSM-copy baseline | `training.rs` | to do |
@@ -91,13 +91,15 @@ constant "present" channel for now. It is easy to add later if we want to compar
 
 The geometry follows the photo and the ground truth: the same crop and the same mirror. The
 colour changes leave it alone. A sample that keeps OSM is then **partially corrupted**, with
-chance `--osm-corruption` (default 0.5), by one or more of the following. Every one of them
-sets pixels to **background**, because that is how missing OSM data looks in reality:
+chance `--osm-corruption` (default 0.5), by one or more of the following (each chosen half the
+time, at least one). Erasing, cutout and erosion set pixels to **background**, because that is
+how missing OSM data looks in reality; dilation and the shift move edges, as OSM drawn a little
+off does:
 
 - **erasing a class**: every pixel of one random class present in the frame becomes background
   (no buildings mapped, no vegetation mapped);
 - **cutout**: a few random rectangles become background;
-- **erode / dilate** one class by 1–2 px;
+- **erode / dilate** one class by 1–2 px (erosion to background, dilation over its neighbours);
 - **shift**: the whole OSM grid moved by an integer offset of **at most `--osm-shift` px**
   (default 2 px = 1 m) on each axis, with its own chance. The pixels it uncovers become
   background. It stays very small on purpose: real misregistration is small, and a bigger one
@@ -243,8 +245,8 @@ on. `forward_tapped` taps every new tensor under its edge's name. `mauro net des
 
 - **Data:** a frame with several photos and OSM is read; one with only `foto.jpg` and no OSM is
   read too. The training draw never switches off both inputs. The validation photo of a frame is
-  the same from epoch to epoch. Corruption keeps the shape and only ever writes background. The
-  shift never exceeds `--osm-shift`. Crop and mirror move photo, OSM and ground truth together.
+  the same from epoch to epoch. Erasing, cutout and erosion keep the shape and only ever write
+  background; dilation only writes its class. The shift never exceeds `--osm-shift`. Crop and mirror move photo, OSM and ground truth together.
 - **Network:** with the projections at zero the output equals the photo-only network's on the
   same weights (warm start equivalence). A sample's output does not depend on the other samples
   of its batch being photo-off or OSM-off, in eval mode (the select/assign is right). A batch

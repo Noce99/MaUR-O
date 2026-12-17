@@ -63,6 +63,7 @@ use image::{GrayImage, RgbImage};
 use serde::Deserialize;
 
 use crate::net::data::Pass;
+use crate::net::photo::osm_augment::OsmAugment;
 use crate::net::photo::resnet::{IMAGENET_MEAN, IMAGENET_STD};
 use crate::random::Random;
 
@@ -991,6 +992,13 @@ pub struct PhotoDataset {
     sources: SourceWeights,
     /// Whether a frame's photo is the same one every pass.
     fixed_photo: bool,
+    /// How often an input is switched off and OpenStreetMap spoilt.
+    osm_augment: OsmAugment,
+    /// Whether each frame is read once in every mode it has.
+    every_mode: bool,
+    /// The items, as the frame and the inputs of each, where
+    /// [`every_mode`](Self::every_mode): built by [`PhotoDataset::modes`].
+    entries: Vec<(usize, Inputs)>,
 }
 
 impl PhotoDataset {
@@ -1006,6 +1014,9 @@ impl PhotoDataset {
             osm: false,
             sources: SourceWeights::default(),
             fixed_photo: false,
+            osm_augment: OsmAugment::none(),
+            every_mode: false,
+            entries: Vec::new(),
         }
     }
 
@@ -1026,7 +1037,60 @@ impl PhotoDataset {
     /// them.
     pub fn with_osm(mut self, osm: bool) -> PhotoDataset {
         self.osm = osm;
+        self.modes();
         self
+    }
+
+    /// How often an input is switched off and OpenStreetMap spoilt — see
+    /// [`OsmAugment`]. Only for a training half: the item of a frame then
+    /// has the inputs [`OsmAugment::draw`] says, anew every pass.
+    pub fn with_osm_augment(mut self, osm_augment: OsmAugment) -> PhotoDataset {
+        self.osm_augment = osm_augment;
+        self
+    }
+
+    /// Each frame read once in every mode it has, one after another: with
+    /// both inputs, with the photo alone and with OpenStreetMap alone where
+    /// OpenStreetMap is read and the frame has it, with the photo alone
+    /// otherwise. What a validation half wants, so that the checkpoint kept
+    /// is one which reads either input alone too.
+    pub fn with_every_mode(mut self) -> PhotoDataset {
+        self.every_mode = true;
+        self.modes();
+        self
+    }
+
+    /// Lays out [`entries`](Self::entries) where every mode is read.
+    fn modes(&mut self) {
+        self.entries = if self.every_mode {
+            (0..self.frames.len())
+                .flat_map(|i| {
+                    let modes: &[Inputs] = if self.osm && self.frames[i].osm.is_some() {
+                        &Inputs::ALL
+                    } else {
+                        &[Inputs::Photo]
+                    };
+                    modes.iter().map(move |&inputs| (i, inputs))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+    }
+
+    /// How many items there are: a frame each, or a frame in each of its
+    /// modes.
+    pub fn len(&self) -> usize {
+        if self.every_mode {
+            self.entries.len()
+        } else {
+            self.frames.len()
+        }
+    }
+
+    /// Whether there is no item at all.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// How often each source's photos are drawn — see [`SourceWeights`].
@@ -1077,24 +1141,51 @@ impl PhotoDataset {
         }
     }
 
-    /// The item at `index`, with the inputs [`inputs_of`](Self::inputs_of)
-    /// says, or an error naming what could not be read.
-    pub fn item(&self, index: usize) -> Result<PhotoItem, String> {
-        self.item_with(index, self.inputs_of(index))
+    /// What an item of the frame at `index` draws from this pass.
+    fn random(&self, index: usize) -> Random {
+        Random::from_seed(
+            self.seed
+                .wrapping_add(index as u64)
+                .wrapping_add((self.pass.get() as u64).wrapping_mul(0x0001_0000_0001)),
+        )
     }
 
-    /// The item at `index` with `inputs`, or an error naming what could not
-    /// be read (OpenStreetMap asked of a frame without it among them).
+    /// The item at `index`, or an error naming what could not be read.
+    ///
+    /// Where every mode is read it is the frame and mode at `index`; else
+    /// it is the frame at `index`, with the inputs
+    /// [`inputs_of`](Self::inputs_of) says, some switched off as
+    /// [`with_osm_augment`](Self::with_osm_augment) says.
+    pub fn item(&self, index: usize) -> Result<PhotoItem, String> {
+        if self.every_mode {
+            let &(frame, inputs) = self
+                .entries
+                .get(index)
+                .ok_or_else(|| format!("no item {index}"))?;
+            return self.item_with(frame, inputs);
+        }
+        let mut random = self.random(index);
+        let inputs = match self.inputs_of(index) {
+            Inputs::Both => self.osm_augment.draw(true, &mut random),
+            other => other,
+        };
+        self.read(index, inputs, random)
+    }
+
+    /// The item of the frame at `index` with `inputs`, or an error naming
+    /// what could not be read (OpenStreetMap asked of a frame without it
+    /// among them).
     pub fn item_with(&self, index: usize, inputs: Inputs) -> Result<PhotoItem, String> {
+        self.read(index, inputs, self.random(index))
+    }
+
+    /// The item of the frame at `index` with `inputs`, drawing what it
+    /// draws from `random`.
+    fn read(&self, index: usize, inputs: Inputs, mut random: Random) -> Result<PhotoItem, String> {
         let frame = self
             .frames
             .get(index)
             .ok_or_else(|| format!("no frame {index}"))?;
-        let mut random = Random::from_seed(
-            self.seed
-                .wrapping_add(index as u64)
-                .wrapping_add((self.pass.get() as u64).wrapping_mul(0x0001_0000_0001)),
-        );
         let labels = read_labels(&frame.labels)?;
         let dims = labels.dimensions();
         let chosen = &frame.photos[self.photo_of(index, &mut random)];
@@ -1170,6 +1261,9 @@ impl PhotoDataset {
             side,
             side,
         );
+        if let Some(osm) = kept_osm.as_deref_mut() {
+            self.osm_augment.corrupt(osm, side, &mut random);
+        }
         if photo.is_some() {
             self.augment.recolour(&mut random, &mut rgb, side, side);
             for c in 0..3 {
@@ -1195,14 +1289,14 @@ impl PhotoDataset {
 
 impl Dataset<PhotoItem> for PhotoDataset {
     fn len(&self) -> usize {
-        self.frames.len()
+        PhotoDataset::len(self)
     }
 
     /// The `index`-th item. Past the end is the error burn reads as the end;
     /// a file which cannot be read mid-run panics, naming it, rather than
     /// cut the epoch short without a word.
     fn get(&self, index: usize) -> Result<PhotoItem, DatasetError> {
-        if index >= self.frames.len() {
+        if index >= PhotoDataset::len(self) {
             return Err(DatasetError::new(std::io::Error::other("past the end")));
         }
         Ok(self
@@ -1709,5 +1803,53 @@ mod tests {
             ]
         );
         assert!(batcher.batch(vec![without], &Device::flex()).osm.is_none());
+    }
+
+    /// Training draws the inputs anew each pass, never neither and the
+    /// photo alone for a frame without OpenStreetMap; validation reads a
+    /// frame with it in all three modes, one without it once.
+    #[test]
+    fn training_switches_inputs_off_and_validation_reads_every_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        write_frame(&dir.path().join("00001"), 8, &[("foto-a.png", "a")], true);
+        write_frame(&dir.path().join("00002"), 8, &[("foto-a.png", "a")], false);
+        let (frames, _) = load_frames(dir.path(), &LabelChoice::Only).unwrap();
+
+        let train = PhotoDataset::new(frames.clone(), 2)
+            .with_osm(true)
+            .with_osm_augment(OsmAugment {
+                osm_dropout: 0.4,
+                photo_dropout: 0.4,
+                ..OsmAugment::default()
+            });
+        assert_eq!(train.len(), 2);
+        let mut seen = BTreeSet::new();
+        for pass in 0..60 {
+            train.pass().set(pass);
+            let item = train.item(0).unwrap();
+            assert_eq!(item.osm.is_empty(), !item.inputs.osm());
+            assert_eq!(item.source.is_empty(), !item.inputs.photo());
+            seen.insert(item.inputs);
+            assert_eq!(train.item(1).unwrap().inputs, Inputs::Photo);
+        }
+        assert_eq!(seen.len(), 3, "{seen:?}");
+
+        let valid = PhotoDataset::new(frames, 2)
+            .with_osm(true)
+            .with_fixed_photo()
+            .with_every_mode();
+        assert_eq!(valid.len(), 4);
+        let modes: Vec<Inputs> = (0..4).map(|i| valid.item(i).unwrap().inputs).collect();
+        assert_eq!(
+            modes,
+            [Inputs::Both, Inputs::Photo, Inputs::Osm, Inputs::Photo]
+        );
+        // Validation spoils nothing: OpenStreetMap is read as it is.
+        let item = valid.item(0).unwrap();
+        assert_eq!(item.osm, item.labels);
+        assert!(valid.get(4).is_err());
+        // Without OpenStreetMap read, a frame has one mode.
+        let (frames, _) = load_frames(dir.path(), &LabelChoice::Only).unwrap();
+        assert_eq!(PhotoDataset::new(frames, 2).with_every_mode().len(), 2);
     }
 }
