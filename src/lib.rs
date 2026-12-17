@@ -238,6 +238,7 @@ pub mod mot_patterns;
 pub mod mot_render;
 pub mod mot_symbols;
 pub mod naming;
+#[cfg(feature = "net")]
 pub mod net;
 pub mod ocd;
 pub mod ocd_crs;

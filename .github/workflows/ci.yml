@@ -93,3 +93,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check
         run: cargo check --all-targets --locked --features wgpu
+
+  library-wasm:
+    # The library alone, as CluMaIn builds it into its server and its wasm
+    # modules: `default-features = false`, so no `net` and no burn, whose
+    # terminal dashboard (ratatui, crossterm) does not build for wasm32.
+    name: the library without net, for wasm32
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: cargo check --lib --locked --no-default-features --target wasm32-unknown-unknown
