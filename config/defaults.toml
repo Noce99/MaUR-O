@@ -134,7 +134,7 @@ trainings = "trainings"
 gpu = 1
 backbone = "resnet34"
 full_channels = 32
-epochs = 30
+epochs = 60
 batch_size = 8
 learning_rate = 0.0005
 encoder_lr_share = 0.1
@@ -144,12 +144,13 @@ valid_share = 0.15
 color_jitter = 0.2
 blur_chance = 0.3
 patience = 8
-workers = 4
+workers = 20
 seed = 0
 osm_dropout = 0.3
 photo_dropout = 0.15
 osm_corruption = 0.5
 osm_shift = 2
+dataset = "dataset/aereo_to_map/issprom_10000_osm"
 
 [net.overprint.show]
 dataset = "dataset/overprint-v1"
