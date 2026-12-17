@@ -429,24 +429,24 @@ pub fn parse_labels(text: &str) -> Result<Vec<MapEntry>, DataError> {
             "long_side" => Resize::LongSide,
             other => return Err(line_error(format!("resize \"{other}\""))),
         };
-        let px_per_mm: Option<f64> = optional(get(13)?).map_err(&line_error)?;
+        let px_per_mm: Option<f64> = optional(get(13)?).map_err(line_error)?;
         maps.push(MapEntry {
             key: get(0)?.to_string(),
             answer,
             split,
             group: get(3)?.to_string(),
             sha256: get(4)?.to_string(),
-            livelox_id: optional(get(5)?).map_err(&line_error)?,
+            livelox_id: optional(get(5)?).map_err(line_error)?,
             dir: get(6)?.to_string(),
-            scale: optional(get(7)?).map_err(&line_error)?,
-            px_per_m: optional(get(8)?).map_err(&line_error)?,
+            scale: optional(get(7)?).map_err(line_error)?,
+            px_per_m: optional(get(8)?).map_err(line_error)?,
             orig_width: required(9)?,
             orig_height: required(10)?,
             width: required(11)?,
             height: required(12)?,
             px_per_mm: px_per_mm.filter(|v| *v > 0.0),
             resize,
-            own_courses: optional(get(15)?).map_err(&line_error)?.unwrap_or(0),
+            own_courses: optional(get(15)?).map_err(line_error)?.unwrap_or(0),
         });
         if maps.last().is_some_and(|m| m.key.is_empty()) {
             return Err(line_error("an empty key".to_string()));

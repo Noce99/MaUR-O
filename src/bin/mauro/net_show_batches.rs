@@ -207,7 +207,7 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
     // and how much ground a pixel covers. Drawing a label needs both, and
     // neither of them is in the label.
     let notes_file = args.dataset.join(CLASSES_FILE);
-    let notes = Classes::read(&notes_file).map_err(&failed)?;
+    let notes = Classes::read(&notes_file).map_err(failed)?;
     let named = notes.symbol_set.clone().ok_or_else(|| {
         failed(format!(
             "{} names no symbol set, so there is no telling which symbol a class is",
@@ -231,7 +231,7 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
         Some(table) => LabelSet::read(&map, &args.dataset.join(table)),
         None => Ok(LabelSet::of(&map)),
     }
-    .map_err(&failed)?;
+    .map_err(failed)?;
     let point_codes: Vec<String> = classes.points.iter().map(|e| e.code.clone()).collect();
     let symbols = classes.areas;
     let settings = ReadBackSettings::of(args.crop, notes.resolution, map.scale_denominator);
@@ -257,7 +257,7 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
 
     let all = MapDataset::load(&args.dataset, args.seed)
         .and_then(|dataset| dataset.with_crop(args.crop))
-        .map_err(&failed)?
+        .map_err(failed)?
         .with_crops_per_map(args.crops_per_map)
         .with_overhang(args.overhang.unwrap_or(args.crop / 2));
     let classes = all.classes();
@@ -292,7 +292,7 @@ fn run(args: Args) -> Result<(), (ExitCode, String)> {
     let model = match &args.run {
         None => None,
         Some(run) => {
-            let (model, config) = load(run, args.weights.as_deref(), &device).map_err(&failed)?;
+            let (model, config) = load(run, args.weights.as_deref(), &device).map_err(failed)?;
             if config.crop != args.crop {
                 eprintln!(
                     "Warning: {} trained at {} pixels and these crops are {}: the network is \
