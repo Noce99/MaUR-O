@@ -6,7 +6,7 @@
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 
-use maur_o::net::photo::data::{CLASSES_FILE, LABEL_FILE, LABEL_PREFIX, PHOTO_FILE};
+use maur_o::net::photo::data::{is_frame_folder, CLASSES_FILE, LABEL_FILE, LABEL_PREFIX};
 
 use super::pair;
 use crate::tui::form::{Field, Form, Tool, CHOICE_NOTE};
@@ -53,7 +53,7 @@ impl Look {
             .ok()?
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.join(PHOTO_FILE).is_file())
+            .filter(|p| is_frame_folder(p))
             .collect();
         folders.sort();
         let mut look = Look {
@@ -147,10 +147,11 @@ impl NetPhotoTrain {
         self.look = dir.as_deref().and_then(Look::of);
         let problem = match (&dir, &self.look) {
             (Some(_), None) => Some("There is no such folder.".to_string()),
-            (Some(_), Some(look)) if look.frames == 0 => Some(format!(
-                "No frames in it: a frame is a folder with a {PHOTO_FILE}, its classes and \
+            (Some(_), Some(look)) if look.frames == 0 => Some(
+                "No frames in it: a frame is a folder with its photos, its classes and \
                  metadata.json."
-            )),
+                    .to_string(),
+            ),
             _ => None,
         };
         self.form.set_problem(DATASET, problem);
@@ -317,7 +318,7 @@ mod tests {
         for frame in ["00001", "00002"] {
             let f = dir.path().join(frame);
             std::fs::create_dir(&f).unwrap();
-            std::fs::write(f.join(PHOTO_FILE), []).unwrap();
+            std::fs::write(f.join(maur_o::net::photo::data::PHOTO_FILE), []).unwrap();
             std::fs::write(f.join("classi-aa.png"), []).unwrap();
             std::fs::write(f.join("classi-bb.png"), []).unwrap();
         }

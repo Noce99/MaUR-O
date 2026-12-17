@@ -781,7 +781,7 @@ pub fn train(
     let train = PhotoDataset::new(split.train, config.seed)
         .with_crop(config.crop)
         .with_augment(config.augment());
-    let valid = PhotoDataset::new(split.valid, config.seed);
+    let valid = PhotoDataset::new(split.valid, config.seed).with_fixed_photo();
     let pass = train.pass();
     let gate = monitor.as_ref().map(Monitor::gate).unwrap_or_default();
     let batcher = PhotoBatcher::new(config.class_weights.clone());
@@ -977,11 +977,7 @@ mod tests {
                 _ => crate::net::photo::data::IGNORE,
             })
             .collect();
-        let item = PhotoItem {
-            image: vec![0.1; 3 * size * size],
-            labels,
-            size,
-        };
+        let item = PhotoItem::of_photo(vec![0.1; 3 * size * size], labels, size);
         let batch = PhotoBatcher::new(vec![1.0, 2.0, 0.5]).batch(vec![item], &device);
         let output = net.forward_step(batch);
         let loss: f32 = output.loss.into_scalar();

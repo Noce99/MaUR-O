@@ -5,16 +5,23 @@
 //! One folder per frame — a square of the ground — numbered (`00001/`,
 //! `00002/`, …), each holding:
 //!
-//! * `foto.jpg`, the photo of it;
+//! * its photos: the ones `metadata.json` lists in `photos[]` (`file` and
+//!   `source`, as `foto-<source>.jpg`), one to several, from different
+//!   sources and years; or, in the older datasets, the one `foto.jpg`
+//!   (whose source is then called `foto`);
 //! * the classes of its pixels, one byte each: `0` the background (none of
 //!   the classes is there), `1` to `254` the classes in the order
 //!   `classes.json` lists them, `255` a pixel to learn nothing from (off the
 //!   map). Named `classi.png`, or `classi-<id>.png` where the dataset keeps
 //!   the classes of several sets of classes side by side — `<id>` naming
 //!   which (see [`LabelChoice`]);
+//! * optionally, OpenStreetMap's own idea of the same classes, `osm-` and
+//!   the name of the classes' file (`osm-classi.png`): the same classes, `0`
+//!   where OpenStreetMap has nothing of any of them. A second input of the
+//!   network, never what it learns;
 //! * `metadata.json`, where the frame is: its centre in UTM
 //!   (`center.utm.easting`, `.northing`, `.epsg`) and its side in metres
-//!   (`side_m`), which is all that is read of it — see [`split_by_place`].
+//!   (`side_m`) — see [`split_by_place`] — and its photos.
 //!
 //! Beside the frames, `classes.json` says what each class is: its name and
 //! its colour. A dataset without one (a folder of frames which was never
@@ -35,6 +42,15 @@
 //! colour, and now and then out of focus. The photo is then normalized as
 //! ImageNet's were ([`normalize`]), which is what the encoder's weights
 //! expect.
+//!
+//! Which of a frame's photos an item is of: in training a new one every
+//! epoch, drawn as [`SourceWeights`] say (one pass over the *frames*, so a
+//! place with five photos weighs no more than one with one); in validation
+//! always the same one, so that one epoch's score compares with the next
+//! ([`PhotoDataset::with_fixed_photo`]). The OpenStreetMap classes, where
+//! the run reads them ([`PhotoDataset::with_osm`]), are cropped and
+//! mirrored with the photo, and what an item has of the two inputs is in
+//! its [`Inputs`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -50,8 +66,15 @@ use crate::net::data::Pass;
 use crate::net::photo::resnet::{IMAGENET_MEAN, IMAGENET_STD};
 use crate::random::Random;
 
-/// A frame's photo.
+/// A frame's photo, in the older datasets which have one.
 pub const PHOTO_FILE: &str = "foto.jpg";
+
+/// The source a frame's [`PHOTO_FILE`] is said to be of.
+pub const PHOTO_FILE_SOURCE: &str = "foto";
+
+/// What the name of the classes' file is prefixed with for OpenStreetMap's
+/// classes of a frame: `osm-classi.png`.
+pub const OSM_PREFIX: &str = "osm-";
 
 /// A frame's classes, where the dataset keeps one set of them.
 pub const LABEL_FILE: &str = "classi.png";
@@ -233,13 +256,25 @@ pub enum LabelChoice {
     Only,
 }
 
+/// One of a frame's photos.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FramePhoto {
+    /// The file.
+    pub path: PathBuf,
+    /// Where it comes from (`google`, `it-bologna-2026`, …): what
+    /// `--photo-sources` and `--source-weight` name.
+    pub source: String,
+}
+
 /// One frame of the dataset: its files, and where it is.
 #[derive(Clone, Debug)]
 pub struct Frame {
-    /// The photo.
-    pub photo: PathBuf,
+    /// Its photos, at least one.
+    pub photos: Vec<FramePhoto>,
     /// The classes of its pixels.
     pub labels: PathBuf,
+    /// OpenStreetMap's classes of its pixels, where the frame has them.
+    pub osm: Option<PathBuf>,
     /// The EPSG code of the UTM zone its centre is given in.
     pub epsg: i64,
     /// Its centre's easting, metres.
@@ -255,6 +290,22 @@ pub struct Frame {
 struct Metadata {
     center: Center,
     side_m: f64,
+    #[serde(default)]
+    photos: Vec<PhotoEntry>,
+}
+
+/// One of `metadata.json`'s `photos[]`.
+#[derive(Deserialize)]
+struct PhotoEntry {
+    file: String,
+    source: String,
+}
+
+/// Whether `folder` looks like a frame: it has a `metadata.json`, or at
+/// least the `foto.jpg` of the older datasets. Says nothing of whether the
+/// frame is whole.
+pub fn is_frame_folder(folder: &Path) -> bool {
+    folder.join(METADATA_FILE).is_file() || folder.join(PHOTO_FILE).is_file()
 }
 
 #[derive(Deserialize)]
@@ -297,7 +348,7 @@ pub fn load_frames(dataset: &Path, labels: &LabelChoice) -> Result<(Vec<Frame>, 
         .map_err(|e| format!("cannot read {}: {e}", dataset.display()))?
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.join(PHOTO_FILE).is_file() || path.join(METADATA_FILE).is_file())
+        .filter(|path| is_frame_folder(path))
         .collect();
     folders.sort();
     if folders.is_empty() {
@@ -341,12 +392,8 @@ pub fn load_frames(dataset: &Path, labels: &LabelChoice) -> Result<(Vec<Frame>, 
     let mut frames = Vec::with_capacity(folders.len());
     let mut skipped = 0;
     for folder in folders {
-        let (photo, labels, metadata) = (
-            folder.join(PHOTO_FILE),
-            folder.join(&file),
-            folder.join(METADATA_FILE),
-        );
-        if !(photo.is_file() && labels.is_file() && metadata.is_file()) {
+        let (labels, metadata) = (folder.join(&file), folder.join(METADATA_FILE));
+        if !(labels.is_file() && metadata.is_file()) {
             skipped += 1;
             continue;
         }
@@ -357,9 +404,30 @@ pub fn load_frames(dataset: &Path, labels: &LabelChoice) -> Result<(Vec<Frame>, 
             skipped += 1;
             continue;
         };
+        let photos: Vec<FramePhoto> = if read.photos.is_empty() {
+            vec![FramePhoto {
+                path: folder.join(PHOTO_FILE),
+                source: PHOTO_FILE_SOURCE.to_string(),
+            }]
+        } else {
+            read.photos
+                .iter()
+                .map(|photo| FramePhoto {
+                    path: folder.join(&photo.file),
+                    source: photo.source.clone(),
+                })
+                .collect()
+        };
+        // A photo listed but not there yet is the frame still being written.
+        if photos.iter().any(|photo| !photo.path.is_file()) {
+            skipped += 1;
+            continue;
+        }
+        let osm = Some(folder.join(format!("{OSM_PREFIX}{file}"))).filter(|osm| osm.is_file());
         frames.push(Frame {
-            photo,
+            photos,
             labels,
+            osm,
             epsg: read.center.utm.epsg,
             easting: read.center.utm.easting,
             northing: read.center.utm.northing,
@@ -368,11 +436,94 @@ pub fn load_frames(dataset: &Path, labels: &LabelChoice) -> Result<(Vec<Frame>, 
     }
     if frames.is_empty() {
         return Err(format!(
-            "{} holds no whole frame: each wants {PHOTO_FILE}, {file} and {METADATA_FILE}",
+            "{} holds no whole frame: each wants its photos (those {METADATA_FILE} lists, or \
+             a {PHOTO_FILE}), {file} and {METADATA_FILE}",
             dataset.display()
         ));
     }
     Ok((frames, skipped))
+}
+
+/// `frames` with only the photos of `sources` left (all of them where
+/// `sources` is empty), and how many frames were left out for having no
+/// photo of any of them.
+pub fn keep_sources(frames: Vec<Frame>, sources: &[String]) -> (Vec<Frame>, usize) {
+    if sources.is_empty() {
+        return (frames, 0);
+    }
+    let mut dropped = 0;
+    let kept = frames
+        .into_iter()
+        .filter_map(|mut frame| {
+            frame.photos.retain(|photo| sources.contains(&photo.source));
+            if frame.photos.is_empty() {
+                dropped += 1;
+                None
+            } else {
+                Some(frame)
+            }
+        })
+        .collect();
+    (kept, dropped)
+}
+
+/// How many photos of each source `frames` have.
+pub fn source_counts(frames: &[Frame]) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for photo in frames.iter().flat_map(|frame| &frame.photos) {
+        *counts.entry(photo.source.clone()).or_default() += 1;
+    }
+    counts
+}
+
+/// How often each photo source is drawn, against a frame's other photos:
+/// one for a source not named. A frame with a photo of `google` weighing
+/// `0.5` and two others weighing one draws `google` a fifth of the time.
+/// Never nought: a source not to be used at all is left out with
+/// [`keep_sources`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SourceWeights(pub BTreeMap<String, f64>);
+
+impl SourceWeights {
+    /// Reads `<source>=<weight>`, as `--source-weight` is given.
+    pub fn parse_one(text: &str) -> Result<(String, f64), String> {
+        let (source, weight) = text
+            .split_once('=')
+            .ok_or_else(|| format!("{text:?} is not <source>=<weight>"))?;
+        let weight: f64 = weight
+            .trim()
+            .parse()
+            .map_err(|_| format!("the weight of {text:?} is not a number"))?;
+        if !(weight.is_finite() && weight > 0.0) {
+            return Err(format!(
+                "the weight of {text:?} is not above nought (to leave a source out, give the \
+                 others with --photo-sources)"
+            ));
+        }
+        Ok((source.trim().to_string(), weight))
+    }
+
+    /// The weight of `source`.
+    pub fn of(&self, source: &str) -> f64 {
+        self.0.get(source).copied().unwrap_or(1.0)
+    }
+
+    /// One of `photos`, drawn as the weights say; the first where there is
+    /// only one.
+    pub fn pick(&self, photos: &[FramePhoto], random: &mut Random) -> usize {
+        if photos.len() <= 1 {
+            return 0;
+        }
+        let total: f64 = photos.iter().map(|photo| self.of(&photo.source)).sum();
+        let mut drawn = random.unit() * total;
+        for (i, photo) in photos.iter().enumerate() {
+            drawn -= self.of(&photo.source);
+            if drawn < 0.0 {
+                return i;
+            }
+        }
+        photos.len() - 1
+    }
 }
 
 /// What [`split_by_place`] made of a dataset.
@@ -631,19 +782,59 @@ impl Augment {
         }
     }
 
-    /// Does it to `rgb`, `[3, h, w]` on `[0, 1]`, and to `labels`, `[h, w]`,
-    /// where it mirrors.
-    fn apply(&self, random: &mut Random, rgb: &mut [f32], labels: &mut [u8], w: usize, h: usize) {
+    /// Does it to `rgb`, `[3, h, w]` on `[0, 1]`, and to `labels` and
+    /// `osm`, `[h, w]` each, where it mirrors: [`mirror`](Self::mirror)
+    /// then [`recolour`](Self::recolour), as an item has them.
+    #[cfg(test)]
+    fn apply(
+        &self,
+        random: &mut Random,
+        rgb: &mut [f32],
+        labels: &mut [u8],
+        osm: Option<&mut [u8]>,
+        w: usize,
+        h: usize,
+    ) {
+        self.mirror(random, Some(&mut *rgb), labels, osm, w, h);
+        self.recolour(random, rgb, w, h);
+    }
+
+    /// The mirror image, half the time where it [`flip`](Augment::flip)s:
+    /// of the photo where there is one, of its classes, and of
+    /// OpenStreetMap's where there are some.
+    fn mirror(
+        &self,
+        random: &mut Random,
+        rgb: Option<&mut [f32]>,
+        labels: &mut [u8],
+        osm: Option<&mut [u8]>,
+        w: usize,
+        h: usize,
+    ) {
+        if !(self.flip && random.chance(0.5)) {
+            return;
+        }
         let plane = w * h;
-        if self.flip && random.chance(0.5) {
+        for y in 0..h {
+            labels[y * w..(y + 1) * w].reverse();
+        }
+        if let Some(osm) = osm {
             for y in 0..h {
-                labels[y * w..(y + 1) * w].reverse();
+                osm[y * w..(y + 1) * w].reverse();
+            }
+        }
+        if let Some(rgb) = rgb {
+            for y in 0..h {
                 for c in 0..3 {
                     rgb[c * plane + y * w..c * plane + (y + 1) * w].reverse();
                 }
             }
         }
+    }
 
+    /// The photo's brightness, contrast, saturation and focus, changed.
+    fn recolour(&self, random: &mut Random, rgb: &mut [f32], w: usize, h: usize) {
+        let plane = w * h;
         let factor =
             |random: &mut Random, spread: f32| 1.0 + random.symmetric(f64::from(spread)) as f32;
         let (brightness, contrast, saturation) = (
@@ -716,16 +907,74 @@ fn gaussian_blur(channel: &mut [f32], w: usize, h: usize, sigma: f32) {
     pass(channel, h, w, w, 1);
 }
 
+/// Which of its two inputs a sample has: the photo, OpenStreetMap's
+/// classes, or both. Never neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Inputs {
+    /// The photo and OpenStreetMap.
+    Both,
+    /// The photo alone.
+    Photo,
+    /// OpenStreetMap alone.
+    Osm,
+}
+
+impl Inputs {
+    /// The three, in the order they are reported in.
+    pub const ALL: [Inputs; 3] = [Inputs::Both, Inputs::Photo, Inputs::Osm];
+
+    /// Whether the photo is there.
+    pub fn photo(self) -> bool {
+        self != Inputs::Osm
+    }
+
+    /// Whether OpenStreetMap is there.
+    pub fn osm(self) -> bool {
+        self != Inputs::Photo
+    }
+
+    /// What it is called in metrics and reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            Inputs::Both => "photo+osm",
+            Inputs::Photo => "photo",
+            Inputs::Osm => "osm",
+        }
+    }
+}
+
 /// One frame, or a square of one, as a training step takes it.
 #[derive(Clone, Debug)]
 pub struct PhotoItem {
-    /// The photo, `[3, size, size]`, normalized.
+    /// The photo, `[3, size, size]`, normalized; all noughts where
+    /// [`inputs`](PhotoItem::inputs) has none.
     pub image: Vec<f32>,
+    /// OpenStreetMap's class of each pixel, `[size, size]`; empty where
+    /// [`inputs`](PhotoItem::inputs) has none.
+    pub osm: Vec<u8>,
     /// The class of each pixel, `[size, size]`, [`IGNORE`] where there is
     /// none to learn.
     pub labels: Vec<u8>,
     /// Its side, pixels.
     pub size: usize,
+    /// Which inputs it has.
+    pub inputs: Inputs,
+    /// The source of its photo, empty where it has none.
+    pub source: String,
+}
+
+impl PhotoItem {
+    /// An item of a photo alone.
+    pub fn of_photo(image: Vec<f32>, labels: Vec<u8>, size: usize) -> PhotoItem {
+        PhotoItem {
+            image,
+            osm: Vec::new(),
+            labels,
+            size,
+            inputs: Inputs::Photo,
+            source: String::new(),
+        }
+    }
 }
 
 /// The frames of one half of a dataset, as items.
@@ -736,10 +985,17 @@ pub struct PhotoDataset {
     augment: Augment,
     seed: u64,
     pass: Pass,
+    /// Whether OpenStreetMap's classes are read, where a frame has them.
+    osm: bool,
+    /// How often each photo source is drawn.
+    sources: SourceWeights,
+    /// Whether a frame's photo is the same one every pass.
+    fixed_photo: bool,
 }
 
 impl PhotoDataset {
-    /// `frames`, whole and as they are.
+    /// `frames`, whole and as they are, a photo of each drawn anew every
+    /// pass, OpenStreetMap left unread.
     pub fn new(frames: Vec<Frame>, seed: u64) -> PhotoDataset {
         PhotoDataset {
             frames,
@@ -747,6 +1003,9 @@ impl PhotoDataset {
             augment: Augment::none(),
             seed,
             pass: Pass::default(),
+            osm: false,
+            sources: SourceWeights::default(),
+            fixed_photo: false,
         }
     }
 
@@ -763,6 +1022,27 @@ impl PhotoDataset {
         self
     }
 
+    /// OpenStreetMap's classes read beside the photo, where a frame has
+    /// them.
+    pub fn with_osm(mut self, osm: bool) -> PhotoDataset {
+        self.osm = osm;
+        self
+    }
+
+    /// How often each source's photos are drawn — see [`SourceWeights`].
+    pub fn with_source_weights(mut self, sources: SourceWeights) -> PhotoDataset {
+        self.sources = sources;
+        self
+    }
+
+    /// Each frame read with one photo of its own every time, the same
+    /// whatever the pass, drawn by the seed and the frame alone, every
+    /// source as likely as another: what a validation half wants.
+    pub fn with_fixed_photo(mut self) -> PhotoDataset {
+        self.fixed_photo = true;
+        self
+    }
+
     /// What moves the crops and the augmentation on from one epoch to the
     /// next: see [`Pass`].
     pub fn pass(&self) -> Pass {
@@ -774,57 +1054,141 @@ impl PhotoDataset {
         &self.frames
     }
 
-    /// The item at `index`, or an error naming what could not be read.
+    /// Which inputs the frame at `index` is read with when nothing else
+    /// says: both where OpenStreetMap is read and the frame has it, the
+    /// photo alone otherwise.
+    pub fn inputs_of(&self, index: usize) -> Inputs {
+        match self.frames.get(index) {
+            Some(frame) if self.osm && frame.osm.is_some() => Inputs::Both,
+            _ => Inputs::Photo,
+        }
+    }
+
+    /// Which of the photos of the frame at `index` the item of this pass is
+    /// of, out of `random` where it is drawn anew each pass.
+    fn photo_of(&self, index: usize, random: &mut Random) -> usize {
+        let photos = &self.frames[index].photos;
+        if self.fixed_photo {
+            let mut own =
+                Random::from_seed(self.seed ^ (index as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93));
+            SourceWeights::default().pick(photos, &mut own)
+        } else {
+            self.sources.pick(photos, random)
+        }
+    }
+
+    /// The item at `index`, with the inputs [`inputs_of`](Self::inputs_of)
+    /// says, or an error naming what could not be read.
     pub fn item(&self, index: usize) -> Result<PhotoItem, String> {
+        self.item_with(index, self.inputs_of(index))
+    }
+
+    /// The item at `index` with `inputs`, or an error naming what could not
+    /// be read (OpenStreetMap asked of a frame without it among them).
+    pub fn item_with(&self, index: usize, inputs: Inputs) -> Result<PhotoItem, String> {
         let frame = self
             .frames
             .get(index)
             .ok_or_else(|| format!("no frame {index}"))?;
-        let photo = image::open(&frame.photo)
-            .map_err(|e| format!("cannot read {}: {e}", frame.photo.display()))?
-            .to_rgb8();
-        let labels = read_labels(&frame.labels)?;
-        if photo.dimensions() != labels.dimensions() {
-            return Err(format!(
-                "{} is {:?} and its classes {:?}",
-                frame.photo.display(),
-                photo.dimensions(),
-                labels.dimensions()
-            ));
-        }
-        let (w, h) = (photo.width() as usize, photo.height() as usize);
         let mut random = Random::from_seed(
             self.seed
                 .wrapping_add(index as u64)
                 .wrapping_add((self.pass.get() as u64).wrapping_mul(0x0001_0000_0001)),
         );
+        let labels = read_labels(&frame.labels)?;
+        let dims = labels.dimensions();
+        let chosen = &frame.photos[self.photo_of(index, &mut random)];
+        let photo = if inputs.photo() {
+            let photo = image::open(&chosen.path)
+                .map_err(|e| format!("cannot read {}: {e}", chosen.path.display()))?
+                .to_rgb8();
+            if photo.dimensions() != dims {
+                return Err(format!(
+                    "{} is {:?} and its classes {:?}",
+                    chosen.path.display(),
+                    photo.dimensions(),
+                    dims
+                ));
+            }
+            Some(photo)
+        } else {
+            None
+        };
+        let osm = if inputs.osm() {
+            let path = frame.osm.as_ref().ok_or_else(|| {
+                format!(
+                    "{} has no OpenStreetMap classes beside it",
+                    frame.labels.display()
+                )
+            })?;
+            let osm = read_labels(path)?;
+            if osm.dimensions() != dims {
+                return Err(format!(
+                    "{} is {:?} and the classes {:?}",
+                    path.display(),
+                    osm.dimensions(),
+                    dims
+                ));
+            }
+            Some(osm)
+        } else {
+            None
+        };
+        let (w, h) = (dims.0 as usize, dims.1 as usize);
 
         // The square to keep: a random one of `crop`, or the whole frame.
         let side = self.crop.unwrap_or(w.min(h)).min(w).min(h);
         let (left, top) = (random.below(w - side + 1), random.below(h - side + 1));
         let plane = side * side;
-        let mut rgb = vec![0.0f32; 3 * plane];
-        let mut kept = vec![0u8; plane];
-        for y in 0..side {
-            for x in 0..side {
-                let pixel = photo.get_pixel((left + x) as u32, (top + y) as u32);
-                for c in 0..3 {
-                    rgb[c * plane + y * side + x] = f32::from(pixel[c]) / 255.0;
+        let cut = |grey: &GrayImage| -> Vec<u8> {
+            let mut kept = vec![0u8; plane];
+            for y in 0..side {
+                for x in 0..side {
+                    kept[y * side + x] = grey.get_pixel((left + x) as u32, (top + y) as u32)[0];
                 }
-                kept[y * side + x] = labels.get_pixel((left + x) as u32, (top + y) as u32)[0];
+            }
+            kept
+        };
+        let mut kept = cut(&labels);
+        let mut kept_osm = osm.as_ref().map(cut);
+        let mut rgb = vec![0.0f32; 3 * plane];
+        if let Some(photo) = &photo {
+            for y in 0..side {
+                for x in 0..side {
+                    let pixel = photo.get_pixel((left + x) as u32, (top + y) as u32);
+                    for c in 0..3 {
+                        rgb[c * plane + y * side + x] = f32::from(pixel[c]) / 255.0;
+                    }
+                }
             }
         }
-        self.augment
-            .apply(&mut random, &mut rgb, &mut kept, side, side);
-        for c in 0..3 {
-            for value in &mut rgb[c * plane..(c + 1) * plane] {
-                *value = (*value - IMAGENET_MEAN[c]) / IMAGENET_STD[c];
+        self.augment.mirror(
+            &mut random,
+            photo.is_some().then_some(&mut rgb[..]),
+            &mut kept,
+            kept_osm.as_deref_mut(),
+            side,
+            side,
+        );
+        if photo.is_some() {
+            self.augment.recolour(&mut random, &mut rgb, side, side);
+            for c in 0..3 {
+                for value in &mut rgb[c * plane..(c + 1) * plane] {
+                    *value = (*value - IMAGENET_MEAN[c]) / IMAGENET_STD[c];
+                }
             }
         }
         Ok(PhotoItem {
             image: rgb,
+            osm: kept_osm.unwrap_or_default(),
             labels: kept,
             size: side,
+            inputs,
+            source: if inputs.photo() {
+                chosen.source.clone()
+            } else {
+                String::new()
+            },
         })
     }
 }
@@ -850,8 +1214,14 @@ impl Dataset<PhotoItem> for PhotoDataset {
 /// A batch of items, as the tensors a step takes.
 #[derive(Clone, Debug)]
 pub struct PhotoBatch {
-    /// The photos, `[B, 3, size, size]`, normalized.
+    /// The photos, `[B, 3, size, size]`, normalized; noughts for a sample
+    /// without one.
     pub image: Tensor<4>,
+    /// OpenStreetMap's classes, one-hot, `[B, classes, size, size]`: all
+    /// noughts for a sample without them (unlike the background, which is
+    /// a one in channel nought), and for a pixel of no class the network
+    /// knows. `None` where no sample of the batch has them.
+    pub osm: Option<Tensor<4>>,
     /// The class of each pixel, `[B, size, size]`: a pixel to ignore is
     /// given class nought here, and a weight of nought.
     pub class: Tensor<3, Int>,
@@ -861,6 +1231,26 @@ pub struct PhotoBatch {
     /// One where a pixel is to be learnt from, nought where it is to be
     /// ignored, `[B, size, size]`.
     pub valid: Tensor<3>,
+    /// Which inputs each sample has.
+    pub inputs: Vec<Inputs>,
+    /// The source of each sample's photo, empty where it has none.
+    pub sources: Vec<String>,
+}
+
+impl PhotoBatch {
+    /// The samples which have a photo, by their place in the batch.
+    pub fn with_photo(&self) -> Vec<usize> {
+        (0..self.inputs.len())
+            .filter(|&i| self.inputs[i].photo())
+            .collect()
+    }
+
+    /// The samples which have OpenStreetMap, by their place in the batch.
+    pub fn with_osm(&self) -> Vec<usize> {
+        (0..self.inputs.len())
+            .filter(|&i| self.inputs[i].osm())
+            .collect()
+    }
 }
 
 /// Stacks [`PhotoItem`]s into a [`PhotoBatch`], weighting each pixel by its
@@ -871,7 +1261,9 @@ pub struct PhotoBatcher {
 }
 
 impl PhotoBatcher {
-    /// A batcher weighting class `i` by `weights[i]`.
+    /// A batcher weighting class `i` by `weights[i]`; there are as many
+    /// classes as weights, which is also how many channels OpenStreetMap's
+    /// one-hot has.
     pub fn new(weights: Vec<f32>) -> PhotoBatcher {
         PhotoBatcher {
             weights: Arc::new(weights),
@@ -884,15 +1276,37 @@ impl Batcher<PhotoItem, PhotoBatch> for PhotoBatcher {
         let size = items.first().map_or(0, |item| item.size);
         let batch = items.len();
         let plane = size * size;
+        let classes = self.weights.len();
+        let any_osm = items.iter().any(|item| item.inputs.osm());
         let mut image = Vec::with_capacity(batch * 3 * plane);
+        let mut osm = if any_osm {
+            vec![0.0f32; batch * classes * plane]
+        } else {
+            Vec::new()
+        };
         let mut class = Vec::with_capacity(batch * plane);
         let mut weight = Vec::with_capacity(batch * plane);
         let mut valid = Vec::with_capacity(batch * plane);
-        for item in items {
+        let mut inputs = Vec::with_capacity(batch);
+        let mut sources = Vec::with_capacity(batch);
+        for (b, item) in items.into_iter().enumerate() {
             assert_eq!(item.size, size, "the items of a batch are all one size");
             image.extend_from_slice(&item.image);
+            if item.inputs.osm() {
+                assert_eq!(
+                    item.osm.len(),
+                    plane,
+                    "an item with OpenStreetMap has its classes"
+                );
+                let own = &mut osm[b * classes * plane..(b + 1) * classes * plane];
+                for (i, &value) in item.osm.iter().enumerate() {
+                    if usize::from(value) < classes {
+                        own[usize::from(value) * plane + i] = 1.0;
+                    }
+                }
+            }
             for &label in &item.labels {
-                let known = label != IGNORE && usize::from(label) < self.weights.len();
+                let known = label != IGNORE && usize::from(label) < classes;
                 class.push(if known { i32::from(label) } else { 0 });
                 weight.push(if known {
                     self.weights[usize::from(label)]
@@ -901,12 +1315,19 @@ impl Batcher<PhotoItem, PhotoBatch> for PhotoBatcher {
                 });
                 valid.push(if known { 1.0f32 } else { 0.0 });
             }
+            inputs.push(item.inputs);
+            sources.push(item.source);
         }
         PhotoBatch {
             image: Tensor::from_data(TensorData::new(image, [batch, 3, size, size]), device),
+            osm: any_osm.then(|| {
+                Tensor::from_data(TensorData::new(osm, [batch, classes, size, size]), device)
+            }),
             class: Tensor::from_data(TensorData::new(class, [batch, size, size]), device),
             weight: Tensor::from_data(TensorData::new(weight, [batch, size, size]), device),
             valid: Tensor::from_data(TensorData::new(valid, [batch, size, size]), device),
+            inputs,
+            sources,
         }
     }
 }
@@ -917,8 +1338,12 @@ mod tests {
 
     fn frame(e: f64, n: f64) -> Frame {
         Frame {
-            photo: PathBuf::new(),
+            photos: vec![FramePhoto {
+                path: PathBuf::new(),
+                source: PHOTO_FILE_SOURCE.to_string(),
+            }],
             labels: PathBuf::new(),
+            osm: None,
             epsg: 32632,
             easting: e,
             northing: n,
@@ -995,7 +1420,14 @@ mod tests {
         let seed = (0..)
             .find(|&s| Random::from_seed(s).chance(0.5))
             .expect("a seed which flips");
-        flip.apply(&mut Random::from_seed(seed), &mut rgb, &mut labels, w, h);
+        flip.apply(
+            &mut Random::from_seed(seed),
+            &mut rgb,
+            &mut labels,
+            None,
+            w,
+            h,
+        );
         assert_eq!(labels, [3, 2, 1, 0, 7, 6, 5, 4]);
         assert!((rgb[0] - 3.0 / 24.0).abs() < 1e-6);
 
@@ -1006,7 +1438,14 @@ mod tests {
             blur_chance: 1.0,
             ..Augment::default()
         }
-        .apply(&mut Random::from_seed(1), &mut rgb2, &mut labels2, w, h);
+        .apply(
+            &mut Random::from_seed(1),
+            &mut rgb2,
+            &mut labels2,
+            None,
+            w,
+            h,
+        );
         assert_eq!(labels2, labels);
         assert!(rgb2.iter().all(|v| (0.0..=1.0).contains(v)));
     }
@@ -1027,11 +1466,7 @@ mod tests {
     #[test]
     fn a_pixel_to_ignore_weighs_nothing() {
         let batcher = PhotoBatcher::new(vec![0.5, 2.0]);
-        let item = PhotoItem {
-            image: vec![0.0; 3 * 4],
-            labels: vec![0, 1, IGNORE, 7],
-            size: 2,
-        };
+        let item = PhotoItem::of_photo(vec![0.0; 3 * 4], vec![0, 1, IGNORE, 7], 2);
         let batch = batcher.batch(vec![item], &Device::flex());
         let weight: Vec<f32> = batch.weight.into_data().try_to_vec::<f32>().unwrap();
         assert_eq!(weight, [0.5, 2.0, 0.0, 0.0]);
@@ -1064,5 +1499,215 @@ mod tests {
         let again = dir.path().join("again.json");
         classes.write(&again).unwrap();
         assert_eq!(PhotoClasses::read(&again).unwrap(), classes);
+    }
+
+    /// Writes a frame folder of `side`×`side` pixels: the classes and
+    /// OpenStreetMap's (where `osm`) a pattern of the pixel's place, each
+    /// photo black with the same pattern in red, listed in `metadata.json`
+    /// as `photos` say (`photos[]` left empty, as the older datasets have
+    /// it, where there are none).
+    fn write_frame(folder: &Path, side: u32, photos: &[(&str, &str)], osm: bool) {
+        std::fs::create_dir_all(folder).unwrap();
+        let pattern = |x: u32, y: u32| ((x + y * side) % 7) as u8;
+        GrayImage::from_fn(side, side, |x, y| image::Luma([pattern(x, y)]))
+            .save(folder.join(LABEL_FILE))
+            .unwrap();
+        if osm {
+            GrayImage::from_fn(side, side, |x, y| image::Luma([pattern(x, y)]))
+                .save(folder.join(format!("{OSM_PREFIX}{LABEL_FILE}")))
+                .unwrap();
+        }
+        let entries: Vec<String> = photos
+            .iter()
+            .map(|(file, source)| {
+                RgbImage::from_fn(side, side, |x, y| image::Rgb([pattern(x, y) * 30, 0, 0]))
+                    .save(folder.join(file))
+                    .unwrap();
+                format!(r#"{{"file": "{file}", "source": "{source}"}}"#)
+            })
+            .collect();
+        std::fs::write(
+            folder.join(METADATA_FILE),
+            format!(
+                r#"{{"center": {{"utm": {{"easting": 1000.0, "northing": 2000.0, "epsg": 32632}}}},
+                    "side_m": 4.0, "photos": [{}]}}"#,
+                entries.join(", ")
+            ),
+        )
+        .unwrap();
+    }
+
+    /// A frame of the new datasets (photos listed, OpenStreetMap beside
+    /// them) and one of the older ones (`foto.jpg`, nothing else) are both
+    /// read, and one whose listed photo is missing is passed over.
+    #[test]
+    fn frames_old_and_new_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        write_frame(
+            &dir.path().join("00001"),
+            8,
+            &[("foto-a.png", "a"), ("foto-b.png", "b")],
+            true,
+        );
+        write_frame(&dir.path().join("00002"), 8, &[], false);
+        RgbImage::new(8, 8)
+            .save_with_format(
+                dir.path().join("00002").join(PHOTO_FILE),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        write_frame(&dir.path().join("00003"), 8, &[("foto-a.png", "a")], true);
+        std::fs::remove_file(dir.path().join("00003").join("foto-a.png")).unwrap();
+
+        let (frames, skipped) = load_frames(dir.path(), &LabelChoice::Only).unwrap();
+        assert_eq!((frames.len(), skipped), (2, 1));
+        let sources = |f: &Frame| {
+            f.photos
+                .iter()
+                .map(|p| p.source.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sources(&frames[0]), ["a", "b"]);
+        assert!(frames[0].osm.is_some());
+        assert_eq!(sources(&frames[1]), [PHOTO_FILE_SOURCE]);
+        assert!(frames[1].osm.is_none());
+        assert_eq!(
+            source_counts(&frames),
+            BTreeMap::from([
+                ("a".to_string(), 1),
+                ("b".to_string(), 1),
+                (PHOTO_FILE_SOURCE.to_string(), 1)
+            ])
+        );
+
+        let (kept, dropped) = keep_sources(frames.clone(), &["b".to_string()]);
+        assert_eq!((kept.len(), dropped), (1, 1));
+        assert_eq!(sources(&kept[0]), ["b"]);
+
+        // Read with OpenStreetMap, the new frame has both inputs and the old
+        // one the photo alone.
+        let data = PhotoDataset::new(frames, 1).with_osm(true);
+        assert_eq!(data.inputs_of(0), Inputs::Both);
+        assert_eq!(data.inputs_of(1), Inputs::Photo);
+        let item = data.item(0).unwrap();
+        assert_eq!(item.osm.len(), 64);
+        assert!(["a", "b"].contains(&item.source.as_str()));
+        assert!(data.item_with(1, Inputs::Osm).is_err());
+        let alone = data.item_with(0, Inputs::Osm).unwrap();
+        assert!(alone.image.iter().all(|&v| v == 0.0) && alone.source.is_empty());
+    }
+
+    /// In training each pass draws a frame's photo anew, and every one of
+    /// them comes up; with a fixed photo it is the same one every pass.
+    #[test]
+    fn the_training_photo_changes_and_the_validation_photo_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        write_frame(
+            &dir.path().join("00001"),
+            4,
+            &[
+                ("foto-a.png", "a"),
+                ("foto-b.png", "b"),
+                ("foto-c.png", "c"),
+            ],
+            false,
+        );
+        let (frames, _) = load_frames(dir.path(), &LabelChoice::Only).unwrap();
+        let drawn = PhotoDataset::new(frames.clone(), 5);
+        let fixed = PhotoDataset::new(frames, 5).with_fixed_photo();
+        let mut seen = BTreeSet::new();
+        let first = fixed.item(0).unwrap().source;
+        for pass in 0..40 {
+            drawn.pass().set(pass);
+            fixed.pass().set(pass);
+            seen.insert(drawn.item(0).unwrap().source);
+            assert_eq!(fixed.item(0).unwrap().source, first);
+        }
+        assert_eq!(seen.len(), 3, "{seen:?}");
+    }
+
+    #[test]
+    fn source_weights_are_parsed_and_drawn_by() {
+        assert_eq!(
+            SourceWeights::parse_one("google=0.5").unwrap(),
+            ("google".to_string(), 0.5)
+        );
+        for wrong in ["google", "google=x", "google=0", "google=-1"] {
+            assert!(SourceWeights::parse_one(wrong).is_err(), "{wrong}");
+        }
+        let photos: Vec<FramePhoto> = ["google", "a", "b"]
+            .iter()
+            .map(|s| FramePhoto {
+                path: PathBuf::new(),
+                source: s.to_string(),
+            })
+            .collect();
+        let weights = SourceWeights(BTreeMap::from([("google".to_string(), 0.5)]));
+        let mut random = Random::from_seed(9);
+        let google = (0..10_000)
+            .filter(|_| weights.pick(&photos, &mut random) == 0)
+            .count();
+        // A fifth of the draws: 0.5 against 0.5 + 1 + 1.
+        assert!((1700..2300).contains(&google), "{google}");
+    }
+
+    /// The crop and the mirror move the photo, OpenStreetMap and the
+    /// classes together.
+    #[test]
+    fn crop_and_mirror_move_every_layer_together() {
+        let dir = tempfile::tempdir().unwrap();
+        write_frame(&dir.path().join("00001"), 16, &[("foto-a.png", "a")], true);
+        let (frames, _) = load_frames(dir.path(), &LabelChoice::Only).unwrap();
+        let data = PhotoDataset::new(frames, 3)
+            .with_osm(true)
+            .with_crop(Some(8))
+            .with_augment(Augment {
+                flip: true,
+                ..Augment::none()
+            });
+        let mut mirrored = 0;
+        for pass in 0..20 {
+            data.pass().set(pass);
+            let item = data.item(0).unwrap();
+            assert_eq!(item.size, 8);
+            assert_eq!(item.osm, item.labels);
+            for (i, &label) in item.labels.iter().enumerate() {
+                let red = item.image[i] * IMAGENET_STD[0] + IMAGENET_MEAN[0];
+                assert!((red - f32::from(label) * 30.0 / 255.0).abs() < 1e-3);
+            }
+            // The pattern grows left to right unless mirrored.
+            let (a, b) = (item.labels[0], item.labels[1]);
+            if (a + 1) % 7 != b {
+                mirrored += 1;
+            }
+        }
+        assert!(mirrored > 0 && mirrored < 20, "{mirrored}");
+    }
+
+    /// OpenStreetMap is a one-hot of as many channels as classes, all
+    /// noughts for a sample without it and for a class the network does
+    /// not know; and there is no tensor at all for a batch without it.
+    #[test]
+    fn osm_is_one_hot_and_noughts_where_off() {
+        let batcher = PhotoBatcher::new(vec![1.0; 3]);
+        let with = PhotoItem {
+            osm: vec![0, 2, 9, 1],
+            inputs: Inputs::Both,
+            ..PhotoItem::of_photo(vec![0.0; 12], vec![0; 4], 2)
+        };
+        let without = PhotoItem::of_photo(vec![0.0; 12], vec![0; 4], 2);
+        let batch = batcher.batch(vec![with, without.clone()], &Device::flex());
+        assert_eq!(batch.with_photo(), [0, 1]);
+        assert_eq!(batch.with_osm(), [0]);
+        let osm: Vec<f32> = batch.osm.unwrap().into_data().try_to_vec::<f32>().unwrap();
+        assert_eq!(
+            osm,
+            [
+                1.0, 0.0, 0.0, 0.0, /* class 1 */ 0.0, 0.0, 0.0, 1.0, /* class 2 */ 0.0,
+                1.0, 0.0, 0.0, /* the other sample */ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                0.0, 0.0, 0.0, 0.0
+            ]
+        );
+        assert!(batcher.batch(vec![without], &Device::flex()).osm.is_none());
     }
 }
