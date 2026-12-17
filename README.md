@@ -590,7 +590,8 @@ not be entered 0.14 mm wide where 520 asks for at least 0.1 mm; 532.6.90, a
 narrow stairway closed at its start; 113.1.90 and 210.1.90, a single dot of
 broken and of stony ground placed by the mapper, where ISSprOM has only the
 areas of randomly placed dots, as ISOM 2017-2 allows for its stony ground:
-"also point symbol (single dots) can be used"). Their codes end in 90 or more, their
+"also point symbol (single dots) can be used"; 505.1.90, the dashed black edge
+of an unpaved area wider than a path, as 505's edges, alone). Their codes end in 90 or more, their
 names say `NOT STANDARD`, and a map's symbol becomes one of them only where a
 symbol map says so (`mot_symbols::accepted`); they are kept as few as can be.
 Anything that shows the symbols has to show them apart from the standard's.

@@ -1813,7 +1813,7 @@ mod tests {
             .collect();
         assert_eq!(
             accepted,
-            ["520.1.90", "532.6.90", "513.1.90", "113.1.90", "210.1.90"]
+            ["520.1.90", "532.6.90", "513.1.90", "113.1.90", "210.1.90", "505.1.90"]
         );
         // Its own code and its own name are not enough.
         let line_of = |code: &str| {
@@ -1850,6 +1850,15 @@ mod tests {
         assert_eq!(
             code_of(&mapped, &line("520.1", "Bordo privato", 0.14), &map),
             Some(("520.1.90".to_string(), Match::Table))
+        );
+        // The club's edge of an unpaved area (Ori to-do #74): 505's edge alone, not
+        // the step of a paved area at a lower level.
+        let edge = SymbolTable::issprom()
+            .with_symbol_map(&SymbolMap::parse("[ISSprOM 2019-2]\n505.2 505.1.90\n").unwrap())
+            .unwrap();
+        assert_eq!(
+            code_of(&edge, &line("505.2", "bordo sterrati", 0.1), &map),
+            Some(("505.1.90".to_string(), Match::Table))
         );
     }
 

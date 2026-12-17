@@ -745,6 +745,20 @@ for s in accepted:
 # after the work symbols and the single dots (id 185, none renumbered).
 o.insert_after(last, UNPAVED_HEAVY)
 
+# 505.1.90: the dashed black edge of an unpaved area wider than a path, alone, as the
+# club's maps draw it ("bordo sterrati", Ori to-do #74): 505's edge, 0.12 mm, dashes
+# 2.0 mm and gaps 0.25 mm, in plain black so that the brown it bounds never covers it.
+# It was made the step of a paved area at a lower level (501.2), dashed 0.7/0.2. The
+# set has it after 505.11 (id 186, none renumbered).
+o.insert_after('505.11', symbol(2, '505.1.90',
+    'Unpaved area, bounding line' + ACCEPTED_NAME,
+    line_symbol(BLACK, 120, dashed='true', dash_length=2000, break_length=250),
+    ACCEPTED_DESC + 'Symbol 505 draws an unpaved footpath or track with dashed black edges, '
+    'in the brown of the symbol Paved area (501); an unpaved area wider than a path is that '
+    'brown bounded by the same edge, which this is alone: 0.12 mm wide, dashes 2.0 mm long '
+    'with gaps of 0.25 mm, as 505\'s, as the club\'s maps draw it ("bordo sterrati"). Not '
+    'the step or edge of a paved area at a lower level (501.2), whose dashes are short.'))
+
 # The set names itself as the standard it is.
 o.t = re.sub(r'(<symbols count="\d+") id="ISSprOM 2019"', r'\1 id="ISSprOM 2019-2"', o.t)
 assert 'id="ISSprOM 2019-2"' in o.t
