@@ -292,9 +292,15 @@ answers with the `limit` photos nearest the centre, no paging, and gives up
 on a filtered search, so an area is cut into boxes (`query_boxes`), a full
 answer (`is_full`) is asked for again in quarters, and filters, thinning
 along a sequence (`thin`) and `spread` are applied here. `Image` prefers
-Mapillary's `computed_*` position and heading and says which it took. The
-binary does the HTTP (`ureq`, native-only), with the token in the
-`Authorization: OAuth` header and never on the command line:
+Mapillary's `computed_*` position and heading and says which it took.
+`mapillary_download.rs` does the HTTP (`ureq`, so native builds only,
+`#[cfg(not(target_arch = "wasm32"))]` like `mot_archive`), for the binary
+and for any other program (CluMaIn's datasets): `Client::search` an area,
+`Client::download` photos into a folder each (`fetch` one), waits where
+Mapillary asks to slow down, and tells a `Listener` what it does and asks
+it whether to stop (before every request and during every wait). The
+token, a `Client`'s, goes in the `Authorization: OAuth` header and never
+on the command line: the binary finds it:
 `src/bin/mauro/secrets.rs` reads `$MAPILLARY_ACCESS_TOKEN`, then
 `config/secrets.toml` (git-ignored, `$MAURO_SECRETS`, written 0600), which
 the TUI screen's `Kind::Secret` field saves with Ctrl+D. Its integration

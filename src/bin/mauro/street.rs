@@ -79,45 +79,25 @@
 //! downloaded are downloaded by running it again), 7 no access token, or
 //! Mapillary refused it.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
 
 use maur_o::mapillary::{
-    api_error, attribution, feature_collection, index_feature, is_full, metadata, parse_date,
-    parse_search, quarter, query_boxes, search_url, spread, thin, too_small_to_quarter, view_file,
-    ApiError, Filter, Image, ImageSize, Panoramas, Picture, Rectification, METADATA_FILE,
-    ORIGINAL_FILE, PICTURE_FILE, SEARCH_LIMIT,
+    attribution, feature_collection, index_feature, parse_date, spread, thin, Filter, Image,
+    ImageSize, Panoramas, METADATA_FILE, SEARCH_LIMIT,
 };
+use maur_o::mapillary_download::{self, write_atomically, Client, Error, Event, Rectify};
 use maur_o::orthophoto::{footprint, geographic_anchor, WGS84};
 use maur_o::osm::BBox;
 use maur_o::osm_download::{parse_center, parse_size};
 use maur_o::progress::Progress;
-use maur_o::rectify::{fit_view, panorama_views, render, Camera, Model};
 use maur_o::stats::coordinate_bounds;
 use maur_o::xml_reader::read_xml_map_str;
 
 use crate::secrets::{self, Source};
-
-/// How many photos are downloaded at once.
-const WORKERS: usize = 4;
-
-/// How many times a request is made before giving up.
-const ATTEMPTS: usize = 5;
-
-/// How long to wait before asking again after a failure.
-const RETRY_DELAY: Duration = Duration::from_secs(2);
-
-/// How long to wait first when Mapillary asks to slow down; doubled each time.
-const RATE_DELAY: Duration = Duration::from_secs(15);
-
-/// The largest answer read: far more than a search's or an original photo.
-const MAX_RESPONSE: u64 = 128 << 20;
 
 /// The picture to download, as the option says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -261,15 +241,6 @@ pub struct Args {
     keep_original: bool,
 }
 
-/// How the photos are rectified.
-#[derive(Clone, Copy, Debug)]
-struct Rectify {
-    views: usize,
-    fov: f64,
-    pitch: f64,
-    keep_original: bool,
-}
-
 /// A failure: the exit code and what to say.
 type Failure = (ExitCode, String);
 
@@ -405,35 +376,17 @@ fn run(args: Args) -> Result<(), Failure> {
             ),
         )
     })?;
-    let api = Api {
-        agent: ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(300)))
-            .http_status_as_error(false)
-            .user_agent(concat!("maur-o/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into(),
-        token,
-        source,
-    };
+    let client = Client::new(token);
+    let stopped = |e: Error| failure(e, &source);
 
     // Every photo of the area.
-    let boxes = query_boxes(&area);
-    eprintln!(
-        "Looking for Mapillary photos in {:.2} km² ({} box{})",
-        area.area_km2(),
-        boxes.len(),
-        if boxes.len() == 1 { "" } else { "es" }
-    );
-    let mut found: BTreeMap<String, Image> = BTreeMap::new();
-    let mut progress = Progress::new("Searching", boxes.len());
-    for b in &boxes {
-        api.search(b, size, &mut found)?;
-        progress.tick();
-    }
-    progress.finish();
+    eprintln!("Looking for Mapillary photos in {:.2} km²", area.area_km2());
+    let bars = Bars::default();
+    let found = client.search(&area, size, &bars).map_err(stopped)?;
+    bars.finish();
 
     let total = found.len();
-    let kept: Vec<Image> = found.into_values().filter(|i| filter.keeps(i)).collect();
+    let kept: Vec<Image> = found.into_iter().filter(|i| filter.keeps(i)).collect();
     let filtered = kept.len();
     let kept = thin(kept, args.min_spacing);
     let thinned = kept.len();
@@ -463,12 +416,12 @@ fn run(args: Args) -> Result<(), Failure> {
 
     std::fs::create_dir_all(&out)
         .map_err(|e| fail(4, format!("cannot make {}: {e}", out.display())))?;
+    let write = |name: &str, text: String| {
+        write_atomically(&out.join(name), text.as_bytes()).map_err(|e| fail(4, e))
+    };
     if args.list {
         let features = kept.iter().map(|i| index_feature(i, None)).collect();
-        write_atomically(
-            &out.join("index.geojson"),
-            feature_collection(features).as_bytes(),
-        )?;
+        write("index.geojson", feature_collection(features))?;
         println!(
             "{} photos listed in {}",
             kept.len(),
@@ -483,7 +436,10 @@ fn run(args: Args) -> Result<(), Failure> {
         pitch: args.pitch,
         keep_original: args.keep_original,
     };
-    let report = download(&api.agent, &kept, &out, rectify)?;
+    let report = client
+        .download(&kept, &out, rectify, &bars)
+        .map_err(stopped)?;
+    bars.finish();
     // The index and the credits are of every photo downloaded, by this run
     // or by an earlier one.
     let done: Vec<&Image> = kept
@@ -494,15 +450,9 @@ fn run(args: Args) -> Result<(), Failure> {
         .iter()
         .map(|i| index_feature(i, Some(i.id.as_str())))
         .collect();
-    write_atomically(
-        &out.join("index.geojson"),
-        feature_collection(features).as_bytes(),
-    )?;
+    write("index.geojson", feature_collection(features))?;
     let credited: Vec<Image> = done.iter().map(|&i| i.clone()).collect();
-    write_atomically(
-        &out.join("ATTRIBUTION.txt"),
-        attribution(&credited).as_bytes(),
-    )?;
+    write("ATTRIBUTION.txt", attribution(&credited))?;
 
     let mut also = String::new();
     if report.upgraded > 0 {
@@ -543,406 +493,69 @@ fn run(args: Args) -> Result<(), Failure> {
     }
 }
 
-/// Mapillary's API, and the token to ask it with.
-struct Api {
-    agent: ureq::Agent,
-    token: String,
-    source: Source,
-}
-
-impl Api {
-    /// Adds every photo in `b` to `found`, asking again in quarters where
-    /// the answer is full, or an error a smaller box may not get.
-    fn search(
-        &self,
-        b: &BBox,
-        size: ImageSize,
-        found: &mut BTreeMap<String, Image>,
-    ) -> Result<(), Failure> {
-        let url = search_url(b, SEARCH_LIMIT, size);
-        let images = match self.get(&url)? {
-            Ok(body) => parse_search(&body, size).map_err(|e| fail(6, format!("{url}: {e}")))?,
-            Err(error) if !too_small_to_quarter(b) => {
-                eprintln!("\nMapillary: {error}; asking again in smaller boxes");
-                for q in quarter(b) {
-                    self.search(&q, size, found)?;
-                }
-                return Ok(());
-            }
-            Err(error) => return Err(fail(6, format!("Mapillary answered: {error}"))),
-        };
-        let count = images.len();
-        for image in images {
-            found.insert(image.id.clone(), image);
-        }
-        if is_full(count, SEARCH_LIMIT) {
-            if too_small_to_quarter(b) {
-                eprintln!(
-                    "\nWarning: more than {SEARCH_LIMIT} photos within a few meters around \
-                     {:.6},{:.6}: only {SEARCH_LIMIT} of them are taken",
-                    b.center().1,
-                    b.center().0
-                );
-            } else {
-                for q in quarter(b) {
-                    self.search(&q, size, found)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// GETs `url` with the token: its body, or the error Mapillary answered
-    /// with. Waits and asks again where it asks to slow down, or where the
-    /// request or the server fails; a refused token is exit code 7.
-    fn get(&self, url: &str) -> Result<Result<String, ApiError>, Failure> {
-        let mut rate_delay = RATE_DELAY;
-        let mut last = fail(6, format!("{url}: no answer"));
-        for _ in 0..ATTEMPTS {
-            let response = self
-                .agent
-                .get(url)
-                .header("Authorization", &format!("OAuth {}", self.token))
-                .call();
-            let mut response = match response {
-                Ok(response) => response,
-                Err(e) => {
-                    last = fail(6, format!("cannot reach Mapillary: {e}"));
-                    std::thread::sleep(RETRY_DELAY);
-                    continue;
-                }
+/// The exit code and the words for what stopped the search or the
+/// download; a refused token says where it came from.
+fn failure(error: Error, source: &Source) -> Failure {
+    match error {
+        Error::Write(why) => fail(4, why),
+        Error::Refused(said) => {
+            let from = match source {
+                Source::Environment => format!("${}", secrets::MAPILLARY_ENV),
+                Source::File(path) => path.display().to_string(),
             };
-            let status = response.status().as_u16();
-            let body = match response
-                .body_mut()
-                .with_config()
-                .limit(MAX_RESPONSE)
-                .read_to_string()
-            {
-                Ok(body) => body,
-                Err(e) => {
-                    last = fail(6, format!("{url}: {e}"));
-                    std::thread::sleep(RETRY_DELAY);
-                    continue;
-                }
-            };
-            let error = api_error(&body);
-            if status == 429 || error.as_ref().is_some_and(ApiError::is_rate_limit) {
-                eprintln!(
-                    "\nMapillary asks to slow down: waiting {} s",
-                    rate_delay.as_secs()
-                );
-                std::thread::sleep(rate_delay);
-                rate_delay *= 2;
-                last = fail(6, "Mapillary kept asking to slow down: try again later");
-                continue;
-            }
-            if status == 401 || status == 403 || error.as_ref().is_some_and(ApiError::is_token) {
-                let from = match &self.source {
-                    Source::Environment => format!("${}", secrets::MAPILLARY_ENV),
-                    Source::File(path) => path.display().to_string(),
-                };
-                let said = error.map_or(format!("HTTP {status}"), |e| e.to_string());
-                return Err(fail(
-                    7,
-                    format!("Mapillary refused the access token (from {from}): {said}"),
-                ));
-            }
-            if status >= 500 {
-                last = fail(6, format!("Mapillary answered HTTP {status}"));
-                std::thread::sleep(RETRY_DELAY);
-                continue;
-            }
-            if let Some(error) = error {
-                return Ok(Err(error));
-            }
-            if !(200..300).contains(&status) {
-                return Err(fail(6, format!("Mapillary answered HTTP {status}")));
-            }
-            return Ok(Ok(body));
+            fail(
+                7,
+                format!("Mapillary refused the access token (from {from}): {said}"),
+            )
         }
-        Err(last)
+        // Nothing here cancels: it is a failure like any other.
+        error @ (Error::Unreachable(_) | Error::Cancelled) => fail(6, error),
     }
 }
 
-/// What a download did.
+/// The progress bars of the search and of the download, and the notes on
+/// the way, on the standard error.
 #[derive(Default)]
-struct Report {
-    downloaded: usize,
-    upgraded: usize,
-    already: usize,
-    no_picture: usize,
-    not_rectified: Vec<(String, String)>,
-    failed: Vec<(String, String)>,
-}
+struct Bars(Mutex<Option<Progress>>);
 
-/// Downloads every photo of `images` not already in `out` into its folder,
-/// [`WORKERS`] at once. A photo that cannot be downloaded is reported and
-/// the rest go on; one that cannot be written stops it all (exit code 4).
-fn download(
-    agent: &ureq::Agent,
-    images: &[Image],
-    out: &Path,
-    rectify: Rectify,
-) -> Result<Report, Failure> {
-    let next = AtomicUsize::new(0);
-    let report = Mutex::new(Report::default());
-    let fatal: Mutex<Option<Failure>> = Mutex::new(None);
-    let progress = Mutex::new(Progress::new("Downloading", images.len()));
-    std::thread::scope(|scope| {
-        for _ in 0..WORKERS {
-            scope.spawn(|| loop {
-                if fatal.lock().expect("no worker panics").is_some() {
-                    return;
-                }
-                let at = next.fetch_add(1, Ordering::Relaxed);
-                let Some(image) = images.get(at) else { return };
-                let result = download_one(agent, image, out, rectify);
-                {
-                    let mut report = report.lock().expect("no worker panics");
-                    match result {
-                        Ok(Outcome::Downloaded(rectification)) => {
-                            report.downloaded += 1;
-                            if let Rectification::Not(why) = rectification {
-                                report.not_rectified.push((image.id.clone(), why));
-                            }
-                        }
-                        Ok(Outcome::Upgraded(rectification)) => {
-                            report.upgraded += 1;
-                            if let Rectification::Not(why) = rectification {
-                                report.not_rectified.push((image.id.clone(), why));
-                            }
-                        }
-                        Ok(Outcome::Already) => report.already += 1,
-                        Ok(Outcome::NoPicture) => report.no_picture += 1,
-                        Err(Problem::Download(why)) => report.failed.push((image.id.clone(), why)),
-                        Err(Problem::Write(failure)) => {
-                            *fatal.lock().expect("no worker panics") = Some(failure);
-                        }
-                    }
-                }
-                progress.lock().expect("no worker panics").tick();
-            });
+impl Bars {
+    /// Ends the bar drawn, if there is one.
+    fn finish(&self) {
+        if let Some(bar) = self.0.lock().expect("no worker panics").take() {
+            bar.finish();
         }
-    });
-    progress.into_inner().expect("no worker panics").finish();
-    if let Some(failure) = fatal.into_inner().expect("no worker panics") {
-        return Err(failure);
     }
-    let mut report = report.into_inner().expect("no worker panics");
-    report.failed.sort();
-    report.not_rectified.sort();
-    Ok(report)
-}
 
-enum Outcome {
-    /// Downloaded and written, rectified or not.
-    Downloaded(Rectification),
-    /// There already from a run that did not rectify, and rectified now.
-    Upgraded(Rectification),
-    Already,
-    NoPicture,
-}
-
-enum Problem {
-    /// The picture could not be had: the rest go on.
-    Download(String),
-    /// It could not be written: everything stops.
-    Write(Failure),
-}
-
-/// Whether the record at `path` is of a rectified folder: one written
-/// before rectification has no `rectified`.
-fn is_rectified(path: &Path) -> bool {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .is_some_and(|record| record.get("rectified").is_some())
-}
-
-/// Downloads one photo into `out/<id>/` and rectifies it: its pictures
-/// first, then its record, so that a folder with a record is a finished
-/// one. A folder an earlier run left unrectified is rectified from the
-/// picture it has, without downloading it again.
-fn download_one(
-    agent: &ureq::Agent,
-    image: &Image,
-    out: &Path,
-    rectify: Rectify,
-) -> Result<Outcome, Problem> {
-    let folder = out.join(&image.id);
-    let record = folder.join(METADATA_FILE);
-    let earlier = record.is_file();
-    if earlier && is_rectified(&record) {
-        return Ok(Outcome::Already);
+    fn start(&self, label: &str, total: usize) {
+        *self.0.lock().expect("no worker panics") = Some(Progress::new(label, total));
     }
-    let local = if earlier {
-        std::fs::read(folder.join(PICTURE_FILE)).ok()
-    } else {
-        None
-    };
-    let upgraded = local.is_some();
-    let bytes = match local {
-        Some(bytes) => bytes,
-        None => {
-            // The picture's URL is signed by itself: the token is not sent with it.
-            let Some(url) = &image.picture_url else {
-                return Ok(Outcome::NoPicture);
-            };
-            let mut last = String::new();
-            let mut picture = None;
-            for _ in 0..3 {
-                match fetch_picture(agent, url) {
-                    Ok(bytes) => {
-                        picture = Some(bytes);
-                        break;
-                    }
-                    Err(why) => {
-                        last = why;
-                        std::thread::sleep(RETRY_DELAY);
-                    }
-                }
+
+    fn tick(&self) {
+        if let Some(bar) = self.0.lock().expect("no worker panics").as_mut() {
+            bar.tick();
+        }
+    }
+}
+
+impl mapillary_download::Listener for Bars {
+    fn event(&self, event: Event<'_>) {
+        match event {
+            Event::Searching { boxes } => self.start("Searching", boxes),
+            Event::Searched { .. } | Event::Fetched { .. } => self.tick(),
+            Event::Quartered { error } => {
+                eprintln!("\nMapillary: {error}; asking again in smaller boxes")
             }
-            picture.ok_or(Problem::Download(last))?
+            Event::Crowded { lon, lat } => eprintln!(
+                "\nWarning: more than {SEARCH_LIMIT} photos within a few meters around \
+                 {lat:.6},{lon:.6}: only {SEARCH_LIMIT} of them are taken"
+            ),
+            Event::SlowDown { wait } => eprintln!(
+                "\nMapillary asks to slow down: waiting {} s",
+                wait.as_secs()
+            ),
+            Event::Downloading { photos } => self.start("Downloading", photos),
         }
-    };
-    std::fs::create_dir_all(&folder)
-        .map_err(|e| Problem::Write(fail(4, format!("cannot make {}: {e}", folder.display()))))?;
-    let (pictures, rectification) = rectify_into(&folder, image, &bytes, rectify)?;
-    let text = serde_json::to_string_pretty(&metadata(image, &pictures, &rectification))
-        .expect("a JSON value is always written");
-    write_atomically(&record, text.as_bytes()).map_err(Problem::Write)?;
-    Ok(if upgraded {
-        Outcome::Upgraded(rectification)
-    } else {
-        Outcome::Downloaded(rectification)
-    })
-}
-
-/// Writes a photo's pictures into `folder` from `bytes`, its picture as
-/// downloaded: a panorama's level views (`foto-<heading>.jpg`, the picture
-/// as downloaded removed), a photo's level, undistorted view (`foto.jpg`),
-/// or, where it cannot be rectified, the picture as it is (`foto.jpg`).
-fn rectify_into(
-    folder: &Path,
-    image: &Image,
-    bytes: &[u8],
-    rectify: Rectify,
-) -> Result<(Vec<Picture>, Rectification), Problem> {
-    let write = |name: &str, content: &[u8]| {
-        write_atomically(&folder.join(name), content).map_err(Problem::Write)
-    };
-    let decoded = match image::load_from_memory(bytes) {
-        Ok(decoded) => decoded.to_rgb8(),
-        Err(e) => return Err(Problem::Download(format!("not a picture: {e}"))),
-    };
-    let (width, height) = decoded.dimensions();
-    if rectify.keep_original {
-        write(ORIGINAL_FILE, bytes)?;
     }
-    let as_downloaded = |why: String| -> Result<(Vec<Picture>, Rectification), Problem> {
-        write(PICTURE_FILE, bytes)?;
-        Ok((
-            vec![Picture {
-                file: PICTURE_FILE.into(),
-                width,
-                height,
-                view: None,
-            }],
-            Rectification::Not(why),
-        ))
-    };
-    let camera = match Camera::of(image) {
-        Ok(camera) => camera,
-        Err(why) => return as_downloaded(why),
-    };
-    let views = if camera.model == Model::Spherical {
-        panorama_views(
-            &camera,
-            width,
-            height,
-            rectify.views,
-            rectify.fov,
-            rectify.pitch,
-        )
-    } else {
-        match fit_view(&camera, width, height) {
-            Some(view) => vec![view],
-            None => {
-                return as_downloaded(
-                    "it looks too far up or down for a level view to fit in it".into(),
-                )
-            }
-        }
-    };
-    let mut pictures = Vec::with_capacity(views.len());
-    for view in views {
-        let file = if camera.model == Model::Spherical {
-            view_file(view.heading)
-        } else {
-            PICTURE_FILE.to_string()
-        };
-        let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 92)
-            .encode_image(&render(&decoded, &camera, &view))
-            .map_err(|e| Problem::Write(fail(4, format!("cannot encode {file}: {e}"))))?;
-        write(&file, &jpeg)?;
-        pictures.push(Picture {
-            file,
-            width: view.width,
-            height: view.height,
-            view: Some(view),
-        });
-    }
-    if camera.model == Model::Spherical {
-        // The equirectangular picture an earlier run left, now in views.
-        std::fs::remove_file(folder.join(PICTURE_FILE)).ok();
-    }
-    Ok((
-        pictures,
-        Rectification::Done {
-            model: camera.model,
-            levelled: camera.levelled,
-        },
-    ))
-}
-
-/// GETs a picture: its bytes, where it is a JPEG.
-fn fetch_picture(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
-    let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
-    let status = response.status().as_u16();
-    if !(200..300).contains(&status) {
-        return Err(format!("HTTP {status}"));
-    }
-    let content_type = response
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_RESPONSE)
-        .read_to_vec()
-        .map_err(|e| e.to_string())?;
-    if !content_type.starts_with("image/") && !body.starts_with(&[0xFF, 0xD8]) {
-        return Err(format!("answered with {content_type} instead of a picture"));
-    }
-    Ok(body)
-}
-
-/// Writes `path` all at once: to a temporary file beside it, then renamed
-/// over it, so a failure halfway never leaves half a file.
-fn write_atomically(path: &Path, content: &[u8]) -> Result<(), Failure> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let temporary = path.with_file_name(format!(".{name}.street.tmp"));
-    std::fs::write(&temporary, content)
-        .and_then(|()| std::fs::rename(&temporary, path))
-        .map_err(|e| {
-            std::fs::remove_file(&temporary).ok();
-            fail(4, format!("cannot write {}: {e}", path.display()))
-        })
 }
 
 /// What an exit code of this subcommand means, as the module's own

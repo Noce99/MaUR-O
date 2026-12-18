@@ -13,14 +13,15 @@ implemented on 2026-12-18.
 |---|---|---|
 | Area → query boxes, splitting, URLs, JSON, filters, thinning | `src/mapillary.rs` | done |
 | The token: environment, then a git-ignored file | `src/bin/mauro/secrets.rs`, `.gitignore` | done |
-| The download (HTTP, retries, resume, output folder) | `src/bin/mauro/street.rs` | done |
+| The download (HTTP, retries, resume, a folder each), in the library for other programs too | `src/mapillary_download.rs` | done |
+| The subcommand: options, area, filters, progress bars, output folder, exit codes | `src/bin/mauro/street.rs` | done |
 | Flags, defaults, exit codes | `config/defaults.toml`, `tests/data/defaults.toml` | done |
 | TUI screen, a secret (masked) field kind | `tui/screens/street.rs`, `tui/form.rs`, `tui/home.rs` | done |
 | Tests: unit (offline fixture), integration (offline exit paths) | `src/mapillary.rs`, `tests/street.rs`, `tests/data/mapillary_images.json` | done |
 | Docs | module doc comment, `README.md`, `CLAUDE.md`, `lib.rs`, `mds/ImplementationDetails.md` | done |
 | **Later:** labels from the map (`mauro net street dataset`) | — | phase 2 |
 | **Later:** the photos into the map, a rotated point symbol each | — | phase 2 |
-| Every picture rectified: panoramas into level views round the compass, photos levelled and undistorted (`--views`, `--fov`, `--pitch`, `--keep-original`) | `src/rectify.rs`, `src/bin/mauro/street.rs` | done |
+| Every picture rectified: panoramas into level views round the compass, photos levelled and undistorted (`--views`, `--fov`, `--pitch`, `--keep-original`) | `src/rectify.rs`, `src/mapillary_download.rs` | done |
 | **Later:** coverage vector tiles, for large areas | — | phase 2 |
 
 ## What the API gives (v4, read 2026-12-18)
@@ -88,7 +89,19 @@ already dependencies (through the network descriptors), so the wasm build gains 
 - **The answer's records.** The GeoJSON feature of an image (every field, plus the picked
   position/heading and where they came from), and the attribution text.
 
-## 2. The binary: `src/bin/mauro/street.rs`
+## 2. The download: `src/mapillary_download.rs`, and the binary: `src/bin/mauro/street.rs`
+
+The HTTP was the binary's at first; it is the library's (2026-12-18), so that another program
+(CluMaIn's datasets, whose frames go where the photos are) downloads the photos as `mauro street`
+does. Native builds only (`#[cfg(not(target_arch = "wasm32"))]`, like `ureq`). A `Client` holds the
+token, which its caller finds (`secrets.rs` for the binary): `search(area, size, listener)` gives
+every photo of the area, `download(images, out, rectify, listener)` writes them into `out/<id>/`,
+and `fetch(image, folder, rectify, listener)` writes one into any folder (a cache of its own). A
+`Listener` hears the boxes searched, the photos done and the waits (`Event`), and its `cancelled`
+is asked before every request and during every wait, so a job stops within a request. Errors are
+`Error::Unreachable` (exit 6), `Refused` (7), `Write` (4) and `Cancelled`. The binary keeps the
+options, the area, the filters, the progress bars (a `Listener`), the index, the credits and the
+exit codes.
 
 The subcommand is named after what it fetches, street-level photos, not after the one source it
 has: Mapillary is the first (and for now the only) source, in its own library module, so another

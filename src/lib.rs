@@ -62,8 +62,10 @@
 //! lines [`contour_lines`] draws into the map, and whose slope [`slope_map`]
 //! draws as a grey picture to put under it. [`mapillary`] says which
 //! street-level photos of a map's ground to ask Mapillary for, and what
-//! each one's position, heading and date are, for a dataset, and
-//! [`rectify`] makes them level, undistorted views: a panorama several.
+//! each one's position, heading and date are, for a dataset,
+//! `mapillary_download` downloads them into a folder each (native builds
+//! only), and [`rectify`] makes them level, undistorted views: a panorama
+//! several.
 //!
 //! # A map of the world
 //!
@@ -231,6 +233,8 @@ pub mod line_vector;
 pub mod map;
 pub mod map_areas;
 pub mod mapillary;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mapillary_download;
 pub mod mot;
 pub mod mot_adapt;
 #[cfg(not(target_arch = "wasm32"))]

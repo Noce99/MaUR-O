@@ -1,6 +1,7 @@
 //! Street-level photos of an area from Mapillary: what to ask its API for,
-//! and what its answers say. It never touches the network itself: `mauro
-//! street` does the HTTP (see `mds/Mapillary.md`).
+//! and what its answers say. It never touches the network itself:
+//! `mapillary_download` does the HTTP, for `mauro street` and anyone else
+//! (see `mds/Mapillary.md`).
 //!
 //! Mapillary's image search (`GET https://graph.mapillary.com/images`)
 //! takes a box in degrees smaller than [`MAX_BOX_AREA`] and answers with the
