@@ -1,0 +1,79 @@
+{
+  "data": [
+    {
+      "id": "1001",
+      "captured_at": 1682935200000,
+      "compass_angle": 85.0,
+      "computed_compass_angle": 90.5,
+      "geometry": { "type": "Point", "coordinates": [11.3, 44.5] },
+      "computed_geometry": { "type": "Point", "coordinates": [11.30005, 44.50005] },
+      "camera_type": "perspective",
+      "camera_parameters": [0.85, -0.02, 0.003],
+      "width": 4000,
+      "height": 3000,
+      "is_pano": false,
+      "quality_score": 0.8,
+      "sequence": "seqA",
+      "creator": { "username": "alice", "id": "11" },
+      "thumb_2048_url": "https://example.org/1001_2048.jpg",
+      "thumb_1024_url": "https://example.org/1001_1024.jpg"
+    },
+    {
+      "id": "1002",
+      "captured_at": 1682935201000,
+      "compass_angle": 88.0,
+      "computed_compass_angle": 91.0,
+      "geometry": { "type": "Point", "coordinates": [11.3, 44.50006] },
+      "computed_geometry": { "type": "Point", "coordinates": [11.30005, 44.500104] },
+      "camera_type": "perspective",
+      "is_pano": false,
+      "quality_score": 0.3,
+      "sequence": "seqA",
+      "creator": { "username": "alice", "id": "11" },
+      "thumb_2048_url": "https://example.org/1002_2048.jpg"
+    },
+    {
+      "id": "1003",
+      "captured_at": 1682935202000,
+      "compass_angle": -10.0,
+      "geometry": { "type": "Point", "coordinates": [11.3002, 44.5] },
+      "camera_type": "perspective",
+      "is_pano": false,
+      "sequence": "seqA",
+      "creator": { "username": "alice", "id": "11" },
+      "thumb_2048_url": "https://example.org/1003_2048.jpg"
+    },
+    {
+      "id": "1004",
+      "compass_angle": 0.0,
+      "computed_geometry": { "type": "Point", "coordinates": [11.31, 44.51] },
+      "camera_type": "spherical",
+      "is_pano": true,
+      "quality_score": 0.9,
+      "sequence": "seqB",
+      "creator": { "username": "bob", "id": "12" },
+      "thumb_2048_url": "https://example.org/1004_2048.jpg"
+    },
+    {
+      "id": "1005",
+      "captured_at": 1682935300000,
+      "is_pano": false,
+      "sequence": "seqB",
+      "creator": { "username": "bob", "id": "12" }
+    },
+    {
+      "id": 2001,
+      "captured_at": 1559347200000,
+      "compass_angle": 180.0,
+      "geometry": { "type": "Point", "coordinates": [11.32, 44.52] },
+      "camera_type": "fisheye",
+      "is_pano": false,
+      "quality_score": 0.6,
+      "thumb_2048_url": "https://example.org/2001_2048.jpg"
+    },
+    {
+      "captured_at": 1682935400000,
+      "geometry": { "type": "Point", "coordinates": [11.33, 44.53] }
+    }
+  ]
+}

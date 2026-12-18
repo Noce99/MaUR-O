@@ -52,6 +52,16 @@ margin = 50
 [terrain]
 margin = 50
 
+[street]
+margin = 50
+size = "1km"
+image_size = "2048"
+pano = "include"
+min_spacing = 0
+views = 4
+fov = 90
+pitch = 0
+
 [contours]
 equidistance = 5
 index = 5

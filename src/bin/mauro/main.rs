@@ -13,6 +13,7 @@
 //! mauro tiles serve      serve a MOT archive as a slippy map in a browser
 //! mauro terrain          download a map's terrain model (DTM) as an elevation GeoTIFF
 //! mauro contours         draw a terrain model's contour lines into a map
+//! mauro street           download the street-level photos of a map's ground from Mapillary
 //! mauro net dataset      generate a dataset of random maps, with their pixel labels
 //! mauro net grid-to-map  turn a grid of labels back into a map
 //! mauro net train        train a network to read a rendered map back into its symbols
@@ -65,6 +66,8 @@ mod net_web;
 mod ortho;
 mod osm;
 mod render;
+mod secrets;
+mod street;
 mod terrain;
 mod tiles_build;
 mod tiles_query;
@@ -107,6 +110,7 @@ enum Cmd {
     Tiles(TilesCmd),
     Terrain(terrain::Args),
     Contours(contours::Args),
+    Street(street::Args),
     /// Makes a dataset of random maps and trains a network to read them back.
     #[command(subcommand)]
     Net(NetCmd),
@@ -212,6 +216,7 @@ fn main() -> ExitCode {
         Cmd::Tiles(TilesCmd::Serve(args)) => tiles_serve::main(args),
         Cmd::Terrain(args) => terrain::main(args),
         Cmd::Contours(args) => contours::main(args),
+        Cmd::Street(args) => street::main(args),
         Cmd::Net(NetCmd::Dataset(args)) => net_dataset::main(args),
         Cmd::Net(NetCmd::Describe(args)) => net_describe::main(args),
         Cmd::Net(NetCmd::GridToMap(args)) => net_grid_to_map::main(args),

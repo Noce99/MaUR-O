@@ -228,6 +228,7 @@ mod tests {
             "mauro ortho",
             "mauro terrain",
             "mauro contours",
+            "mauro street",
             "mauro dem",
             "mauro dem-eval",
             "mauro benchmark create",

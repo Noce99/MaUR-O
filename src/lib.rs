@@ -60,7 +60,10 @@
 //! for ([`terrain_services`] lists them: LiDAR surveys, a national DTM), and
 //! writes the downloaded tiles out as one elevation GeoTIFF, whose contour
 //! lines [`contour_lines`] draws into the map, and whose slope [`slope_map`]
-//! draws as a grey picture to put under it.
+//! draws as a grey picture to put under it. [`mapillary`] says which
+//! street-level photos of a map's ground to ask Mapillary for, and what
+//! each one's position, heading and date are, for a dataset, and
+//! [`rectify`] makes them level, undistorted views: a panorama several.
 //!
 //! # A map of the world
 //!
@@ -227,6 +230,7 @@ pub mod line_truth;
 pub mod line_vector;
 pub mod map;
 pub mod map_areas;
+pub mod mapillary;
 pub mod mot;
 pub mod mot_adapt;
 #[cfg(not(target_arch = "wasm32"))]
@@ -260,6 +264,7 @@ pub mod point_vector;
 pub mod progress;
 pub mod qbezier;
 pub mod random;
+pub mod rectify;
 pub mod render;
 pub mod renderer;
 pub mod report;

@@ -39,6 +39,9 @@ It also ships tools that go beyond drawing a map:
 - **`mauro contours`** draws that terrain model's contour lines into the map,
   at a given equidistance, in blue copies of the map's own contour, index
   contour and form line symbols;
+- **`mauro street`** downloads the street-level photos of a map's ground (or
+  of an area) from Mapillary, a folder each with the picture and when, where
+  and which way it was taken: a dataset for the networks;
 - **`mauro tiles build`**, **`mauro tiles query`** and **`mauro tiles serve`** keep maps in, read
   them back from, and show on a web page, a MOT archive: a tiled, compact vector format meant to hold every map
   of the world as one map (a draft, see `mds/MOT-Format.md`).
@@ -65,6 +68,7 @@ together.
   - [`mauro ortho`](#mauro-ortho)
   - [`mauro terrain`](#mauro-terrain)
   - [`mauro contours`](#mauro-contours)
+  - [`mauro street`](#mauro-street)
   - [`mauro tiles build`](#mauro-tiles-build)
   - [`mauro tiles query`](#mauro-tiles-query)
   - [`mauro tiles serve`](#mauro-tiles-serve)
@@ -131,6 +135,7 @@ tool:
 | [`mauro ortho`](#mauro-ortho) | Adds the aerial orthophoto of a map's ground to it as a template. |
 | [`mauro terrain`](#mauro-terrain) | Downloads the terrain model (DTM) of a map's ground as an elevation GeoTIFF. |
 | [`mauro contours`](#mauro-contours) | Draws a terrain model's contour lines into a map, at a given equidistance. |
+| [`mauro street`](#mauro-street) | Downloads the street-level photos of a map's ground, or an area, from Mapillary, with date, position and heading. |
 | [`mauro tiles build`](#mauro-tiles-build) | Converts maps into a MOT archive (tiled world map, in PMTiles). |
 | [`mauro tiles query`](#mauro-tiles-query) | Lists the objects of a MOT archive around a place, by symbol. |
 | [`mauro tiles serve`](#mauro-tiles-serve) | Serves a MOT archive as a slippy map to look at in a browser, drawn with the crate's renderer. |
@@ -1212,6 +1217,120 @@ Exit codes: `0` success, `1` a usage error (an output that is not an
 is not georeferenced in a projected CRS with an EPSG code, or has no symbol
 for a line it needs, `4` the terrain model could not be read, is not in the
 map's CRS, or has no elevations, `5` the map could not be written.
+
+### `mauro street`
+
+Downloads the street-level photos of a map's ground, or of an area, from
+[Mapillary](https://www.mapillary.com), each with when it was taken, where,
+and which way the camera looked: a dataset for the networks (the plan is
+`mds/Mapillary.md`).
+
+```
+mauro street [--margin M] [options] <map-file>
+mauro street (--bbox min_lon,min_lat,max_lon,max_lat | --around lat,lon [--size 1km]) [options]
+
+options: [--out DIR] [--image-size 256|1024|2048|original] [--list]
+         [--since DATE] [--until DATE] [--pano include|exclude|only]
+         [--min-spacing M] [--min-quality SCORE] [--max N]
+         [--views N] [--fov DEGREES] [--pitch DEGREES] [--keep-original]
+```
+
+The area is the box round a georeferenced Mapper map's objects, `--margin`
+meters wider, or one given in degrees (`--bbox`, or a square `--around` a
+point, latitude first).
+
+Mapillary's API wants an **access token**: the client token (`MLY|…`) of
+your app at <https://www.mapillary.com/dashboard/developers> — not the client
+secret, nor the authorization URL. It is never an option, which a command
+line would show to anyone: `mauro street` reads it from
+`$MAPILLARY_ACCESS_TOKEN`, else from `config/secrets.toml`, which git
+ignores (`$MAURO_SECRETS` names another file):
+
+```toml
+[mapillary]
+access_token = "MLY|…"
+```
+
+The terminal interface's `street` screen writes that file: type the token
+into its Token field (it is shown as dots) and press Ctrl+D.
+
+Every photo of the area is found first (the API answers a box of under 0.01
+square degrees with the 2000 photos nearest its centre, so a full box is
+asked for again in quarters), then filtered here. Each photo goes into a
+folder of its own, named by its Mapillary id, laid out as CluMaIn's frames
+are:
+
+```
+<id>/foto.jpg        a photo, rectified
+<id>/foto-000.jpg …  a panorama, rectified into views, named by heading
+                     (foto-000.jpg north, foto-090.jpg east, …)
+<id>/original.jpg    the picture as downloaded, with --keep-original
+<id>/metadata.json   when (captured_at, UTC), where (lat, lon), which way
+                     (heading, degrees clockwise from true north), whether
+                     those are Mapillary's worked-out values or the camera's
+                     own (position_from, heading_from), panorama or not,
+                     sequence, author, licence, photos[] as in a CluMaIn
+                     frame (one entry a picture, each with the heading,
+                     pitch and fov of its view), how it was rectified
+                     (rectified), and everything Mapillary said, under mapillary
+index.geojson        a point per photo, to look at them in QGIS
+ATTRIBUTION.txt      the licence and the authors
+```
+
+Every picture is **rectified**, by the camera Mapillary worked out for it
+by structure from motion: its rotation (`computed_rotation`) levels it,
+however the camera leant (a bike's handlebars, a helmet), and its lens
+(`camera_parameters`) is undone. A panorama (`camera_type` spherical)
+becomes `--views` level pinhole views (4), `--fov` degrees wide (90), at
+headings evenly round from north, `--pitch` degrees above the horizon (0;
+the bottom of a panorama is usually the rider and the stitcher's logo). A
+photo becomes the widest level view at its own heading that its picture
+covers whole, so one taken leaning comes out narrower than its lens. Both
+come at about the picture's own resolution: a 90° view of a 2048-pixel
+panorama is 652 pixels wide, of an `--image-size original` one 2600 or so.
+A photo Mapillary has no lens or camera type for is kept as downloaded
+(`rectified.done` false, and why); one with no worked-out rotation is
+turned by its heading alone (`rectified.levelled` false). A folder an
+earlier run left unrectified is rectified from its picture by the next run
+that takes it, without downloading it again.
+
+A folder with its `metadata.json` is finished and skipped by the next run,
+so running again finishes an interrupted download, and a larger area adds
+folders beside the ones there.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--margin` | `50` | How far beyond the map's objects to look, in meters on the ground. |
+| `--around`, `--size` | `1km` | A square of that side around `lat,lon`. |
+| `--bbox` | | A box in degrees, `min_lon,min_lat,max_lon,max_lat`. |
+| `--out` | `<map>_street/`, or `street/` | The folder to download into. |
+| `--image-size` | `2048` | The picture: `256`, `1024` or `2048` pixels on its long side, or `original`. |
+| `--list` | | Writes `index.geojson` only, downloading nothing. |
+| `--since`, `--until` | | Only photos taken in that time: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, both included whole. |
+| `--pano` | `include` | 360° panoramas: `include`, `exclude` or `only`. |
+| `--min-spacing` | `5` | Along each sequence, a photo only this many meters from the last one kept (`0` keeps all). |
+| `--min-quality` | | Only photos of at least this Mapillary quality score (0 to 1). |
+| `--max` | | At most this many photos, spread over the area. |
+| `--views` | `4` | How many level views a panorama is made into, at headings evenly round from north. |
+| `--fov` | `90` | How wide a panorama's views are, in degrees. |
+| `--pitch` | `0` | How far above the horizon a panorama's views look, in degrees (negative, below). |
+| `--keep-original` | | Keeps the picture as downloaded too, as `original.jpg`. |
+
+```bash
+export MAPILLARY_ACCESS_TOKEN='MLY|…'   # or save it in config/secrets.toml
+mauro street forest.omap --list          # how many there are: forest_street/index.geojson
+mauro street forest.omap --since 2022 --pano exclude
+```
+
+The photos are CC BY-SA 4.0: credit their authors (`ATTRIBUTION.txt`) and
+share what is made of them alike.
+
+Exit codes: `0` success, `1` a usage error, `2` the map could not be read,
+`3` the map is not georeferenced or has no objects, `4` a photo or a record
+could not be written, `5` no photos in the area (after the filters), `6`
+Mapillary could not be reached or answered with something else (running
+again downloads what is missing), `7` no access token, or Mapillary refused
+it.
 
 ### `mauro net dataset`
 

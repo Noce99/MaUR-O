@@ -24,6 +24,7 @@ pub mod net_web;
 pub mod ortho;
 pub mod osm;
 pub mod render;
+pub mod street;
 pub mod terrain;
 pub mod tiles_build;
 pub mod tiles_query;

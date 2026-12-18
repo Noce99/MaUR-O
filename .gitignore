@@ -42,3 +42,11 @@ sbatches/logs/
 
 # Pretrained backbone weights (downloaded, too large for git).
 *.safetensors
+
+# Access tokens of the services mauro downloads from (src/bin/mauro/secrets.rs).
+config/secrets.toml
+config/.secrets.toml.tmp
+
+# What `mauro street` downloads: street/ for an area, <map>_street/ beside a map.
+street/
+*_street/

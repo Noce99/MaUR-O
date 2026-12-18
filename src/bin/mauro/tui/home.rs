@@ -21,7 +21,7 @@ use super::screens::{
     net_photo_image_to_map::NetPhotoImageToMap, net_photo_train::NetPhotoTrain,
     net_show_batches::NetShowBatches, net_terrain_image_to_mask::NetTerrainImageToMask,
     net_terrain_show::NetTerrainShow, net_terrain_train::NetTerrainTrain, net_train::NetTrain,
-    net_web::NetWeb, ortho::Ortho, osm::Osm, render::Render, terrain::Terrain,
+    net_web::NetWeb, ortho::Ortho, osm::Osm, render::Render, street::Street, terrain::Terrain,
     tiles_build::TilesBuild, tiles_query::TilesQuery, tiles_serve::TilesServe,
 };
 use super::Action;
@@ -39,7 +39,7 @@ struct Entry {
 }
 
 /// The tools in the order the list shows them.
-const TOOLS: [Entry; 26] = [
+const TOOLS: [Entry; 27] = [
     Entry {
         command: "render",
         about: "Render a map to an image (PNG, JPEG, TIFF, BMP) or to SVG",
@@ -64,6 +64,11 @@ const TOOLS: [Entry; 26] = [
         command: "contours",
         about: "Draw a terrain model's contour lines into a map",
         open: || Box::new(Contours::new()),
+    },
+    Entry {
+        command: "street",
+        about: "Download the street-level photos of a map's ground from Mapillary",
+        open: || Box::new(Street::new()),
     },
     Entry {
         command: "dem",

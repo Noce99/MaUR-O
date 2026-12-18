@@ -68,6 +68,7 @@ Cargo workspace — one crate, one binary (`mauro`) with a subcommand per tool.
 | `mauro osm` | Convert OpenStreetMap XML (a file, or downloaded for an area from the Overpass API with `--download`) into an `.omap` drawn to ISSprOM 2019-2 (default) or ISOM 2017-2, or (`--standard osm`, optionally with GTFS feeds) styled like openstreetmap-carto. |
 | `mauro ortho` | Download a map's aerial orthophoto from the best open WMS for its place (European national/regional agencies) and add it to the map as a georeferenced template. |
 | `mauro terrain` | Download a map's terrain model (Emilia-Romagna's LiDAR DTMs, Lombardia's and Piemonte's 5 m DTMs, INGV's TINITALY) as an elevation GeoTIFF in the map's own CRS — a ground truth for `mauro dem-eval`. |
+| `mauro street` | Download the street-level photos of a map's ground (or `--bbox`/`--around` an area) from Mapillary, a folder each in CluMaIn's layout (`<id>/foto.jpg`, or a panorama's `foto-000.jpg`… views, `<id>/metadata.json`: date, position, heading, author, each view), every picture rectified by `rectify.rs` (levelled by Mapillary's `computed_rotation`, its lens undone), plus `index.geojson` and `ATTRIBUTION.txt`. The access token comes from `$MAPILLARY_ACCESS_TOKEN` or the git-ignored `config/secrets.toml` (`secrets.rs`; the TUI's secret field saves it with Ctrl+D), never from the command line. Plan in `mds/Mapillary.md`. |
 | `mauro contours` | Draw a terrain model's (a GeoTIFF in the map's CRS) contour lines into the map at a given equidistance, with its own 101/102/103 symbols, in a map part of their own. |
 | `mauro tiles build` | Convert maps into a MOT archive: the tiled, compact world-map format of `mds/MOT-Format.md` (draft), in PMTiles. |
 | `mauro tiles query` | List the objects of a MOT archive around a place (`--around`/`--bbox`), by symbol, reading only the tiles it touches. |
@@ -282,6 +283,28 @@ the contours' own, every colour reference in the file's tags renumbered
 past it). `add_contour_part` puts them into the
 file's text as a map part of their own (replacing one of the same name),
 with `image_template.rs`'s text helpers and `xml_writer::object_element`.
+
+### Street-level photos (`mauro street`)
+
+`mapillary.rs` says what to ask Mapillary's image search for and never
+touches the network: the search takes boxes under 0.01 square degrees and
+answers with the `limit` photos nearest the centre, no paging, and gives up
+on a filtered search, so an area is cut into boxes (`query_boxes`), a full
+answer (`is_full`) is asked for again in quarters, and filters, thinning
+along a sequence (`thin`) and `spread` are applied here. `Image` prefers
+Mapillary's `computed_*` position and heading and says which it took. The
+binary does the HTTP (`ureq`, native-only), with the token in the
+`Authorization: OAuth` header and never on the command line:
+`src/bin/mauro/secrets.rs` reads `$MAPILLARY_ACCESS_TOKEN`, then
+`config/secrets.toml` (git-ignored, `$MAURO_SECRETS`, written 0600), which
+the TUI screen's `Kind::Secret` field saves with Ctrl+D. Its integration
+tests (`tests/street.rs`) cover only the offline exit paths.
+`rectify.rs` makes the pictures level and undistorted: OpenSfM's conventions
+(`computed_rotation` axis-angle, world east-north-up → camera right-down-
+forward; focal over the longer side, k1/k2 of the Brown or equidistant
+fisheye model), checked against every `computed_compass_angle` of a real
+download; a `View` is a level pinhole, `render` casts its rays through the
+camera, `panorama_views` and `fit_view` pick them.
 
 ### MOT, the tiled world map (`mauro tiles build`, `mauro tiles query`)
 

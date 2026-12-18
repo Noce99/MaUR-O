@@ -55,6 +55,9 @@ pub enum Kind {
     Paths(Pick),
     /// Text: a number, a name, a list.
     Text,
+    /// Text never shown as it is typed, nor given to the command line: an
+    /// access token, which the tool saves itself (Ctrl+D).
+    Secret,
     /// One of these, changed with ← →.
     Choice(Vec<String>),
     /// On or off, changed with Space or Enter.
@@ -143,6 +146,10 @@ impl Field {
 
     pub fn text(label: &'static str) -> Self {
         Self::new(label, Kind::Text)
+    }
+
+    pub fn secret(label: &'static str) -> Self {
+        Self::new(label, Kind::Secret)
     }
 
     pub fn choice(label: &'static str, choices: &[&str]) -> Self {
@@ -644,7 +651,7 @@ impl Form {
                 return Event::Changed(i);
             }
             (KeyCode::Enter, _) => self.move_focus(true),
-            (_, Kind::Text | Kind::Path(_) | Kind::Paths(_)) => {
+            (_, Kind::Text | Kind::Secret | Kind::Path(_) | Kind::Paths(_)) => {
                 let before = self.fields[i].input.text().to_string();
                 self.fields[i].input.handle(key);
                 if self.fields[i].input.text() != before {
@@ -832,7 +839,7 @@ impl Form {
                     None,
                 ),
                 Kind::Choice(choices) => (choice_line(choices, field.choice, width, color), None),
-                Kind::Text | Kind::Path(_) | Kind::Paths(_) => {
+                Kind::Text | Kind::Secret | Kind::Path(_) | Kind::Paths(_) => {
                     if field.input.text().is_empty() && !focused {
                         (Line::from(field.hint).dim(), None)
                     } else {
@@ -842,11 +849,16 @@ impl Form {
                             format!("  {}", field.unit)
                         };
                         let cursor = focused.then_some(field.input.cursor());
-                        let (shown, x) = visible(
-                            field.input.text(),
-                            cursor,
-                            width.saturating_sub(unit.chars().count()),
-                        );
+                        // A secret is shown as one dot a character.
+                        let masked: String;
+                        let text = if matches!(field.kind, Kind::Secret) {
+                            masked = "•".repeat(field.input.text().chars().count());
+                            masked.as_str()
+                        } else {
+                            field.input.text()
+                        };
+                        let (shown, x) =
+                            visible(text, cursor, width.saturating_sub(unit.chars().count()));
                         (
                             Line::from(vec![colored(Span::raw(shown)), Span::raw(unit).dim()]),
                             cursor.map(|_| x),
