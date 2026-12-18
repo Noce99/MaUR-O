@@ -202,6 +202,27 @@ impl TileRenderer {
         pixels: u32,
         coverage: CoverageStyle,
     ) -> Result<Pixmap, String> {
+        self.render_with_margin(data, tile, view, scale, pixels, 0, coverage)
+    }
+
+    /// [`TileRenderer::render`] with a border of `margin` pixels of the map
+    /// around the view on every side: a square of `pixels + 2 * margin`, the
+    /// view's own `pixels` in the middle of it exactly as `render` draws them,
+    /// the border what the neighbouring views draw along their edges, as far as
+    /// the tile holds objects beyond its own box (its buffer). For the screen
+    /// to filter a tile's edge with its neighbour's colours, not the end of a
+    /// picture.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with_margin(
+        &mut self,
+        data: TileId,
+        tile: &Tile,
+        view: TileId,
+        scale: f64,
+        pixels: u32,
+        margin: u32,
+        coverage: CoverageStyle,
+    ) -> Result<Pixmap, String> {
         if view.z < data.z
             || view.z > 30
             || (view.x >> (view.z - data.z)) != data.x
@@ -233,6 +254,14 @@ impl TileRenderer {
             view_size * per_meter.0,
             view_size * per_meter.1,
         );
+        // The border, in paper millimetres, at the view's own pixels per
+        // millimetre: the view's pixels fall where they do without it.
+        let ppm = (
+            f64::from(pixels) / window.width(),
+            f64::from(pixels) / window.height(),
+        );
+        let (mx, my) = (f64::from(margin) / ppm.0, f64::from(margin) / ppm.1);
+        let window = window.adjusted(-mx, -my, mx, my);
         let near = window.adjusted(-REACH_MM, -REACH_MM, REACH_MM, REACH_MM);
         let place = Place {
             west: data_west,
@@ -265,11 +294,10 @@ impl TileRenderer {
         }
         self.template.objects = objects;
 
-        let mut pixmap = Pixmap::new(pixels, pixels).ok_or("cannot make an image that size")?;
-        let ppm = (
-            f64::from(pixels) / window.width(),
-            f64::from(pixels) / window.height(),
-        );
+        let side = pixels
+            .checked_add(margin.saturating_mul(2))
+            .ok_or("cannot make an image that size")?;
+        let mut pixmap = Pixmap::new(side, side).ok_or("cannot make an image that size")?;
         let transform = Transform::from_translate(-window.left() as f32, -window.top() as f32)
             .post_concat(Transform::from_scale(ppm.0 as f32, ppm.1 as f32));
         // Built for the window only: a large patterned area (stony ground,
@@ -286,7 +314,7 @@ impl TileRenderer {
                 &mut pixmap,
                 tile,
                 coverage,
-                pixel_map(data, tile, view, pixels),
+                pixel_map(data, tile, view, pixels, margin),
             );
         }
         Ok(pixmap)
@@ -503,22 +531,24 @@ fn segments(part: &[(Coord, bool)]) -> Vec<(usize, bool)> {
 }
 
 /// How a node of the tile `data`, in its grid units, falls in the `pixels` square
-/// `view` is drawn into.
+/// `view` is drawn into, within a border of `margin` pixels.
 fn pixel_map(
     data: TileId,
     tile: &Tile,
     view: TileId,
     pixels: u32,
+    margin: u32,
 ) -> impl Fn(i32, i32) -> (f32, f32) {
     let (view_west, view_north) = view.origin();
     let (data_west, data_north) = data.origin();
     let grid_m = f64::from(tile.grid_cm) / 100.0;
     let per_meter = f64::from(pixels) / TileId::size(view.z);
     let (dx, dy) = (view_west - data_west, data_north - view_north);
+    let m = f64::from(margin);
     move |x, y| {
         (
-            ((f64::from(x) * grid_m - dx) * per_meter) as f32,
-            ((f64::from(y) * grid_m - dy) * per_meter) as f32,
+            ((f64::from(x) * grid_m - dx) * per_meter + m) as f32,
+            ((f64::from(y) * grid_m - dy) * per_meter + m) as f32,
         )
     }
 }
@@ -527,8 +557,21 @@ fn pixel_map(
 /// is drawn into: what a layer above hides of the layers below it. `None` where
 /// the tile has no coverage.
 pub fn coverage_mask(data: TileId, tile: &Tile, view: TileId, pixels: u32) -> Option<Mask> {
-    let to_pixel = pixel_map(data, tile, view, pixels);
-    let mut mask = Mask::new(pixels, pixels)?;
+    coverage_mask_with_margin(data, tile, view, pixels, 0)
+}
+
+/// [`coverage_mask`] over the square [`TileRenderer::render_with_margin`] draws
+/// with the same `margin`.
+pub fn coverage_mask_with_margin(
+    data: TileId,
+    tile: &Tile,
+    view: TileId,
+    pixels: u32,
+    margin: u32,
+) -> Option<Mask> {
+    let to_pixel = pixel_map(data, tile, view, pixels, margin);
+    let side = pixels.checked_add(margin.checked_mul(2)?)?;
+    let mut mask = Mask::new(side, side)?;
     let mut any = false;
     for o in tile.objects.iter().filter(|o| o.symbol == COVERAGE_SYMBOL) {
         if o.nodes.len() < 3 {
@@ -1305,6 +1348,120 @@ mod tests {
         assert!(dots > 2000, "the view is dotted: {dots}");
         let off = differing(&whole, &stitched);
         assert!(off < 100, "{off} pixels differ");
+    }
+
+    /// A view drawn with a margin is the view drawn without it, inside, and
+    /// its border is what the views beside it draw along their edges, dot for
+    /// dot: the screen filtering an edge reads the neighbour's own colours.
+    #[test]
+    fn a_margin_is_the_neighbours_own_pixels() {
+        let table = SymbolTable::isom();
+        let mut renderer = TileRenderer::new(&table);
+        let data = TileId {
+            z: 14,
+            x: 8683,
+            y: 5931,
+        };
+        let view = TileId {
+            z: 17,
+            x: 8683 * 8 + 3,
+            y: 5931 * 8 + 3,
+        };
+        let (west, north) = view.origin();
+        let size = TileId::size(view.z);
+        // Over the corner the view shares with its east, south and south-east
+        // neighbours.
+        let corner = (west + size, north - size);
+        let tile = tile_with_an_area(&table, data, "211", corner, size, corner);
+        let (pixels, margin) = (256, 8);
+        let side = (pixels + 2 * margin) as usize;
+        let bordered = renderer
+            .render_with_margin(
+                data,
+                &tile,
+                view,
+                SCALE,
+                pixels,
+                margin,
+                CoverageStyle::None,
+            )
+            .unwrap();
+        assert_eq!(
+            (bordered.width(), bordered.height()),
+            (side as u32, side as u32)
+        );
+        // The square of `bordered` from (x, y), as large as `of`, against `of`
+        // from (ox, oy): how many pixels differ beyond antialiasing.
+        let off = |x: usize, y: usize, w: usize, h: usize, of: &Pixmap, ox: usize, oy: usize| {
+            let (a, b) = (bordered.pixels(), of.pixels());
+            let (aw, bw) = (side, of.width() as usize);
+            let d = |p: u8, q: u8| p.abs_diff(q);
+            (0..h)
+                .flat_map(|j| (0..w).map(move |i| (i, j)))
+                .filter(|&(i, j)| {
+                    let (p, q) = (a[(y + j) * aw + x + i], b[(oy + j) * bw + ox + i]);
+                    d(p.red(), q.red())
+                        .max(d(p.alpha(), q.alpha()))
+                        .max(d(p.blue(), q.blue()))
+                        > 32
+                })
+                .count()
+        };
+        let m = margin as usize;
+        let p = pixels as usize;
+        let plain = renderer
+            .render(data, &tile, view, SCALE, pixels, CoverageStyle::None)
+            .unwrap();
+        let dots = plain.pixels().iter().filter(|q| q.alpha() > 0).count();
+        assert!(dots > 1000, "the corner is dotted: {dots}");
+        assert_eq!(off(m, m, p, p, &plain, 0, 0), 0);
+        let beside = |dx: u32, dy: u32| {
+            let id = TileId {
+                z: view.z,
+                x: view.x + dx,
+                y: view.y + dy,
+            };
+            TileRenderer::new(&table)
+                .render(data, &tile, id, SCALE, pixels, CoverageStyle::None)
+                .unwrap()
+        };
+        let (east, south, south_east) = (beside(1, 0), beside(0, 1), beside(1, 1));
+        for (name, n) in [
+            ("east", off(m + p, m, m, p, &east, 0, 0)),
+            ("south", off(m, m + p, p, m, &south, 0, 0)),
+            ("south-east", off(m + p, m + p, m, m, &south_east, 0, 0)),
+        ] {
+            assert_eq!(n, 0, "{name}");
+        }
+        let lit = (0..m)
+            .flat_map(|j| (0..m).map(move |i| (i, j)))
+            .filter(|&(i, j)| bordered.pixels()[(m + p + j) * side + m + p + i].alpha() > 0)
+            .count();
+        assert!(lit > 0, "the corner's border holds dots");
+    }
+
+    /// The coverage mask with a margin is the one without it, inside the border.
+    #[test]
+    fn a_coverage_mask_with_a_margin_lines_up() {
+        let id = TileId {
+            z: 14,
+            x: 8700,
+            y: 5900,
+        };
+        let tile = tile_with_coverage();
+        let plain = coverage_mask(id, &tile, id, 64).unwrap();
+        let bordered = coverage_mask_with_margin(id, &tile, id, 64, 4).unwrap();
+        assert_eq!((bordered.width(), bordered.height()), (72, 72));
+        for y in 0..64 {
+            for x in 0..64 {
+                assert_eq!(
+                    plain.data()[y * 64 + x],
+                    bordered.data()[(y + 4) * 72 + x + 4],
+                    "{x} {y}"
+                );
+            }
+        }
+        assert!(coverage_mask_with_margin(id, &Tile::new(5), id, 64, 4).is_none());
     }
 
     /// The same area, with the pattern origin near it that `tiles build` stores,
