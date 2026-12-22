@@ -622,6 +622,10 @@ area covers it where a path runs into or across it, as mappers using OCAD cut it
 by hand. The paths' infill stays above, so where two paths meet each still
 covers the other's outline.
 
+ISOM's colours have the CMYK of the IOF's *Printing and Colour Definitions*,
+Revision 4 (September 2024), as ISSprOM's: the brown and the greens are not those
+of Mapper's own set (Ori to-do #63).
+
 The **stairway (532) and the footpaths are drawn as wide as they are**: ISSprOM
 gives them a minimum width only (0.4 mm for a stairway; 0.35 mm, a footprint of
 1.4 m, for 505, whose colour is "the same as for the symbol Paved area (501)"),
