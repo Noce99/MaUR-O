@@ -624,7 +624,21 @@ covers the other's outline.
 
 ISOM's colours have the CMYK of the IOF's *Printing and Colour Definitions*,
 Revision 4 (September 2024), as ISSprOM's: the brown and the greens are not those
-of Mapper's own set (Ori to-do #63).
+of Mapper's own set (Ori to-do #63). They are in its order too, with its
+names, but for:
+
+- the outline of the wide roads (502), under the paved areas as ISSprOM's
+  footpaths' is, so a paved area covers it where a road runs into it (what is
+  drawn over the paved areas, a canopy or a large building, covers it too, but not
+  the road's infill: a conversion cuts the road there where the map hides it);
+- the black of the buildings (521) and of a paved area's edge alone (501.2), under
+  the course's lower purple, as in Mapper's set, so a course's line shows on them;
+- the railway's white, under the black: 509 is drawn so, black dashes on white;
+- the colours the IOF has not: the work symbols' red, the narrow rides' (508.1,
+  508.3, 508.4), the logo's orange, the forest's white, and the white for course
+  overprint, which the IOF took out of ISOM and 203.2 is drawn with.
+
+The IOF's yellow 75% (which 401 and 402 may be drawn with) is not in the set.
 
 The **stairway (532) and the footpaths are drawn as wide as they are**: ISSprOM
 gives them a minimum width only (0.4 mm for a stairway; 0.35 mm, a footprint of
