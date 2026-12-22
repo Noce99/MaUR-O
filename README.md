@@ -633,12 +633,13 @@ names, but for:
   the road's infill: a conversion cuts the road there where the map hides it);
 - the black of the buildings (521) and of a paved area's edge alone (501.2), under
   the course's lower purple, as in Mapper's set, so a course's line shows on them;
-- the railway's white, under the black: 509 is drawn so, black dashes on white;
 - the colours the IOF has not: the work symbols' red, the narrow rides' (508.1,
-  508.3, 508.4), the logo's orange, the forest's white, and the white for course
-  overprint, which the IOF took out of ISOM and 203.2 is drawn with.
+  508.3, 508.4), the logo's orange and the forest's white.
 
 The IOF's yellow 75% (which 401 and 402 may be drawn with) is not in the set.
+The railway (509) is a black line with white marks laid along it, not Mapper's black
+dashes on white, so that its white is above the black as the IOF has it; it looks
+the same.
 
 The **stairway (532) and the footpaths are drawn as wide as they are**: ISSprOM
 gives them a minimum width only (0.4 mm for a stairway; 0.35 mm, a footprint of
