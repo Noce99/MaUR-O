@@ -10,7 +10,8 @@
 //! The elevations come from open servers that need no key: the region of
 //! Emilia-Romagna's LiDAR surveys (0.5 m), its 5 m DTM of the whole region,
 //! the 5 m DTMs of the whole of Lombardia and of Piemonte (its LiDAR survey
-//! of 2009–2011), and INGV's TINITALY (10 m, all of Italy). `--list-services` lists them.
+//! of 2009–2011), INGV's TINITALY (10 m, all of Italy), and Kartverket's
+//! national height model of Norway (1 m, LiDAR). `--list-services` lists them.
 //! The service is picked by where the map is: the first, in that list's
 //! order, with elevations of the whole map (finer before coarser, newer
 //! before older); failing that, the one with elevations of most of it, with

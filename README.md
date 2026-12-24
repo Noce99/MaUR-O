@@ -1123,12 +1123,15 @@ Finer models come before coarser ones and newer surveys before older ones.
 | `it-er-lidar-2023-24` | 0.5 m | Emilia-Romagna's 2023–24 LiDAR survey, about half the region |
 | `it-bologna-2023` | 0.5 m | Bologna (municipality), LiDAR |
 | `it-er-lidar-2022` | 0.5 m | Emilia-Romagna's 2022 LiDAR survey |
+| `no-dtm-1m-utm32` | 1 m | Norway up to 65.8° N: Kartverket's national height model, LiDAR, gridded in UTM 32 |
+| `no-dtm-1m-utm35` | 1 m | Norway, Finnmark: the same, gridded in UTM 35 |
+| `no-dtm-1m-utm33` | 1 m | Norway, all the mainland: the same, gridded in UTM 33 |
 | `it-er-dtm-5m` | 5 m | All of Emilia-Romagna |
 | `it-lombardia-dtm-5m` | 5 m | All of Lombardia (2015: LiDAR along rivers and lakes, the topographic database elsewhere) |
 | `it-piemonte-lidar-5m` | 5 m | All of Piemonte, LiDAR (2009–2011) |
 | `it-tinitaly` | 10 m | All of Italy (INGV's TINITALY 1.1) |
 
-Emilia-Romagna's and Lombardia's models come from the regions' ArcGIS
+Emilia-Romagna's, Lombardia's and Norway's models come from their ArcGIS
 servers (`exportImage`), Piemonte's from the region's WCS 1.0.0 and
 TINITALY from INGV's WCS 2.0.1 (`GetCoverage`). All reproject to the map's
 CRS themselves. The region's LiDAR surveys are a patchwork: where none covers
@@ -1138,6 +1141,16 @@ where it has none). Left out on purpose: the region's narrow river-corridor
 surveys, and the national 1 m LiDAR its server also offers, which is
 licensed for institutional use only (and is the only 1 m LiDAR of Piemonte
 and Lombardia: Lombardia's own surveys are CNR IRPI's, not to download).
+
+Norway's is Kartverket's *Nasjonal høydemodell*, from the ArcGIS server of
+[hoydedata.no](https://hoydedata.no): airborne LiDAR of 2010 and after (at least
+2 points/m²; some 37,000 km² above the tree line are matched from aerial
+photos instead, a little less exact), heights in NN2000. The same model is
+served in the country's three UTM zones; the south's and Finnmark's are
+tried first, so that a map in its own zone gets the model's pixels as they
+are. The sea by the coast is a level surface at about 0 m; the open sea and
+Svalbard are no data. Across the border, `no-dtm-1m-utm33` has a strip some
+tens of km wide of a 10 m model (its cells repeated at 1 m), then no data.
 
 The map may be a Mapper `.omap`/`.xmap` or an OCAD `.ocd`, georeferenced in
 a projected CRS with an EPSG code. The area downloaded is the box around the
@@ -1169,7 +1182,7 @@ mauro dem casalecchio.omap && mauro dem-eval casalecchio_it-er-lidar-2023-24.tif
 The elevations belong to whoever serves them, and the tool prints who to
 credit: the regions of Emilia-Romagna's, Lombardia's and Piemonte's models
 are CC BY 4.0 according to their catalogues, and TINITALY is CC BY 4.0, to be cited as Tarquini et al. (2023),
-doi:10.13127/tinitaly/1.1.
+doi:10.13127/tinitaly/1.1. Norway's is CC BY 4.0 by Kartverket's terms of use, credited "© Kartverket".
 
 Exit codes: `0` success, `1` a usage error (an area too large for one
 raster at that pixel size included), `2` the map could not be read, `3` the

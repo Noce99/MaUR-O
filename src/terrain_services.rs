@@ -45,6 +45,18 @@ macro_rules! lombardia {
     };
 }
 
+/// Kartverket's (the Norwegian mapping authority's) ArcGIS server, up to its
+/// service names.
+macro_rules! kartverket {
+    ($name:literal) => {
+        concat!(
+            "https://hoydedata.no/arcgis/rest/services/",
+            $name,
+            "/ImageServer"
+        )
+    };
+}
+
 /// Every service, best first.
 pub const TERRAIN_SERVICES: &[TerrainService] = &[
     TerrainService {
@@ -131,6 +143,68 @@ pub const TERRAIN_SERVICES: &[TerrainService] = &[
         },
         attribution: "DTM RER 2022, Regione Emilia-Romagna",
         licence: RER_LICENCE,
+    },
+    // Norway's national height model (NHM), heights in NN2000: airborne
+    // LiDAR of at least 2 points/m² (5 round the towns), but for some
+    // 37,000 km² above the tree line matched from aerial photos. Kartverket
+    // grids it anew in each of the country's three UTM zones; the south's
+    // and Finnmark's come before the whole country's in zone 33, so that a
+    // map there (in its own zone, as a rule) gets the model's own pixels,
+    // not their nearest neighbours on a turned grid. Lakes and the sea near
+    // the coast have a level surface (the sea's about 0); the open sea and
+    // Svalbard are no data. Zones 32 and 35 end at the border; zone 33 goes
+    // some tens of km into Sweden, Finland and Russia with a 10 m model, its
+    // cells repeated at 1 m, and is no data beyond.
+    TerrainService {
+        id: "no-dtm-1m-utm32",
+        area: "Norway, the south up to 65.8° N (LiDAR, UTM 32)",
+        years: "since 2010",
+        url: kartverket!("NHM_DTM_25832"),
+        protocol: Protocol::ArcGisImageServer,
+        ground_resolution: 1.0,
+        max_tile_size: 2000,
+        coverage: LatLonBox {
+            min_lon: 4.25,
+            min_lat: 57.75,
+            max_lon: 14.42,
+            max_lat: 65.82,
+        },
+        attribution: "Nasjonal høydemodell DTM 1 m, © Kartverket",
+        licence: "CC BY 4.0",
+    },
+    TerrainService {
+        id: "no-dtm-1m-utm35",
+        area: "Norway, Finnmark (LiDAR, UTM 35)",
+        years: "since 2010",
+        url: kartverket!("NHM_DTM_25835"),
+        protocol: Protocol::ArcGisImageServer,
+        ground_resolution: 1.0,
+        max_tile_size: 2000,
+        coverage: LatLonBox {
+            min_lon: 18.92,
+            min_lat: 68.55,
+            max_lon: 31.77,
+            max_lat: 71.40,
+        },
+        attribution: "Nasjonal høydemodell DTM 1 m, © Kartverket",
+        licence: "CC BY 4.0",
+    },
+    TerrainService {
+        id: "no-dtm-1m-utm33",
+        area: "Norway, all the mainland (LiDAR, UTM 33)",
+        years: "since 2010",
+        url: kartverket!("NHM_DTM_25833"),
+        protocol: Protocol::ArcGisImageServer,
+        ground_resolution: 1.0,
+        max_tile_size: 2000,
+        coverage: LatLonBox {
+            min_lon: 3.60,
+            min_lat: 57.70,
+            max_lon: 32.36,
+            max_lat: 71.48,
+        },
+        attribution: "Nasjonal høydemodell DTM 1 m, © Kartverket",
+        licence: "CC BY 4.0",
     },
     TerrainService {
         id: "it-er-dtm-5m",
@@ -252,6 +326,29 @@ mod tests {
         };
         assert_eq!(first(45.464, 9.19), Some("it-lombardia-dtm-5m"));
         assert_eq!(first(45.07, 7.69), Some("it-piemonte-lidar-5m"));
+    }
+
+    #[test]
+    fn norway_is_covered_by_its_zones_first_and_by_the_whole_last() {
+        let covering = |lat, lon| -> Vec<&str> {
+            TERRAIN_SERVICES
+                .iter()
+                .filter(|s| s.covers(lat, lon))
+                .map(|s| s.id)
+                .collect()
+        };
+        let (south, finnmark, all) = ("no-dtm-1m-utm32", "no-dtm-1m-utm35", "no-dtm-1m-utm33");
+        // Trondheim, Oslo, Bergen.
+        assert_eq!(covering(63.4181, 10.2605), [south, all]);
+        assert_eq!(covering(59.91, 10.75), [south, all]);
+        assert_eq!(covering(60.39, 5.32), [south, all]);
+        // Bodø, Vadsø.
+        assert_eq!(covering(67.28, 14.40), [all]);
+        assert_eq!(covering(70.07, 29.75), [finnmark, all]);
+        // Svalbard, Copenhagen.
+        assert!(covering(78.22, 15.65).is_empty());
+        assert!(covering(55.7, 12.5).is_empty());
+        assert_eq!(covering(59.33, 18.06), [all]); // a box: the probe finds none
     }
 
     #[test]

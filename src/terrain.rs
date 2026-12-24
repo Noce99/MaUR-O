@@ -13,7 +13,7 @@
 //! any box, in any CRS, at any size, as a float TIFF:
 //!
 //! - an ArcGIS `ImageServer`, by its `exportImage` operation (the regions of
-//!   Emilia-Romagna, its LiDAR surveys, and Lombardia);
+//!   Emilia-Romagna, its LiDAR surveys, and Lombardia; Norway's Kartverket);
 //! - an OGC WCS 2.0.1 server with the CRS and scaling extensions, by
 //!   `GetCoverage` (GeoServer: INGV's TINITALY, all of Italy);
 //! - an OGC WCS 1.0.0 server, by `GetCoverage` (MapServer: the region of

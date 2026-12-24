@@ -35,7 +35,8 @@ fn lists_the_services() {
         .assert()
         .success()
         .stdout(predicates::str::contains("it-er-lidar-2023-24"))
-        .stdout(predicates::str::contains("it-tinitaly"));
+        .stdout(predicates::str::contains("it-tinitaly"))
+        .stdout(predicates::str::contains("no-dtm-1m-utm32"));
 }
 
 #[test]
