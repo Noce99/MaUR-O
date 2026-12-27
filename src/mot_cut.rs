@@ -1093,7 +1093,10 @@ fn cut_lines_under_areas(
         if (before - length(&rest)).abs() <= before * 1e-9 + 1e-9 {
             continue;
         }
-        cuts.coords.insert(index, line_coords(&rest));
+        cuts.coords.insert(
+            index,
+            curved_line_coords(&rest, &Curves::of(&[&object.coords])),
+        );
         // What the areas without an outline of their own hide: all of them where
         // the line is not stored beside one.
         let plain_cover = match &along {
@@ -1524,6 +1527,82 @@ impl Curves {
     }
 }
 
+/// What an edge of a shape, or of a line, worked out from some areas or lines is.
+#[derive(Clone, Copy)]
+enum EdgeOf {
+    /// Along one of their curves: which, from which parameter to which.
+    Curve(usize, f64, f64),
+    /// Along one of their straight edges.
+    Straight,
+    /// Along neither: the cut made it.
+    Cut,
+}
+
+impl EdgeOf {
+    /// What each edge of the polyline `v` is, by `curves`.
+    fn each(v: &[[f64; 2]], curves: &Curves) -> Vec<EdgeOf> {
+        v.windows(2)
+            .map(|w| match curves.along(w[0], w[1]) {
+                Some((curve, t0, t1)) => EdgeOf::Curve(curve, t0, t1),
+                None if curves.kept(w[0], w[1]) => EdgeOf::Straight,
+                None => EdgeOf::Cut,
+            })
+            .collect()
+    }
+
+    /// Whether `next`, the edge after it, goes on along the curve it follows, or
+    /// both are the cut's.
+    fn goes_on(self, next: EdgeOf) -> bool {
+        match (self, next) {
+            (EdgeOf::Curve(c, a0, a1), EdgeOf::Curve(d, b0, b1)) => {
+                c == d && (a1 - b0).abs() < 1e-6 && (a1 > a0) == (b1 > b0)
+            }
+            (EdgeOf::Cut, EdgeOf::Cut) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Pushes the polyline `v` to `coords`, `edges` being what each of its edges is
+/// ([`EdgeOf::each`]): a curve, or the piece of it they follow, where they run
+/// along one, the straight edges as they are, and those the cut made tidied
+/// ([`curve_fit::tidy`]).
+fn push_curved(coords: &mut CoordList, v: &[[f64; 2]], edges: &[EdgeOf], curves: &Curves) {
+    let curve_to = |coords: &mut CoordList, c1: [f64; 2], c2: [f64; 2], b: [f64; 2]| {
+        if let Some(last) = coords.last_mut() {
+            last.flags |= coord_flag::CURVE_START;
+        }
+        coords.push(Coord::new(c1[0], c1[1], 0));
+        coords.push(Coord::new(c2[0], c2[1], 0));
+        coords.push(Coord::new(b[0], b[1], 0));
+    };
+    coords.push(Coord::new(v[0][0], v[0][1], 0));
+    let mut k = 0;
+    while k < edges.len() {
+        let mut end = k + 1;
+        while end < edges.len() && edges[end - 1].goes_on(edges[end]) {
+            end += 1;
+        }
+        let b = v[end];
+        match (edges[k], edges[end - 1]) {
+            (EdgeOf::Curve(curve, t0, _), EdgeOf::Curve(_, _, t1)) => {
+                let [_, c1, c2, _] = curves.piece(curve, t0, t1, v[k], b);
+                curve_to(coords, c1, c2, b);
+            }
+            (EdgeOf::Cut, _) => {
+                for step in curve_fit::tidy(&v[k..=end]) {
+                    match step {
+                        curve_fit::Step::Line(q) => coords.push(Coord::new(q[0], q[1], 0)),
+                        curve_fit::Step::Curve(c1, c2, q) => curve_to(coords, c1, c2, q),
+                    }
+                }
+            }
+            _ => coords.push(Coord::new(b[0], b[1], 0)),
+        }
+        k = end;
+    }
+}
+
 /// A shape as an area's coordinates, as [`area_coords`] has them, but where its
 /// edges run along one of `curves`: there that curve, or the piece of it they
 /// follow, instead of the points it was flattened into. A shape worked out from
@@ -1540,64 +1619,20 @@ pub(crate) fn curved_area_coords(shape: &MultiPolygon, curves: &Curves) -> Coord
         .filter(|r| r.0.len() >= 4)
         .collect();
     let mut coords = CoordList::new();
-    let curve_to = |coords: &mut CoordList, c1: [f64; 2], c2: [f64; 2], b: [f64; 2]| {
-        if let Some(last) = coords.last_mut() {
-            last.flags |= coord_flag::CURVE_START;
-        }
-        coords.push(Coord::new(c1[0], c1[1], 0));
-        coords.push(Coord::new(c2[0], c2[1], 0));
-        coords.push(Coord::new(b[0], b[1], 0));
-    };
     for ring in rings {
-        let v: Vec<[f64; 2]> = ring.0[..ring.0.len() - 1]
-            .iter()
-            .map(|c| [c.x, c.y])
-            .collect();
-        let n = v.len();
-        let on: Vec<Option<(usize, f64, f64)>> =
-            (0..n).map(|i| curves.along(v[i], v[(i + 1) % n])).collect();
-        let made: Vec<bool> = (0..n)
-            .map(|i| on[i].is_none() && !curves.kept(v[i], v[(i + 1) % n]))
-            .collect();
-        // Whether edge `j` goes on along the curve edge `i` follows, or both are
-        // the cut's.
-        let goes_on = |i: usize, j: usize| match (on[i], on[j]) {
-            (Some((c, a0, a1)), Some((d, b0, b1))) => {
-                c == d && (a1 - b0).abs() < 1e-6 && (a1 > a0) == (b1 > b0)
-            }
-            _ => made[i] && made[j],
-        };
+        let mut v: Vec<[f64; 2]> = ring.0.iter().map(|c| [c.x, c.y]).collect();
+        let mut edges = EdgeOf::each(&v, curves);
         // From a corner nothing goes on through, so that none is cut in two.
-        let start = (0..n).find(|&i| !goes_on((i + n - 1) % n, i)).unwrap_or(0);
+        let n = edges.len();
+        let start = (0..n)
+            .find(|&i| !edges[(i + n - 1) % n].goes_on(edges[i]))
+            .unwrap_or(0);
+        v.pop();
+        v.rotate_left(start);
+        v.push(v[0]);
+        edges.rotate_left(start);
         let ring_len = coords.len();
-        coords.push(Coord::new(v[start][0], v[start][1], 0));
-        let mut k = 0;
-        while k < n {
-            let i = (start + k) % n;
-            let mut end = k + 1;
-            if on[i].is_some() || made[i] {
-                while end < n && goes_on((start + end - 1) % n, (start + end) % n) {
-                    end += 1;
-                }
-            }
-            let b = v[(start + end) % n];
-            if let Some((curve, t0, _)) = on[i] {
-                let (_, _, t1) = on[(start + end - 1) % n].unwrap_or_default();
-                let [_, c1, c2, _] = curves.piece(curve, t0, t1, v[i], b);
-                curve_to(&mut coords, c1, c2, b);
-            } else if made[i] {
-                let run: Vec<[f64; 2]> = (k..=end).map(|m| v[(start + m) % n]).collect();
-                for step in curve_fit::tidy(&run) {
-                    match step {
-                        curve_fit::Step::Line(q) => coords.push(Coord::new(q[0], q[1], 0)),
-                        curve_fit::Step::Curve(c1, c2, q) => curve_to(&mut coords, c1, c2, q),
-                    }
-                }
-            } else {
-                coords.push(Coord::new(b[0], b[1], 0));
-            }
-            k = end;
-        }
+        push_curved(&mut coords, &v, &edges, curves);
         // A ring tidied down to less than an area.
         if coords.len() - ring_len < 4 {
             coords.truncate(ring_len);
@@ -1610,6 +1645,35 @@ pub(crate) fn curved_area_coords(shape: &MultiPolygon, curves: &Curves) -> Coord
     // Each ring but the last followed by another.
     if let Some(last) = coords.last_mut() {
         last.flags &= !coord_flag::HOLE_POINT;
+    }
+    coords
+}
+
+/// Lines as a line's coordinates, as [`line_coords`] has them, but with the
+/// curves of `curves` where they run along one, as [`curved_area_coords`] keeps
+/// an area's: a contour the map hides under a building is the same curves
+/// either side of it, each cut where the building's edge crosses it (Ori to-do
+/// #95), not the points it was flattened into to be cut.
+pub(crate) fn curved_line_coords(lines: &MultiLineString, curves: &Curves) -> CoordList {
+    let mut coords = CoordList::new();
+    for line in &lines.0 {
+        // The points the clipping left in one place are one: an edge that
+        // short follows no curve, and would break the one it is on.
+        let mut v: Vec<[f64; 2]> = Vec::with_capacity(line.0.len());
+        for c in &line.0 {
+            let far = |p: &[f64; 2]| (c.x - p[0]).hypot(c.y - p[1]) > ON_CURVE;
+            if v.last().is_none_or(far) {
+                v.push([c.x, c.y]);
+            }
+        }
+        if v.len() < 2 {
+            continue;
+        }
+        if let Some(last) = coords.last_mut() {
+            last.flags |= coord_flag::HOLE_POINT;
+        }
+        let edges = EdgeOf::each(&v, curves);
+        push_curved(&mut coords, &v, &edges, curves);
     }
     coords
 }
@@ -2034,6 +2098,52 @@ mod tests {
                     .sum::<f64>()
             })
             .sum()
+    }
+
+    #[test]
+    fn a_curved_line_cut_under_an_area_keeps_its_curves() {
+        // A road round a half circle, two curves and a straight end, with a
+        // paved area over the middle of the first curve (Ori to-do #95).
+        let mut m = map(
+            &[("501.11", "area", "top"), ("501.6", "line", "bottom")],
+            &[(0, &square(5.0, 5.0, 4.0)), (1, &[(0.0, 0.0), (1.0, 0.0)])],
+        );
+        let k = 10.0 * 0.552_284_75;
+        let curve = coord_flag::CURVE_START;
+        let road: CoordList = [
+            (10.0, 0.0, curve),
+            (10.0, k, 0),
+            (k, 10.0, 0),
+            (0.0, 10.0, curve),
+            (-k, 10.0, 0),
+            (-10.0, k, 0),
+            (-10.0, 0.0, 0),
+            (-10.0, -5.0, 0),
+        ]
+        .into_iter()
+        .map(|(x, y, f)| Coord::new(x, y, f))
+        .collect();
+        m.objects[1].coords = road.clone();
+        let cuts = cut_hidden(&m, &SymbolTable::issprom());
+        let cut = &cuts.coords[&1];
+        // After the area a piece of the first curve, the second curve whole and
+        // the straight end; before it another piece of the first curve.
+        let parts: Vec<&[Coord]> = cut.split_inclusive(|c| c.is_hole_point()).collect();
+        let curves = |part: &[Coord]| part.iter().filter(|c| c.is_curve_start()).count();
+        let counts: Vec<_> = parts.iter().map(|p| (p.len(), curves(p))).collect();
+        assert_eq!(counts, vec![(8, 2), (4, 1)], "{cut:?}");
+        // The second curve and the straight end are the map's own.
+        for (a, b) in parts[0][3..].iter().zip(&road[3..]) {
+            assert!((a.x - b.x).hypot(a.y - b.y) < 1e-6, "{a:?} {b:?}");
+        }
+        // The cut's ends are on the area's edge, and all of it on the circle.
+        assert!((parts[0][0].x - 5.0).abs() < 1e-3, "{cut:?}");
+        assert!((parts[1][3].y - 5.0).abs() < 1e-3, "{cut:?}");
+        for p in flatten(cut).iter().flat_map(|part| &part.points) {
+            if p.y >= 0.0 {
+                assert!((p.x.hypot(p.y) - 10.0).abs() < 0.02, "{p:?}");
+            }
+        }
     }
 
     #[test]

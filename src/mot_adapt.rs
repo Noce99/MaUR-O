@@ -78,7 +78,9 @@ use crate::map::{
     PointSymbol, Symbol,
 };
 use crate::mot_convert::SymbolNote;
-use crate::mot_cut::{area_coords, cut_hidden, joined, line_coords, Beside};
+use crate::mot_cut::{
+    area_coords, curved_area_coords, curved_line_coords, cut_hidden, joined, Beside, Curves,
+};
 use crate::mot_patterns::{as_drawn, PatternFit};
 use crate::mot_symbols::{SymbolKind, SymbolTable};
 
@@ -213,14 +215,17 @@ fn store_beside(map: &Map, table: &SymbolTable, beside: &[Beside], adapted: &mut
             extra.coords = coords;
             extra
         };
-        let area = area_coords(&stretch.shape);
+        // Worked out from flattened lines: tidied into curves where they bend.
+        let none = Curves::of(&[]);
+        let area = curved_area_coords(&stretch.shape, &none);
         if !area.is_empty() {
             adapted.extras.push((extra(area), stretch.area));
         }
         if !stretch.sides.0.is_empty() {
-            adapted
-                .extras
-                .push((extra(line_coords(&stretch.sides)), stretch.edge));
+            adapted.extras.push((
+                extra(curved_line_coords(&stretch.sides, &none)),
+                stretch.edge,
+            ));
         }
         made.entry(s).or_insert((0, stretch.area, stretch.edge)).0 += 1;
     }
@@ -629,7 +634,10 @@ fn outline_apart(
                         })
                         .collect(),
                 );
-                line_coords(&joined(clip.clip(&edge, true)))
+                curved_line_coords(
+                    &joined(clip.clip(&edge, true)),
+                    &Curves::of(&[&object.coords]),
+                )
             }
         };
         if coords.is_empty() {
@@ -866,7 +874,7 @@ fn footprint_object(
             .buffer_with_style(style.clone())
         })
         .collect();
-    let footprint = area_coords(&unary_union(pieces.iter()));
+    let footprint = curved_area_coords(&unary_union(pieces.iter()), &Curves::of(&[]));
     if footprint.is_empty() {
         return None;
     }
@@ -1583,6 +1591,45 @@ mod tests {
             .warnings
             .iter()
             .any(|w| w.contains("outlined apart")));
+    }
+
+    #[test]
+    fn a_curved_out_of_bounds_area_cut_by_a_building_has_a_curved_outline() {
+        // A round area of four curves, a building over its eastern end: what is
+        // left of the outline is those curves, not the points they flatten to.
+        let mut m = map(
+            &[&bordered("709.0", false), BUILDING],
+            &[(0, &ring(0.0, 0.0, 10.0)), (1, &ring(8.0, -2.0, 4.0))],
+        );
+        let k = 10.0 * 0.552_284_75;
+        let curve = coord_flag::CURVE_START;
+        m.objects[0].coords = [
+            (10.0, 0.0, curve),
+            (10.0, k, 0),
+            (k, 10.0, 0),
+            (0.0, 10.0, curve),
+            (-k, 10.0, 0),
+            (-10.0, k, 0),
+            (-10.0, 0.0, curve),
+            (-10.0, -k, 0),
+            (-k, -10.0, 0),
+            (0.0, -10.0, curve),
+            (k, -10.0, 0),
+            (10.0, -k, 0),
+            (10.0, 0.0, coord_flag::CLOSE_POINT),
+        ]
+        .into_iter()
+        .map(|(x, y, f)| Coord::new(x, y, f))
+        .collect();
+        let adapted = adapt(&m, &SymbolTable::issprom());
+        let (outline, _) = &adapted.extras[0];
+        let curves = outline.coords.iter().filter(|c| c.is_curve_start()).count();
+        assert_eq!(
+            (outline.coords.len(), curves),
+            (14, 4),
+            "{:?}",
+            outline.coords
+        );
     }
 
     #[test]
